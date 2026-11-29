@@ -10,6 +10,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::sync::Arc;
 
+use crate::dcp::sign::Sign;
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Array, Expr};
 
@@ -319,41 +320,30 @@ fn mul_curvature(a: &Expr, b: &Expr) -> Curvature {
     let ac = a.curvature();
     let bc = b.curvature();
 
-    // If both are constant, result is constant
+    // Canonicalization still visits both operands when a coefficient is zero.
+    if ac == Curvature::Unknown || bc == Curvature::Unknown {
+        return Curvature::Unknown;
+    }
+
     if ac.is_constant() && bc.is_constant() {
         return Curvature::Constant;
     }
 
-    // If one is constant, the other determines curvature (scaled)
-    if ac.is_constant() {
-        if let Some(arr) = a.constant_value() {
-            if let Some(scalar) = arr.as_scalar() {
-                return scalar_mul_curvature(scalar, bc);
-            }
-        }
-        // Non-scalar constant * expression: only affine if expression is affine
-        if bc.is_affine() {
-            return Curvature::Affine;
-        }
+    let (coefficient, other) = if ac.is_constant() {
+        (a, bc)
+    } else if bc.is_constant() {
+        (b, ac)
+    } else {
         return Curvature::Unknown;
-    }
+    };
 
-    if bc.is_constant() {
-        if let Some(arr) = b.constant_value() {
-            if let Some(scalar) = arr.as_scalar() {
-                return scalar_mul_curvature(scalar, ac);
-            }
-        }
-        // Expression * non-scalar constant: only affine if expression is affine
-        if ac.is_affine() {
-            return Curvature::Affine;
-        }
-        return Curvature::Unknown;
+    match coefficient.sign() {
+        Sign::Zero => Curvature::Constant,
+        Sign::Nonnegative => other,
+        Sign::Nonpositive => other.negate(),
+        Sign::Unknown if other.is_affine() => Curvature::Affine,
+        Sign::Unknown => Curvature::Unknown,
     }
-
-    // Both non-constant: only affine * affine gives meaningful result
-    // But affine * affine is quadratic (not affine unless one is scalar constant)
-    Curvature::Unknown
 }
 
 /// Handle matrix multiplication curvature.
@@ -390,7 +380,8 @@ fn combine_all_curvatures(exprs: &[Arc<Expr>]) -> Curvature {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expr::{constant, variable};
+    use crate::atoms::{abs, promote};
+    use crate::expr::{VariableExt, constant, constant_matrix, constant_vec, variable};
 
     #[test]
     fn test_curvature_basics() {
@@ -459,5 +450,92 @@ mod tests {
         let n = Expr::Norm2(Arc::new(x));
         let neg_n = Expr::Neg(Arc::new(n));
         assert_eq!(neg_n.curvature(), Curvature::Concave);
+    }
+
+    #[test]
+    fn test_constant_weight_curvature() {
+        use Curvature::{Affine, Concave, Constant, Convex};
+
+        for (weight, affine, convex, concave) in [
+            (2.0, Affine, Convex, Concave),
+            (-2.0, Affine, Concave, Convex),
+            (0.0, Constant, Constant, Constant),
+        ] {
+            let cases = [
+                (constant(weight), variable(())),
+                (constant(weight), variable(2)),
+                (constant(weight), variable((2, 2))),
+                (constant_vec(vec![weight]), variable(2)),
+                (constant_vec(vec![0.0, weight]), variable(2)),
+                (promote(&constant(weight), 2), variable(2)),
+                (
+                    constant_matrix(vec![0.0, weight, 2.0 * weight, 0.0], 2, 2),
+                    variable((2, 2)),
+                ),
+                (constant_matrix(vec![0.0, weight], 1, 2), variable((2, 2))),
+                (constant_matrix(vec![0.0, weight], 2, 1), variable((2, 2))),
+            ];
+            for (coefficient, x) in cases {
+                for (expression, expected) in
+                    [(x.clone(), affine), (abs(&x), convex), (-abs(&x), concave)]
+                {
+                    for product in [&coefficient * &expression, &expression * &coefficient] {
+                        assert_eq!(product.curvature(), expected);
+                        assert_eq!(product.shape(), x.shape());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_mixed_sign_weights_require_affine_operand() {
+        let coefficient = constant_vec(vec![-2.0, 3.0]);
+        let x = variable(2);
+        for (expression, expected) in [
+            (x.clone(), Curvature::Affine),
+            (abs(&x), Curvature::Unknown),
+            (-abs(&x), Curvature::Unknown),
+            (constant_vec(vec![4.0, -5.0]), Curvature::Constant),
+        ] {
+            for product in [&coefficient * &expression, &expression * &coefficient] {
+                assert_eq!(product.curvature(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn test_compound_constant_weights_preserve_sign_rules() {
+        let x = variable(2);
+        let coefficient = -(constant_vec(vec![0.0, 2.0]) + constant(1.0));
+        for product in [&coefficient * abs(&x), abs(&x) * &coefficient] {
+            assert_eq!(product.curvature(), Curvature::Concave);
+        }
+    }
+
+    #[test]
+    fn test_sign_constrained_variables_are_not_constant_weights() {
+        let x = variable(2);
+        for coefficient in [variable(2).nonneg(), variable(2).nonpos()] {
+            for expression in [x.clone(), abs(&x)] {
+                for product in [&coefficient * &expression, &expression * &coefficient] {
+                    assert_eq!(product.curvature(), Curvature::Unknown);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_zero_weight_preserves_unknown_curvature() {
+        for x in [variable(()), variable(2), variable((2, 2))] {
+            let unknown = &x * &x;
+            for zero in [constant(0.0), promote(&constant(0.0), x.shape())] {
+                for product in [&zero * &unknown, &unknown * &zero] {
+                    assert_eq!(product.curvature(), Curvature::Unknown);
+                    assert_eq!((constant(0.0) * &product).curvature(), Curvature::Unknown);
+                    assert_eq!((&product * constant(0.0)).curvature(), Curvature::Unknown);
+                }
+            }
+        }
     }
 }
