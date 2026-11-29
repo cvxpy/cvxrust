@@ -87,7 +87,7 @@ cargo doc --open
 ## Expression Atoms
 
 ### Affine Operations
-- Elementwise arithmetic: `+`, `-`; `*` by constant scalars or arrays; `/` by scalar constants
+- Elementwise arithmetic: `+`, `-`; `*` and `/` by constant scalars or arrays (nonzero divisors)
 - Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`
 - Structural: `reshape`, `flatten`, `vstack`, `hstack`, `transpose`, `diag`
 - Linear algebra: `matmul`, `dot`, `trace`

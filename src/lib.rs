@@ -40,9 +40,31 @@ SPDX-License-Identifier: Apache-2.0
 //! Curvature follows DCP composition rules (e.g., `convex + convex = convex`).
 //! See <https://dcp.stanford.edu/> for details.
 //!
-//! The operators `+`, `-`, `*`, and `/` act elementwise. Addition, subtraction,
-//! and multiplication broadcast compatible shapes; division accepts an `f64`
-//! scalar divisor. Use [`atoms::matmul`] for matrix multiplication.
+//! The operators `+`, `-`, `*`, and `/` act elementwise and broadcast compatible
+//! shapes. Use [`atoms::matmul`] for matrix multiplication.
+//!
+//! Division accepts constant scalar, vector, or matrix divisors, including
+//! expressions built from constants, arithmetic, and shape operations. Divisors
+//! containing variables or nonlinear atoms are rejected. Each divisor entry
+//! must be finite and nonzero, with a finite reciprocal; invalid divisors panic
+//! when constructing the expression. Division uses multiplication by these
+//! reciprocals, so the same DCP sign rules apply.
+//!
+//! ```
+//! use cvxrust::prelude::*;
+//!
+//! let x = variable((2, 2));
+//! let divisors = constant_matrix(vec![2.0, 4.0], 1, 2);
+//! let quotient = &x / &divisors;
+//! let solution = Problem::minimize(sum(&quotient))
+//!     .constraint(x.eq(8.0))
+//!     .solve()
+//!     .unwrap();
+//!
+//! let values = quotient.value(&solution);
+//! assert!((values[(0, 0)] - 4.0).abs() < 1e-6);
+//! assert!((values[(1, 1)] - 2.0).abs() < 1e-6);
+//! ```
 //!
 //! Multiplication by constant scalars or arrays preserves convexity
 //! and concavity when their entries are known to be nonnegative, and reverses
@@ -71,8 +93,8 @@ SPDX-License-Identifier: Apache-2.0
 //! ## Supported Atoms
 //!
 //! ### Affine (both convex and concave)
-//! - Elementwise arithmetic: `+`, `-`; `*` by constant scalars or arrays;
-//!   `/` by scalar constants
+//! - Elementwise arithmetic: `+`, `-`; `*` and `/` by constant scalars or arrays
+//!   (nonzero divisors)
 //! - Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`, `trace`
 //! - Structural: `reshape`, `transpose`, `vstack`, `hstack`
 //! - Linear algebra: `matmul`, `dot`
