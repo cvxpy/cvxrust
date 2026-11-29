@@ -8,6 +8,151 @@ SPDX-License-Identifier: Apache-2.0
 use super::TOL;
 use cvxrust::prelude::*;
 
+fn assert_cumsum_constraint_values(
+    cumulative: &Expr,
+    output: &Expr,
+    solution: &Solution,
+    expected: &[f64],
+) {
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert_eq!(cumulative.shape(), output.shape());
+    let evaluated = cumulative.eval(solution).unwrap();
+    let solved = output.eval(solution).unwrap();
+    let rows = output.shape().rows();
+    for (index, &expected) in expected.iter().enumerate() {
+        let position = (index % rows, index / rows);
+        assert!(
+            (solved[position] - expected).abs() < TOL,
+            "entry {position:?}: expected {expected}, got {}",
+            solved[position]
+        );
+        assert!((evaluated[position] - expected).abs() < TOL);
+    }
+}
+
+#[test]
+fn cumsum_constraints_preserve_axes_and_shapes() {
+    // Entries and expected results use column-major ordering.
+    for (shape, entries, expected_columns, expected_rows) in [
+        (Shape::scalar(), vec![2.0], vec![2.0], vec![2.0]),
+        (
+            Shape::vector(3),
+            vec![1.0, 2.0, 3.0],
+            vec![1.0, 3.0, 6.0],
+            vec![1.0, 2.0, 3.0],
+        ),
+        (
+            Shape::matrix(3, 1),
+            vec![1.0, 2.0, 3.0],
+            vec![1.0, 3.0, 6.0],
+            vec![1.0, 2.0, 3.0],
+        ),
+        (
+            Shape::matrix(1, 3),
+            vec![1.0, 2.0, 3.0],
+            vec![1.0, 2.0, 3.0],
+            vec![1.0, 3.0, 6.0],
+        ),
+        (
+            Shape::matrix(2, 2),
+            vec![1.0, 2.0, 3.0, 4.0],
+            vec![1.0, 3.0, 3.0, 7.0],
+            vec![1.0, 2.0, 4.0, 6.0],
+        ),
+        (
+            Shape::matrix(2, 3),
+            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            vec![1.0, 3.0, 3.0, 7.0, 5.0, 11.0],
+            vec![1.0, 2.0, 4.0, 6.0, 9.0, 12.0],
+        ),
+        (
+            Shape::matrix(3, 2),
+            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            vec![1.0, 3.0, 6.0, 4.0, 9.0, 15.0],
+            vec![1.0, 2.0, 3.0, 5.0, 7.0, 9.0],
+        ),
+    ] {
+        let values = constant_matrix(entries, shape.rows(), shape.cols());
+        let x = variable(shape.clone());
+        let y = variable(shape.clone());
+        let mut cases = vec![
+            (cumsum(&x), &expected_columns),
+            (cumsum_axis(&x, 0), &expected_columns),
+        ];
+        if shape.is_matrix() {
+            cases.push((cumsum_axis(&x, 1), &expected_rows));
+        }
+        for (cumulative, expected) in cases {
+            let solution = Problem::minimize(sum(&y))
+                .subject_to([x.eq(values.clone()), y.eq(cumulative.clone())])
+                .solve()
+                .unwrap();
+            assert_cumsum_constraint_values(&cumulative, &y, &solution, expected);
+            assert!((solution.value.unwrap() - expected.iter().sum::<f64>()).abs() < TOL);
+        }
+    }
+}
+
+#[test]
+fn cumsum_constraints_preserve_affine_offsets_and_constants() {
+    let x = variable((2, 3));
+    let y = variable((2, 3));
+    let values = constant_matrix(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 2, 3);
+    let offsets = constant_matrix(vec![-1.0, 1.0, 2.0, -2.0, 3.0, -3.0], 2, 3);
+    for (input, expected_columns, expected_rows) in [
+        (
+            &x * 2.0 + offsets,
+            vec![1.0, 6.0, 8.0, 14.0, 13.0, 22.0],
+            vec![1.0, 5.0, 9.0, 11.0, 22.0, 20.0],
+        ),
+        (
+            values.clone(),
+            vec![1.0, 3.0, 3.0, 7.0, 5.0, 11.0],
+            vec![1.0, 2.0, 4.0, 6.0, 9.0, 12.0],
+        ),
+    ] {
+        for (cumulative, expected) in [
+            (cumsum(&input), &expected_columns),
+            (cumsum_axis(&input, 0), &expected_columns),
+            (cumsum_axis(&input, 1), &expected_rows),
+        ] {
+            let solution = Problem::minimize(sum(&y))
+                .subject_to([x.eq(values.clone()), y.eq(cumulative.clone())])
+                .solve()
+                .unwrap();
+            assert_cumsum_constraint_values(&cumulative, &y, &solution, expected);
+        }
+    }
+}
+
+#[test]
+fn cumsum_matrix_objective_finds_columnwise_optimizer() {
+    let x = variable((2, 2));
+    let objective = sum(&cumsum(&x)) - select(&x, AxisIndex::Index(1), AxisIndex::Index(0));
+    let solution = Problem::minimize(objective.clone())
+        .subject_to([x.ge(0.0), sum(&x).eq(1.0)])
+        .solve()
+        .unwrap();
+
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    // The columnwise objective has coefficients [2, 0, 2, 1].
+    // Flattened accumulation would instead select the last entry.
+    let solved = &solution[&x];
+    for (index, expected) in [0.0, 1.0, 0.0, 0.0].into_iter().enumerate() {
+        assert!((solved[(index % 2, index / 2)] - expected).abs() < TOL);
+    }
+    assert!(solution.value.unwrap().abs() < TOL);
+    assert!(
+        objective
+            .eval(&solution)
+            .unwrap()
+            .as_scalar()
+            .unwrap()
+            .abs()
+            < TOL
+    );
+}
+
 #[test]
 fn diagonal_objectives_distinguish_vectors_and_matrices() {
     for (shape, entries, expected, scalar_diagonal) in [
