@@ -99,6 +99,81 @@ fn zeroth_power_of_corrected_quadratic_products() {
 }
 
 #[test]
+fn nonlinear_constant_matmul_preserves_vector_operands_and_results() {
+    let vector = abs(&reshape(&constant_vec(vec![-2.0, 3.0]), 2));
+    let x = variable(2);
+    let matrix = variable((2, 3));
+    let shifted = &x + constant(1.0);
+    for (expression, variable, fixed, expected) in [
+        (
+            matmul(&vector, &shifted),
+            x.clone(),
+            constant_vec(vec![1.0, 4.0]),
+            vec![19.0],
+        ),
+        (
+            matmul(&shifted, &vector),
+            x.clone(),
+            constant_vec(vec![1.0, 4.0]),
+            vec![19.0],
+        ),
+        (
+            matmul(&vector, &(&matrix + constant(1.0))),
+            matrix,
+            constant_matrix(vec![1.0, 4.0, 2.0, 5.0, 3.0, 6.0], 2, 3),
+            vec![19.0, 24.0, 29.0],
+        ),
+        (
+            matmul(
+                &shifted,
+                &abs(&constant_matrix(
+                    vec![-2.0, 3.0, -4.0, 5.0, -6.0, 7.0],
+                    2,
+                    3,
+                )),
+            ),
+            x.clone(),
+            constant_vec(vec![1.0, 4.0]),
+            vec![19.0, 33.0, 47.0],
+        ),
+        (
+            matmul(
+                &abs(&constant_matrix(
+                    vec![-2.0, 3.0, -4.0, 5.0, -6.0, 7.0],
+                    3,
+                    2,
+                )),
+                &shifted,
+            ),
+            x,
+            constant_vec(vec![1.0, 4.0]),
+            vec![29.0, 36.0, 43.0],
+        ),
+    ] {
+        let objective = if expression.shape().is_vector() {
+            sum(&diag(&expression))
+        } else {
+            expression.clone()
+        };
+        let problem = Problem::minimize(objective)
+            .constraint(variable.eq(fixed))
+            .build();
+        assert!(problem.is_dcp());
+        let solution = problem.solve().unwrap();
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(
+            solution.value.unwrap(),
+            expected.iter().sum::<f64>(),
+            epsilon = TOL
+        );
+        let actual = expression.eval(&solution).unwrap();
+        for (i, expected) in expected.into_iter().enumerate() {
+            assert_abs_diff_eq!(actual[(i, 0)], expected, epsilon = TOL);
+        }
+    }
+}
+
+#[test]
 fn negative_matmul_weights_reverse_nonlinear_curvature() {
     let x = variable((2, 1));
     let weights = constant_matrix(vec![-2.0, -3.0], 1, 2);

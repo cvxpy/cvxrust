@@ -146,7 +146,12 @@ impl CanonContext<'_> {
             // A is constant expression, B has variables: A B is affine in B
             let ca = self.canonicalize_expr(a, false).as_linear().clone();
             let cb = self.canonicalize_expr(b, false).as_linear().clone();
-            let a_arr = Array::Dense(ca.constant);
+            let left = if a.shape().is_vector() {
+                ca.constant.transpose()
+            } else {
+                ca.constant
+            };
+            let a_arr = Array::Dense(left);
             return CanonExpr::Linear(self.matmul_const_lin(&a_arr, &cb, result_shape));
         }
         if b_is_const && !a_is_const {
@@ -218,7 +223,8 @@ impl CanonContext<'_> {
             new_coeffs.insert(*var_id, dense_to_csc(&new_coeff_data));
         }
 
-        let new_const = &a_mat * &b.constant;
+        let new_const = (&a_mat * &b.constant)
+            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
 
         LinExpr {
             coeffs: new_coeffs,
@@ -237,8 +243,11 @@ impl CanonContext<'_> {
             Array::Sparse(s) => csc_to_dense(s),
         };
 
-        let m = a.shape.rows(); // rows of E
-        let n = a.shape.cols(); // cols of E (should equal b_mat.nrows())
+        let (m, n) = if a.shape.is_vector() {
+            (1, a.shape.size())
+        } else {
+            (a.shape.rows(), a.shape.cols())
+        };
         let p = b_mat.ncols(); // cols of result
 
         let mut new_coeffs = std::collections::HashMap::new();
@@ -267,7 +276,12 @@ impl CanonContext<'_> {
             new_coeffs.insert(*var_id, dense_to_csc(&new_coeff_data));
         }
 
-        let new_const = &a.constant * &b_mat;
+        let left = a
+            .constant
+            .clone()
+            .reshape_generic(nalgebra::Dyn(m), nalgebra::Dyn(n));
+        let new_const = (left * &b_mat)
+            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
 
         LinExpr {
             coeffs: new_coeffs,
