@@ -9,6 +9,7 @@ use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
 use super::{CanonContext, CanonExpr, ConeConstraint};
+use crate::atoms::broadcast::broadcast_exprs;
 use crate::canon::lin_expr::LinExpr;
 use crate::expr::{Array, Expr, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
@@ -31,13 +32,17 @@ impl CanonContext<'_> {
         b: &Expr,
         for_objective: bool,
     ) -> CanonExpr {
-        // Zero terms can be constant while still referencing variables with bounds.
-        let a_is_const = a.variables().is_empty() || a.curvature().is_constant();
-        let b_is_const = b.variables().is_empty() || b.curvature().is_constant();
         let result_shape = a
             .shape()
             .broadcast(&b.shape())
             .unwrap_or_else(|| panic!("cannot broadcast shapes {} and {}", a.shape(), b.shape()));
+        // Direct Expr::Mul operands need the same broadcasting as operator-built ones.
+        let (a, b) = broadcast_exprs(a.clone(), b.clone());
+        let (a, b) = (&a, &b);
+
+        // Zero terms can be constant while still referencing variables with bounds.
+        let a_is_const = a.variables().is_empty() || a.curvature().is_constant();
+        let b_is_const = b.variables().is_empty() || b.curvature().is_constant();
 
         // Handle scalar multiplication first (most common case)
         let scalar_operand = scalar_constant_value(a)

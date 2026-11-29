@@ -577,6 +577,72 @@ fn test_canonicalize_mul_sees_promoted_scalar_constant_privately() {
 }
 
 #[test]
+fn test_canonicalize_mul_scalar_coefficients_preserve_native_quadratic() {
+    let x = variable(2);
+    let id = x.variable_id().unwrap();
+    let quadratic = sum_squares(&x);
+    for coefficient in [
+        constant(3.0),
+        constant_vec(vec![3.0]),
+        constant_matrix(vec![3.0], 1, 1),
+        constant_sparse(crate::sparse::dense_to_csc(&DMatrix::from_element(
+            1, 1, 3.0,
+        ))),
+        promote(&constant(3.0), 1),
+        constant(1.0) + constant(2.0),
+    ] {
+        for expression in [
+            &coefficient * &quadratic,
+            &quadratic * &coefficient,
+            Expr::Mul(Arc::new(coefficient.clone()), Arc::new(quadratic.clone())),
+            Expr::Mul(Arc::new(quadratic.clone()), Arc::new(coefficient)),
+        ] {
+            let result = canonicalize(&expression, true, &mut VariableDomains::default());
+            assert!(result.aux_vars.is_empty());
+            assert!(result.constraints.is_empty());
+            let CanonExpr::Quadratic(q) = result.expr else {
+                panic!("scalar weighting must retain the native quadratic objective");
+            };
+            let stuffed = stuff_problem(&q, &[], &[(id, x.shape())]);
+            assert_abs_diff_eq!(
+                csc_to_dense(&stuffed.p),
+                DMatrix::identity(2, 2) * 6.0,
+                epsilon = 1e-12
+            );
+            assert!(stuffed.q.iter().all(|entry| entry.abs() < 1e-12));
+            assert_abs_diff_eq!(stuffed.objective_offset, 0.0, epsilon = 1e-12);
+        }
+    }
+}
+
+#[test]
+fn test_canonicalize_mul_direct_constant_broadcast() {
+    let row = constant_matrix(vec![2.0, -3.0, 0.0], 1, 3);
+    let column = constant_matrix(vec![4.0, -1.0], 2, 1);
+    let expected = DMatrix::from_vec(2, 3, vec![8.0, -2.0, -12.0, 3.0, 0.0, 0.0]);
+    for (a, b) in [(&row, &column), (&column, &row)] {
+        let expr = Expr::Mul(Arc::new(a.clone()), Arc::new(b.clone()));
+        let result = canonicalize(&expr, false, &mut VariableDomains::default());
+        let lin = result.expr.as_linear();
+        assert_eq!(lin.shape, expr.shape());
+        assert!(lin.coeffs.is_empty());
+        assert!(result.constraints.is_empty());
+        assert!(result.aux_vars.is_empty());
+        assert_abs_diff_eq!(lin.constant, expected, epsilon = 1e-12);
+    }
+}
+
+#[test]
+#[should_panic]
+fn test_canonicalize_mul_direct_incompatible_shapes() {
+    let expr = Expr::Mul(
+        Arc::new(constant_matrix(vec![1.0; 6], 2, 3)),
+        Arc::new(variable((3, 2))),
+    );
+    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+}
+
+#[test]
 #[should_panic(expected = "cannot canonicalize product of two non-constant expressions")]
 fn test_canonicalize_variable_product_panics() {
     let x = variable(2);
