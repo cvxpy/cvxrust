@@ -352,20 +352,7 @@ fn mul_curvature(a: &Expr, b: &Expr) -> Curvature {
 
 /// Handle matrix multiplication curvature.
 fn matmul_curvature(a: &Expr, b: &Expr) -> Curvature {
-    let ac = a.curvature();
-    let bc = b.curvature();
-
-    // A constant left factor preserves curvature
-    if ac.is_constant() {
-        return bc;
-    }
-    // A constant right factor preserves curvature
-    if bc.is_constant() {
-        return ac;
-    }
-
-    // Affine matrix products are quadratic (not DCP unless one side is constant)
-    Curvature::Unknown
+    mul_curvature(a, b)
 }
 
 /// Combine curvatures for stacking operations.
@@ -384,7 +371,7 @@ fn combine_all_curvatures(exprs: &[Arc<Expr>]) -> Curvature {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atoms::{abs, promote};
+    use crate::atoms::{abs, log, matmul, promote};
     use crate::expr::{VariableExt, constant, constant_matrix, constant_vec, variable};
 
     #[test]
@@ -514,6 +501,59 @@ mod tests {
         let coefficient = -(constant_vec(vec![0.0, 2.0]) + constant(1.0));
         for product in [&coefficient * abs(&x), abs(&x) * &coefficient] {
             assert_eq!(product.curvature(), Curvature::Concave);
+        }
+    }
+
+    #[test]
+    fn test_matmul_constant_sign_curvature() {
+        use Curvature::{Affine, Concave, Constant, Convex};
+
+        let x = variable((2, 2));
+        for (weight, affine, convex, concave) in [
+            (2.0, Affine, Convex, Concave),
+            (-2.0, Affine, Concave, Convex),
+            (0.0, Constant, Constant, Constant),
+        ] {
+            let coefficient = constant_matrix(vec![0.0, weight, 2.0 * weight, 3.0 * weight], 2, 2);
+            for (expression, expected) in
+                [(x.clone(), affine), (abs(&x), convex), (log(&x), concave)]
+            {
+                for product in [
+                    matmul(&coefficient, &expression),
+                    matmul(&expression, &coefficient),
+                ] {
+                    assert_eq!(product.curvature(), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_matmul_mixed_sign_weights_require_affine_operand() {
+        let coefficient = constant_matrix(vec![-2.0, 3.0, 0.0, 1.0], 2, 2);
+        let x = variable((2, 2));
+        for (expression, expected) in [
+            (x.clone(), Curvature::Affine),
+            (abs(&x), Curvature::Unknown),
+            (log(&x), Curvature::Unknown),
+            (coefficient.clone(), Curvature::Constant),
+        ] {
+            for product in [
+                matmul(&coefficient, &expression),
+                matmul(&expression, &coefficient),
+            ] {
+                assert_eq!(product.curvature(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn test_matmul_zero_weights_preserve_unknown_curvature() {
+        let x = variable((2, 2));
+        let unknown = &x * &x;
+        let zero = constant_matrix(vec![0.0; 4], 2, 2);
+        for product in [matmul(&zero, &unknown), matmul(&unknown, &zero)] {
+            assert_eq!(product.curvature(), Curvature::Unknown);
         }
     }
 
