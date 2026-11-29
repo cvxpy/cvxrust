@@ -616,6 +616,38 @@ fn test_canonicalize_mul_scalar_coefficients_preserve_native_quadratic() {
 }
 
 #[test]
+fn test_canonicalize_division_preserves_native_quadratic() {
+    let x = variable(2);
+    let id = x.variable_id().unwrap();
+    for divisor in [
+        constant(3.0),
+        constant_vec(vec![3.0]),
+        constant_sparse(crate::sparse::dense_to_csc(&DMatrix::from_element(
+            1, 1, 3.0,
+        ))),
+        crate::atoms::reshape(&constant_vec(vec![3.0]), 1),
+        crate::atoms::cumsum(&constant(3.0)),
+        constant(1.0) + constant(2.0),
+    ] {
+        let objective = sum_squares(&x) / divisor;
+        let result = canonicalize(&objective, true, &mut VariableDomains::default());
+        assert!(result.aux_vars.is_empty());
+        assert!(result.constraints.is_empty());
+        let CanonExpr::Quadratic(q) = result.expr else {
+            panic!("scalar division must retain the native quadratic objective");
+        };
+        let stuffed = stuff_problem(&q, &[], &[(id, x.shape())]);
+        assert_abs_diff_eq!(
+            csc_to_dense(&stuffed.p),
+            DMatrix::identity(2, 2) * (2.0 / 3.0),
+            epsilon = 1e-12
+        );
+        assert!(stuffed.q.iter().all(|entry| entry.abs() < 1e-12));
+        assert_abs_diff_eq!(stuffed.objective_offset, 0.0, epsilon = 1e-12);
+    }
+}
+
+#[test]
 fn test_canonicalize_mul_direct_constant_broadcast() {
     let row = constant_matrix(vec![2.0, -3.0, 0.0], 1, 3);
     let column = constant_matrix(vec![4.0, -1.0], 2, 1);
