@@ -11,6 +11,7 @@ SPDX-License-Identifier: Apache-2.0
 use std::sync::Arc;
 
 use crate::dcp::sign::Sign;
+use crate::expr::constant_eval::evaluate_constant;
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Array, Expr};
 
@@ -124,6 +125,9 @@ impl PsdStatus {
 impl Expr {
     /// Get the curvature of this expression.
     pub fn curvature(&self) -> Curvature {
+        if evaluate_constant(self).is_some() {
+            return Curvature::Constant;
+        }
         match self {
             // Leaves
             Expr::Variable(_) => Curvature::Affine,

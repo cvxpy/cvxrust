@@ -16,6 +16,7 @@ use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
 use super::lin_expr::{LinExpr, QuadExpr};
+use crate::expr::constant_eval::{ConstantEvaluation, evaluate_constant};
 use crate::expr::{Expr, ExprId, Shape, VariableBuilder};
 use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
 
@@ -196,6 +197,23 @@ impl<'a> CanonContext<'a> {
 
     /// Canonicalize an expression.
     fn canonicalize_expr(&mut self, expr: &Expr, for_objective: bool) -> CanonExpr {
+        if let Some(value) = evaluate_constant(expr) {
+            let shape = expr.shape();
+            let mut lin = match value {
+                ConstantEvaluation::Value(value) => self.canonicalize_constant(&value),
+                ConstantEvaluation::InvalidDomain => {
+                    self.constraints.push(ConeConstraint::Zero {
+                        a: LinExpr::scalar(1.0),
+                    });
+                    LinExpr::zeros(shape.clone())
+                }
+            };
+            lin.constant = lin
+                .constant
+                .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
+            lin.shape = shape;
+            return CanonExpr::Linear(lin);
+        }
         match expr {
             // Leaves
             Expr::Variable(v) => {

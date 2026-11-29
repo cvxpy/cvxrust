@@ -11,6 +11,7 @@ SPDX-License-Identifier: Apache-2.0
 use std::sync::Arc;
 
 use crate::expr::Expr;
+use crate::expr::constant_eval::{ConstantEvaluation, evaluate_constant};
 use crate::expr::semidefinite::{self, Definiteness};
 
 /// Sign of an expression.
@@ -87,6 +88,12 @@ pub fn mul_sign(a: Sign, b: Sign) -> Sign {
 impl Expr {
     /// Get the sign of this expression.
     pub fn sign(&self) -> Sign {
+        if let Some(value) = evaluate_constant(self) {
+            return match value {
+                ConstantEvaluation::Value(value) => array_sign(&value),
+                ConstantEvaluation::InvalidDomain => Sign::Unknown,
+            };
+        }
         match self {
             // Leaves
             Expr::Variable(v) => {
@@ -98,17 +105,7 @@ impl Expr {
                     Sign::Unknown
                 }
             }
-            Expr::Constant(c) => {
-                if c.value.is_nonneg() && c.value.is_nonpos() {
-                    Sign::Zero
-                } else if c.value.is_nonneg() {
-                    Sign::Nonnegative
-                } else if c.value.is_nonpos() {
-                    Sign::Nonpositive
-                } else {
-                    Sign::Unknown
-                }
-            }
+            Expr::Constant(c) => array_sign(&c.value),
 
             // Affine operations
             Expr::Add(a, b) => add_sign(a.sign(), b.sign()),
@@ -217,6 +214,15 @@ impl Expr {
     /// Check if this expression is non-positive.
     pub fn is_nonpos(&self) -> bool {
         self.sign().is_nonpos()
+    }
+}
+
+fn array_sign(value: &crate::expr::Array) -> Sign {
+    match (value.is_nonneg(), value.is_nonpos()) {
+        (true, true) => Sign::Zero,
+        (true, false) => Sign::Nonnegative,
+        (false, true) => Sign::Nonpositive,
+        (false, false) => Sign::Unknown,
     }
 }
 
