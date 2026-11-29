@@ -88,7 +88,7 @@ cargo doc --open
 
 ### Affine Operations
 - Arithmetic: `+`, `-`, `*` (scalar), `/` (scalar)
-- Aggregation: `sum`, `sum_axis`, `cumsum`
+- Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`
 - Structural: `reshape`, `flatten`, `vstack`, `hstack`, `transpose`, `diag`
 - Linear algebra: `matmul`, `dot`, `trace`
 - Indexing: `index`, `slice`
