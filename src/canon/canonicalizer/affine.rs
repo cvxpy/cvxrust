@@ -160,10 +160,18 @@ impl CanonContext<'_> {
             // Both constant - evaluate and return constant
             let ca = self.canonicalize_expr(a, false).as_linear().clone();
             let cb = self.canonicalize_expr(b, false).as_linear().clone();
-            let result = &ca.constant * &cb.constant;
+            let left = if a.shape().is_vector() {
+                ca.constant.transpose()
+            } else {
+                ca.constant
+            };
+            let result = left * cb.constant;
             return CanonExpr::Linear(LinExpr {
                 coeffs: std::collections::HashMap::new(),
-                constant: result,
+                constant: result.reshape_generic(
+                    nalgebra::Dyn(result_shape.rows()),
+                    nalgebra::Dyn(result_shape.cols()),
+                ),
                 shape: result_shape,
             });
         }

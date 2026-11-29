@@ -307,6 +307,30 @@ fn weighted_nonlinear_constants_preserve_constraint_values() {
 }
 
 #[test]
+fn weighted_matmul_coefficients_preserve_vector_products() {
+    let a = reshape(&constant_vec(vec![1.0, 2.0]), 2);
+    let x = variable(3);
+    let target = constant_vec(vec![-1.0, 2.0, -3.0]);
+    for (weights, expected) in [
+        (
+            matmul(&a, &reshape(&constant_vec(vec![3.0, 4.0]), 2)),
+            [11.0, 22.0, 33.0],
+        ),
+        (
+            matmul(
+                &a,
+                &constant_matrix(vec![3.0, 4.0, 5.0, 6.0, 7.0, 8.0], 2, 3),
+            ),
+            [11.0, 34.0, 69.0],
+        ),
+    ] {
+        for weighted in products_in_both_orders(&weights, &abs(&x)) {
+            assert_fixed_sum(weighted, &x, target.clone(), &expected, false);
+        }
+    }
+}
+
+#[test]
 fn weighted_l1_selects_the_lower_cost_simplex_vertex() {
     let x = variable(2);
     for maximize in [false, true] {

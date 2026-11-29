@@ -8,7 +8,7 @@ use std::sync::Arc;
 use approx::assert_abs_diff_eq;
 
 use super::*;
-use crate::atoms::{matmul, promote, quad_form, sum, sum_axis, sum_squares};
+use crate::atoms::{matmul, promote, quad_form, reshape, sum, sum_axis, sum_squares};
 use crate::expr::{
     VariableExt, constant, constant_dmatrix, constant_matrix, constant_sparse, constant_vec,
     variable,
@@ -561,6 +561,51 @@ fn test_canonicalize_matmul_preserves_column_matrix_result_shape() {
 }
 
 #[test]
+fn test_canonicalize_constant_matmul_preserves_shapes_and_values() {
+    let vector = reshape(&constant_vec(vec![1.0, 2.0]), 2);
+    for (a, b, shape, values) in [
+        (
+            vector.clone(),
+            reshape(&constant_vec(vec![3.0, 4.0]), 2),
+            Shape::scalar(),
+            vec![11.0],
+        ),
+        (
+            vector,
+            constant_matrix(vec![3.0, 4.0, 5.0, 6.0, 7.0, 8.0], 2, 3),
+            Shape::vector(3),
+            vec![11.0, 17.0, 23.0],
+        ),
+        (
+            constant_matrix(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3, 2),
+            reshape(&constant_vec(vec![3.0, 4.0]), 2),
+            Shape::vector(3),
+            vec![19.0, 26.0, 33.0],
+        ),
+        (
+            constant_matrix(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 2, 3),
+            constant_matrix(vec![7.0, 8.0, 9.0, 10.0, 11.0, 12.0], 3, 2),
+            Shape::matrix(2, 2),
+            vec![76.0, 100.0, 103.0, 136.0],
+        ),
+    ] {
+        let product = matmul(&a, &b);
+        let result = canonicalize(&product, false, &mut VariableDomains::default());
+        let lin = result.expr.as_linear();
+        assert_eq!(product.shape(), shape);
+        assert_eq!(lin.shape, shape);
+        assert!(lin.coeffs.is_empty());
+        assert!(result.constraints.is_empty());
+        assert!(result.aux_vars.is_empty());
+        assert_abs_diff_eq!(
+            lin.constant,
+            DMatrix::from_vec(shape.rows(), shape.cols(), values),
+            epsilon = 1e-12
+        );
+    }
+}
+
+#[test]
 fn test_canonicalize_mul_sees_promoted_scalar_constant_privately() {
     let x = variable((2, 2));
     let x_id = x.variable_id().unwrap();
@@ -590,6 +635,10 @@ fn test_canonicalize_mul_scalar_coefficients_preserve_native_quadratic() {
         ))),
         promote(&constant(3.0), 1),
         constant(1.0) + constant(2.0),
+        matmul(
+            &reshape(&constant_vec(vec![1.0, 1.0]), 2),
+            &reshape(&constant_vec(vec![1.0, 2.0]), 2),
+        ),
     ] {
         for expression in [
             &coefficient * &quadratic,
