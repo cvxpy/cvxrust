@@ -13,6 +13,7 @@ mod matrix;
 mod objectives;
 mod statuses;
 mod stress;
+mod weighted;
 
 /// Tolerance for comparing floating point results.
 const TOL: f64 = 1e-4;
