@@ -87,7 +87,7 @@ cargo doc --open
 ## Expression Atoms
 
 ### Affine Operations
-- Elementwise arithmetic: `+`, `-`; `*` and `/` by constant scalars or arrays (nonzero divisors)
+- Elementwise: `+`, `-`; `*` and `/` by constant scalars or arrays
 - Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`
 - Structural: `reshape`, `flatten`, `vstack`, `hstack`, `transpose`, `diag`
 - Linear algebra: `matmul`, `dot`, `trace`
@@ -229,10 +229,6 @@ cvxrust enforces [Disciplined Convex Programming](https://dcp.stanford.edu/) rul
 - `convex <= concave`
 - `concave >= convex`
 - `affine == affine`
-
-Curvature follows DCP composition rules, such as `convex + convex = convex`.
-Multiplication by a nonnegative constant preserves convexity.
-See [dcp.stanford.edu](https://dcp.stanford.edu/) for a complete reference.
 
 Problems that violate DCP rules return `CvxError::NotDcp`.
 

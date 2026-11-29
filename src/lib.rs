@@ -37,64 +37,23 @@ SPDX-License-Identifier: Apache-2.0
 //! - **Objective:** `minimize(convex)` or `maximize(concave)`
 //! - **Constraints:** `convex <= concave`, `concave >= convex`, `affine == affine`
 //!
-//! Curvature follows DCP composition rules (e.g., `convex + convex = convex`).
-//! See <https://dcp.stanford.edu/> for details.
+//! Operators `+`, `-`, `*`, and `/` act elementwise with broadcasting.
+//! Use [`atoms::matmul`] for matrix multiplication.
 //!
-//! The operators `+`, `-`, `*`, and `/` act elementwise and broadcast compatible
-//! shapes. Use [`atoms::matmul`] for matrix multiplication.
+//! DCP multiplication requires a constant operand. Nonnegative weights preserve
+//! convexity and concavity; nonpositive weights reverse them. Mixed-sign weights
+//! require an affine operand. Zero weights retain domain restrictions and do not
+//! make non-DCP operands valid.
 //!
-//! Division accepts constant scalar, vector, or matrix divisors, including
-//! expressions built from constants, arithmetic, and shape operations. Divisors
-//! containing variables or nonlinear atoms are rejected. Each divisor entry
-//! must be finite and nonzero, with a finite reciprocal; invalid divisors panic
-//! when constructing the expression. Division uses multiplication by these
-//! reciprocals, so the same DCP sign rules apply.
-//!
-//! ```
-//! use cvxrust::prelude::*;
-//!
-//! let x = variable((2, 2));
-//! let divisors = constant_matrix(vec![2.0, 4.0], 1, 2);
-//! let quotient = &x / &divisors;
-//! let solution = Problem::minimize(sum(&quotient))
-//!     .constraint(x.eq(8.0))
-//!     .solve()
-//!     .unwrap();
-//!
-//! let values = quotient.value(&solution);
-//! assert!((values[(0, 0)] - 4.0).abs() < 1e-6);
-//! assert!((values[(1, 1)] - 2.0).abs() < 1e-6);
-//! ```
-//!
-//! Multiplication by constant scalars or arrays preserves convexity
-//! and concavity when their entries are known to be nonnegative, and reverses
-//! them when the entries are known to be nonpositive. Mixed-sign weights require
-//! an affine operand. All-zero weights give constant curvature while retaining
-//! the operand's domain restrictions. An operand with unknown curvature remains
-//! non-DCP even when multiplied by zero.
-//!
-//! For example, minimize the weighted L1 norm `2 * abs(x_0) + 3 * abs(x_1)`:
-//!
-//! ```
-//! use cvxrust::prelude::*;
-//!
-//! let x = variable(2);
-//! let weights = constant_vec(vec![2.0, 3.0]);
-//! let solution = Problem::minimize(sum(&(weights * abs(&x))))
-//!     .subject_to([x.ge(0.0), sum(&x).eq(1.0)])
-//!     .solve()
-//!     .unwrap();
-//!
-//! assert!((solution[&x][(0, 0)] - 1.0).abs() < 1e-5);
-//! assert!(solution[&x][(1, 0)].abs() < 1e-5);
-//! assert!((solution.value.unwrap() - 2.0).abs() < 1e-5);
-//! ```
+//! Division follows the same sign rules. Divisors may contain only constants,
+//! arithmetic, and shape operations, without variables or nonlinear atoms.
+//! Entries must be finite and nonzero, with finite reciprocals; invalid divisors
+//! or incompatible shapes panic at construction.
 //!
 //! ## Supported Atoms
 //!
 //! ### Affine (both convex and concave)
-//! - Elementwise arithmetic: `+`, `-`; `*` and `/` by constant scalars or arrays
-//!   (nonzero divisors)
+//! - Elementwise: `+`, `-`, `*`, `/`
 //! - Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`, `trace`
 //! - Structural: `reshape`, `transpose`, `vstack`, `hstack`
 //! - Linear algebra: `matmul`, `dot`

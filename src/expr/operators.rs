@@ -4,8 +4,6 @@ SPDX-License-Identifier: Apache-2.0
 */
 
 //! Elementwise arithmetic operators with broadcasting.
-//!
-//! Division accepts constant divisors and multiplies by their elementwise reciprocals.
 
 use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::sync::Arc;
