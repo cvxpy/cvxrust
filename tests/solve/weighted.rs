@@ -268,6 +268,45 @@ fn weighted_scalar_nonlinear_expressions_broadcast() {
 }
 
 #[test]
+fn weighted_nonlinear_constants_preserve_constraint_values() {
+    for (expression, expected, maximize_positive) in [
+        (abs(&constant_vec(vec![-1.0, 2.0])), 8.0, false),
+        (abs(&constant_matrix(vec![-1.0, 2.0], 1, 2)), 15.0, false),
+        (
+            log(&constant_vec(vec![1.0, std::f64::consts::E])),
+            3.0,
+            true,
+        ),
+        (norm2(&constant_vec(vec![3.0, 4.0])), 25.0, false),
+    ] {
+        for sign in [1.0, -1.0] {
+            let weights = constant_vec(vec![2.0 * sign, 3.0 * sign]);
+            for weighted in products_in_both_orders(&weights, &expression) {
+                let bound = sum(&weighted);
+                let z = variable(());
+                let maximize = maximize_positive != (sign < 0.0);
+                let builder = if maximize {
+                    Problem::maximize(z.clone()).constraint(z.le(bound.clone()))
+                } else {
+                    Problem::minimize(z.clone()).constraint(z.ge(bound.clone()))
+                };
+                let solution = assert_optimal(builder.build(), expected * sign);
+                assert_abs_diff_eq!(
+                    z.eval(&solution).unwrap().as_scalar().unwrap(),
+                    expected * sign,
+                    epsilon = TOL
+                );
+                assert_abs_diff_eq!(
+                    bound.eval(&solution).unwrap().as_scalar().unwrap(),
+                    expected * sign,
+                    epsilon = TOL
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn weighted_l1_selects_the_lower_cost_simplex_vertex() {
     let x = variable(2);
     for maximize in [false, true] {

@@ -119,6 +119,51 @@ fn division_broadcasts_scalars_rows_and_columns() {
 }
 
 #[test]
+fn division_nonlinear_constants_preserve_constraint_values() {
+    for (expression, expected, maximize_positive) in [
+        (abs(&constant_vec(vec![-2.0, 6.0])), 3.0, false),
+        (
+            abs(&constant_matrix(vec![-2.0, 6.0], 1, 2)),
+            20.0 / 3.0,
+            false,
+        ),
+        (
+            log(&constant_vec(vec![2.0_f64.exp(), 3.0_f64.exp()])),
+            2.0,
+            true,
+        ),
+        (norm2(&constant_vec(vec![3.0, 4.0])), 25.0 / 6.0, false),
+    ] {
+        for sign in [1.0, -1.0] {
+            let quotient = &expression / constant_vec(vec![2.0 * sign, 3.0 * sign]);
+            let bound = sum(&quotient);
+            let z = variable(());
+            let maximize = maximize_positive != (sign < 0.0);
+            let builder = if maximize {
+                Problem::maximize(z.clone()).constraint(z.le(bound.clone()))
+            } else {
+                Problem::minimize(z.clone()).constraint(z.ge(bound.clone()))
+            };
+            let problem = builder.build();
+            assert!(problem.is_dcp());
+            let solution = problem.solve().expect("division problem should solve");
+            assert_eq!(solution.status, SolveStatus::Optimal);
+            assert_abs_diff_eq!(solution.value.unwrap(), expected * sign, epsilon = TOL);
+            assert_abs_diff_eq!(
+                z.eval(&solution).unwrap().as_scalar().unwrap(),
+                expected * sign,
+                epsilon = TOL
+            );
+            assert_abs_diff_eq!(
+                bound.eval(&solution).unwrap().as_scalar().unwrap(),
+                expected * sign,
+                epsilon = TOL
+            );
+        }
+    }
+}
+
+#[test]
 fn division_weights_select_the_lower_cost_simplex_vertex() {
     let x = variable(2);
     for sign in [1.0, -1.0] {

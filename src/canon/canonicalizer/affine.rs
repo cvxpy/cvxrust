@@ -40,9 +40,9 @@ impl CanonContext<'_> {
         let (a, b) = broadcast_exprs(a.clone(), b.clone());
         let (a, b) = (&a, &b);
 
-        // Zero terms can be constant while still referencing variables with bounds.
-        let a_is_const = a.variables().is_empty() || a.curvature().is_constant();
-        let b_is_const = b.variables().is_empty() || b.curvature().is_constant();
+        // Variable-free nonlinear atoms can still introduce auxiliary coefficients.
+        let a_is_const = a.curvature().is_constant();
+        let b_is_const = b.curvature().is_constant();
 
         // Handle scalar multiplication first (most common case)
         let scalar_operand = scalar_constant_value(a)
@@ -132,8 +132,8 @@ impl CanonContext<'_> {
     }
 
     pub(super) fn canonicalize_matmul(&mut self, a: &Expr, b: &Expr) -> CanonExpr {
-        let a_is_const = a.variables().is_empty() || a.curvature().is_constant();
-        let b_is_const = b.variables().is_empty() || b.curvature().is_constant();
+        let a_is_const = a.curvature().is_constant();
+        let b_is_const = b.curvature().is_constant();
         let result_shape = a.shape().matmul(&b.shape()).unwrap_or_else(|| {
             panic!(
                 "cannot matrix-multiply shapes {} and {}",
