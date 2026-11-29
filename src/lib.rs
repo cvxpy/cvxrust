@@ -23,7 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 //! let a = constant_dmatrix(/* your matrix */);
 //! let b = constant_vec(/* your vector */);
 //!
-//! let solution = Problem::minimize(sum_squares(&(&a.matmul(&x) - &b)))
+//! let solution = Problem::minimize(sum_squares(&(matmul(&a, &x) - &b)))
 //!     .subject_to([x.ge(constant(0.0))])
 //!     .solve()?;
 //!
@@ -37,13 +37,24 @@ SPDX-License-Identifier: Apache-2.0
 //! - **Objective:** `minimize(convex)` or `maximize(concave)`
 //! - **Constraints:** `convex <= concave`, `concave >= convex`, `affine == affine`
 //!
-//! Curvature follows DCP composition rules (e.g., `convex + convex = convex`).
-//! See <https://dcp.stanford.edu/> for details.
+//! Operators `+`, `-`, `*`, and `/` act elementwise with broadcasting.
+//! Use [`atoms::matmul`] for matrix multiplication.
+//!
+//! DCP multiplication (`*` or `matmul`) requires a constant operand. Nonnegative
+//! weights preserve convexity and concavity; nonpositive weights reverse them.
+//! Mixed-sign weights require an affine operand. Zero weights retain domain
+//! restrictions and do not make non-DCP operands valid. Finite constant
+//! subexpressions are evaluated with their nonlinear domains checked.
+//!
+//! Division follows the same sign rules. Divisors may contain only constants,
+//! arithmetic, and shape operations, without variables or nonlinear atoms.
+//! Entries must be finite and nonzero, with finite reciprocals; invalid divisors
+//! or incompatible shapes panic at construction.
 //!
 //! ## Supported Atoms
 //!
 //! ### Affine (both convex and concave)
-//! - Arithmetic: `+`, `-`, `*` (by scalar), `/` (by scalar)
+//! - Elementwise: `+`, `-`, `*`, `/`
 //! - Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`, `trace`
 //! - Structural: `reshape`, `transpose`, `vstack`, `hstack`
 //! - Linear algebra: `matmul`, `dot`

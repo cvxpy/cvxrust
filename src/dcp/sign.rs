@@ -11,6 +11,7 @@ SPDX-License-Identifier: Apache-2.0
 use std::sync::Arc;
 
 use crate::expr::Expr;
+use crate::expr::eval::{ConstantEvaluation, evaluate_constant};
 use crate::expr::semidefinite::{self, Definiteness};
 
 /// Sign of an expression.
@@ -87,6 +88,12 @@ pub fn mul_sign(a: Sign, b: Sign) -> Sign {
 impl Expr {
     /// Get the sign of this expression.
     pub fn sign(&self) -> Sign {
+        if let Some(value) = evaluate_constant(self) {
+            return match value {
+                ConstantEvaluation::Value(value) => array_sign(&value),
+                ConstantEvaluation::InvalidDomain => Sign::Unknown,
+            };
+        }
         match self {
             // Leaves
             Expr::Variable(v) => {
@@ -98,34 +105,15 @@ impl Expr {
                     Sign::Unknown
                 }
             }
-            Expr::Constant(c) => {
-                if c.value.is_nonneg() && c.value.is_nonpos() {
-                    Sign::Zero
-                } else if c.value.is_nonneg() {
-                    Sign::Nonnegative
-                } else if c.value.is_nonpos() {
-                    Sign::Nonpositive
-                } else {
-                    Sign::Unknown
-                }
-            }
+            Expr::Constant(c) => array_sign(&c.value),
 
             // Affine operations
             Expr::Add(a, b) => add_sign(a.sign(), b.sign()),
             Expr::Neg(a) => a.sign().negate(),
             Expr::Mul(a, b) => mul_sign(a.sign(), b.sign()),
             Expr::MatMul(a, b) => {
-                // Matrix multiplication sign is complex; be conservative
-                let as_ = a.sign();
-                let bs = b.sign();
-                if as_.is_zero() || bs.is_zero() {
-                    Sign::Zero
-                } else if (as_.is_nonneg() && bs.is_nonneg()) || (as_.is_nonpos() && bs.is_nonpos())
-                {
-                    Sign::Nonnegative
-                } else {
-                    Sign::Unknown
-                }
+                // Each entry sums products with the same inferred sign.
+                mul_sign(a.sign(), b.sign())
             }
             Expr::Sum(a, _) => a.sign(),
             Expr::Promote(a, _) => a.sign(),
@@ -229,6 +217,15 @@ impl Expr {
     }
 }
 
+fn array_sign(value: &crate::expr::Array) -> Sign {
+    match (value.is_nonneg(), value.is_nonpos()) {
+        (true, true) => Sign::Zero,
+        (true, false) => Sign::Nonnegative,
+        (false, true) => Sign::Nonpositive,
+        (false, false) => Sign::Unknown,
+    }
+}
+
 /// Combine signs for stacking/concatenation.
 fn combine_signs(exprs: &[Arc<Expr>]) -> Sign {
     if exprs.is_empty() {
@@ -266,7 +263,8 @@ fn combine_signs(exprs: &[Arc<Expr>]) -> Sign {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expr::{constant, nonneg_variable, variable};
+    use crate::atoms::matmul;
+    use crate::expr::{constant, constant_matrix, nonneg_variable, variable};
 
     #[test]
     fn test_sign_basics() {
@@ -332,5 +330,25 @@ mod tests {
         let x = variable(5);
         let n = Expr::Norm2(Arc::new(x));
         assert_eq!(n.sign(), Sign::Nonnegative);
+    }
+
+    #[test]
+    fn test_matmul_sign() {
+        let positive = constant_matrix(vec![0.0, 1.0, 2.0, 3.0], 2, 2);
+        let negative = -positive.clone();
+        let zero = constant_matrix(vec![0.0; 4], 2, 2);
+        let unknown = constant_matrix(vec![-1.0, 2.0, 3.0, -4.0], 2, 2);
+
+        for (a, b, expected) in [
+            (&positive, &positive, Sign::Nonnegative),
+            (&negative, &negative, Sign::Nonnegative),
+            (&positive, &negative, Sign::Nonpositive),
+            (&positive, &unknown, Sign::Unknown),
+            (&negative, &unknown, Sign::Unknown),
+            (&zero, &unknown, Sign::Zero),
+        ] {
+            assert_eq!(matmul(a, b).sign(), expected);
+            assert_eq!(matmul(b, a).sign(), expected);
+        }
     }
 }

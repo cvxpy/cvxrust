@@ -3,14 +3,14 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Arithmetic operator implementations for expressions.
+//! Elementwise arithmetic operators with broadcasting.
 
 use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::sync::Arc;
 
 use crate::atoms::broadcast::broadcast_exprs;
 
-use super::{Expr, constant};
+use super::{Array, Evaluable, Expr, ExprId, constant, constant_dmatrix};
 
 impl Neg for Expr {
     type Output = Expr;
@@ -157,12 +157,52 @@ impl Mul<&Expr> for f64 {
     }
 }
 
-// Division by scalar
+/// Elementwise division by a constant scalar or array expression.
+///
+/// The divisor may contain constants, arithmetic, and shape operations.
+/// Variables and nonlinear atoms are not supported in the divisor.
+///
+/// # Panics
+///
+/// Panics for unsupported divisors, incompatible shapes, zero or nonfinite
+/// divisor entries, or entries whose reciprocals are nonfinite.
+impl Div for Expr {
+    type Output = Expr;
+
+    fn div(self, rhs: Expr) -> Expr {
+        div_exprs(self, rhs)
+    }
+}
+
+impl Div for &Expr {
+    type Output = Expr;
+
+    fn div(self, rhs: &Expr) -> Expr {
+        div_exprs(self.clone(), rhs.clone())
+    }
+}
+
+impl Div<&Expr> for Expr {
+    type Output = Expr;
+
+    fn div(self, rhs: &Expr) -> Expr {
+        div_exprs(self, rhs.clone())
+    }
+}
+
+impl Div<Expr> for &Expr {
+    type Output = Expr;
+
+    fn div(self, rhs: Expr) -> Expr {
+        div_exprs(self.clone(), rhs)
+    }
+}
+
 impl Div<f64> for Expr {
     type Output = Expr;
 
     fn div(self, rhs: f64) -> Expr {
-        mul_exprs(constant(1.0 / rhs), self)
+        div_exprs(self, constant(rhs))
     }
 }
 
@@ -170,7 +210,23 @@ impl Div<f64> for &Expr {
     type Output = Expr;
 
     fn div(self, rhs: f64) -> Expr {
-        mul_exprs(constant(1.0 / rhs), self.clone())
+        div_exprs(self.clone(), constant(rhs))
+    }
+}
+
+impl Div<Expr> for f64 {
+    type Output = Expr;
+
+    fn div(self, rhs: Expr) -> Expr {
+        div_exprs(constant(self), rhs)
+    }
+}
+
+impl Div<&Expr> for f64 {
+    type Output = Expr;
+
+    fn div(self, rhs: &Expr) -> Expr {
+        div_exprs(constant(self), rhs.clone())
     }
 }
 
@@ -189,9 +245,77 @@ fn mul_exprs(lhs: Expr, rhs: Expr) -> Expr {
     Expr::Mul(Arc::new(lhs), Arc::new(rhs))
 }
 
+fn div_exprs(lhs: Expr, rhs: Expr) -> Expr {
+    assert!(
+        is_constant_divisor(&rhs),
+        "division requires a divisor built from constants, arithmetic, and shape operations"
+    );
+    let shape = rhs.shape();
+    let value = rhs
+        .eval(&ConstantContext)
+        .expect("constant divisor must evaluate successfully");
+    let reciprocal = match value {
+        Array::Scalar(value) => constant(checked_reciprocal(value)),
+        Array::Dense(values) => constant_dmatrix(values.map(checked_reciprocal)),
+        Array::Sparse(values) => {
+            // Implicit sparse zeros are also invalid divisors.
+            constant_dmatrix(crate::sparse::csc_to_dense(&values).map(checked_reciprocal))
+        }
+    };
+    let reciprocal = if reciprocal.shape() == shape {
+        reciprocal
+    } else if shape.is_scalar_like() {
+        crate::atoms::promote(&reciprocal, shape)
+    } else {
+        crate::atoms::reshape(&reciprocal, shape)
+    };
+    mul_exprs(lhs, reciprocal)
+}
+
+fn checked_reciprocal(value: f64) -> f64 {
+    assert!(
+        value.is_finite() && value != 0.0,
+        "division requires finite, nonzero divisor entries"
+    );
+    let reciprocal = value.recip();
+    assert!(reciprocal.is_finite(), "divisor reciprocals must be finite");
+    reciprocal
+}
+
+fn is_constant_divisor(expr: &Expr) -> bool {
+    // Nonlinear atoms can impose domains even when they contain no variables.
+    match expr {
+        Expr::Constant(_) => true,
+        Expr::Add(a, b) | Expr::Mul(a, b) | Expr::MatMul(a, b) => {
+            is_constant_divisor(a) && is_constant_divisor(b)
+        }
+        Expr::Neg(a)
+        | Expr::Promote(a, _)
+        | Expr::Sum(a, _)
+        | Expr::Reshape(a, _)
+        | Expr::Index(a, _)
+        | Expr::Transpose(a)
+        | Expr::Trace(a)
+        | Expr::Cumsum(a, _)
+        | Expr::Diag(a) => is_constant_divisor(a),
+        Expr::VStack(exprs) | Expr::HStack(exprs) => exprs.iter().all(|e| is_constant_divisor(e)),
+        _ => false,
+    }
+}
+
+struct ConstantContext;
+
+impl Evaluable for ConstantContext {
+    fn get_variable_value(&self, _id: ExprId) -> Option<&Array> {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::expr::{Shape, constant_matrix, constant_vec, variable};
+    use super::ConstantContext;
+    use crate::atoms::{log, power, quad_over_lin, reshape};
+    use crate::expr::{Shape, constant, constant_matrix, constant_sparse, constant_vec, variable};
 
     #[test]
     fn test_add() {
@@ -224,6 +348,88 @@ mod tests {
 
         let z = &x * 2.0;
         assert_eq!(z.shape(), Shape::vector(5));
+    }
+
+    #[test]
+    fn test_division_owned_and_borrowed_operands() {
+        let numerator = constant_vec(vec![4.0, 8.0]);
+        let divisor = constant_vec(vec![2.0, 4.0]);
+        for quotient in [
+            &numerator / &divisor,
+            numerator.clone() / &divisor,
+            &numerator / divisor.clone(),
+            numerator.clone() / divisor.clone(),
+        ] {
+            assert_eq!(quotient.shape(), numerator.shape());
+            let values = quotient.eval(&ConstantContext).unwrap();
+            assert!((values[(0, 0)] - 2.0).abs() < 1e-12);
+            assert!((values[(1, 0)] - 2.0).abs() < 1e-12);
+        }
+        for quotient in [&numerator / 2.0, numerator / 2.0] {
+            let values = quotient.eval(&ConstantContext).unwrap();
+            assert!((values[(0, 0)] - 2.0).abs() < 1e-12);
+            assert!((values[(1, 0)] - 4.0).abs() < 1e-12);
+        }
+        for quotient in [8.0 / &divisor, 8.0 / divisor] {
+            let values = quotient.eval(&ConstantContext).unwrap();
+            assert!((values[(0, 0)] - 4.0).abs() < 1e-12);
+            assert!((values[(1, 0)] - 2.0).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_division_preserves_computed_divisor_shape() {
+        let divisor = reshape(&(constant_vec(vec![1.0, 3.0]) + constant(1.0)), 2);
+        let quotient = constant(8.0) / divisor;
+        assert_eq!(quotient.shape(), Shape::vector(2));
+        let values = quotient.eval(&ConstantContext).unwrap();
+        assert!((values[(0, 0)] - 4.0).abs() < 1e-12);
+        assert!((values[(1, 0)] - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_division_rejects_invalid_entries() {
+        let x = variable((2, 2));
+        for value in [
+            0.0,
+            -0.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::from_bits(1),
+        ] {
+            assert!(std::panic::catch_unwind(|| &x / value).is_err());
+            assert!(std::panic::catch_unwind(|| &x / constant(value)).is_err());
+            assert!(
+                std::panic::catch_unwind(|| {
+                    &x / constant_matrix(vec![1.0, 2.0, value, 4.0], 2, 2)
+                })
+                .is_err()
+            );
+        }
+        let sparse_with_implicit_zeros = constant_sparse(nalgebra_sparse::CscMatrix::identity(2));
+        assert!(std::panic::catch_unwind(|| &x / sparse_with_implicit_zeros).is_err());
+    }
+
+    #[test]
+    fn test_division_rejects_variable_and_nonlinear_divisors() {
+        let x = variable(2);
+        for divisor in [
+            variable(2),
+            0.0 * &x + constant(1.0),
+            power(&x, 0.0),
+            quad_over_lin(&constant(1.0), &constant(-1.0)),
+            power(&log(&constant(-1.0)), 0.0),
+            constant(1.0) + power(&log(&constant(-1.0)), 0.0),
+        ] {
+            assert!(std::panic::catch_unwind(|| &x / divisor).is_err());
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_division_rejects_incompatible_shapes() {
+        let _ = variable(2) / constant_vec(vec![1.0, 2.0, 3.0]);
     }
 
     #[test]

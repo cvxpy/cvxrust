@@ -8,7 +8,7 @@ use std::sync::Arc;
 use approx::assert_abs_diff_eq;
 
 use super::*;
-use crate::atoms::{matmul, promote, quad_form, sum, sum_axis, sum_squares};
+use crate::atoms::{matmul, promote, quad_form, reshape, sum, sum_axis, sum_squares};
 use crate::expr::{
     VariableExt, constant, constant_dmatrix, constant_matrix, constant_sparse, constant_vec,
     variable,
@@ -561,6 +561,51 @@ fn test_canonicalize_matmul_preserves_column_matrix_result_shape() {
 }
 
 #[test]
+fn test_canonicalize_constant_matmul_preserves_shapes_and_values() {
+    let vector = reshape(&constant_vec(vec![1.0, 2.0]), 2);
+    for (a, b, shape, values) in [
+        (
+            vector.clone(),
+            reshape(&constant_vec(vec![3.0, 4.0]), 2),
+            Shape::scalar(),
+            vec![11.0],
+        ),
+        (
+            vector,
+            constant_matrix(vec![3.0, 4.0, 5.0, 6.0, 7.0, 8.0], 2, 3),
+            Shape::vector(3),
+            vec![11.0, 17.0, 23.0],
+        ),
+        (
+            constant_matrix(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3, 2),
+            reshape(&constant_vec(vec![3.0, 4.0]), 2),
+            Shape::vector(3),
+            vec![19.0, 26.0, 33.0],
+        ),
+        (
+            constant_matrix(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 2, 3),
+            constant_matrix(vec![7.0, 8.0, 9.0, 10.0, 11.0, 12.0], 3, 2),
+            Shape::matrix(2, 2),
+            vec![76.0, 100.0, 103.0, 136.0],
+        ),
+    ] {
+        let product = matmul(&a, &b);
+        let result = canonicalize(&product, false, &mut VariableDomains::default());
+        let lin = result.expr.as_linear();
+        assert_eq!(product.shape(), shape);
+        assert_eq!(lin.shape, shape);
+        assert!(lin.coeffs.is_empty());
+        assert!(result.constraints.is_empty());
+        assert!(result.aux_vars.is_empty());
+        assert_abs_diff_eq!(
+            lin.constant,
+            DMatrix::from_vec(shape.rows(), shape.cols(), values),
+            epsilon = 1e-12
+        );
+    }
+}
+
+#[test]
 fn test_canonicalize_mul_sees_promoted_scalar_constant_privately() {
     let x = variable((2, 2));
     let x_id = x.variable_id().unwrap();
@@ -574,6 +619,108 @@ fn test_canonicalize_mul_sees_promoted_scalar_constant_privately() {
     assert_eq!(lin.shape, Shape::matrix(2, 2));
     assert_eq!(coeff, DMatrix::identity(4, 4) * 3.0);
     assert!(lin.constant.iter().all(|v| v.abs() < 1e-10));
+}
+
+#[test]
+fn test_canonicalize_mul_scalar_coefficients_preserve_native_quadratic() {
+    let x = variable(2);
+    let id = x.variable_id().unwrap();
+    let quadratic = sum_squares(&x);
+    for coefficient in [
+        constant(3.0),
+        constant_vec(vec![3.0]),
+        constant_matrix(vec![3.0], 1, 1),
+        constant_sparse(crate::sparse::dense_to_csc(&DMatrix::from_element(
+            1, 1, 3.0,
+        ))),
+        promote(&constant(3.0), 1),
+        constant(1.0) + constant(2.0),
+        matmul(
+            &reshape(&constant_vec(vec![1.0, 1.0]), 2),
+            &reshape(&constant_vec(vec![1.0, 2.0]), 2),
+        ),
+    ] {
+        for expression in [
+            &coefficient * &quadratic,
+            &quadratic * &coefficient,
+            Expr::Mul(Arc::new(coefficient.clone()), Arc::new(quadratic.clone())),
+            Expr::Mul(Arc::new(quadratic.clone()), Arc::new(coefficient)),
+        ] {
+            let result = canonicalize(&expression, true, &mut VariableDomains::default());
+            assert!(result.aux_vars.is_empty());
+            assert!(result.constraints.is_empty());
+            let CanonExpr::Quadratic(q) = result.expr else {
+                panic!("scalar weighting must retain the native quadratic objective");
+            };
+            let stuffed = stuff_problem(&q, &[], &[(id, x.shape())]);
+            assert_abs_diff_eq!(
+                csc_to_dense(&stuffed.p),
+                DMatrix::identity(2, 2) * 6.0,
+                epsilon = 1e-12
+            );
+            assert!(stuffed.q.iter().all(|entry| entry.abs() < 1e-12));
+            assert_abs_diff_eq!(stuffed.objective_offset, 0.0, epsilon = 1e-12);
+        }
+    }
+}
+
+#[test]
+fn test_canonicalize_division_preserves_native_quadratic() {
+    let x = variable(2);
+    let id = x.variable_id().unwrap();
+    for divisor in [
+        constant(3.0),
+        constant_vec(vec![3.0]),
+        constant_sparse(crate::sparse::dense_to_csc(&DMatrix::from_element(
+            1, 1, 3.0,
+        ))),
+        crate::atoms::reshape(&constant_vec(vec![3.0]), 1),
+        crate::atoms::cumsum(&constant(3.0)),
+        constant(1.0) + constant(2.0),
+    ] {
+        let objective = sum_squares(&x) / divisor;
+        let result = canonicalize(&objective, true, &mut VariableDomains::default());
+        assert!(result.aux_vars.is_empty());
+        assert!(result.constraints.is_empty());
+        let CanonExpr::Quadratic(q) = result.expr else {
+            panic!("scalar division must retain the native quadratic objective");
+        };
+        let stuffed = stuff_problem(&q, &[], &[(id, x.shape())]);
+        assert_abs_diff_eq!(
+            csc_to_dense(&stuffed.p),
+            DMatrix::identity(2, 2) * (2.0 / 3.0),
+            epsilon = 1e-12
+        );
+        assert!(stuffed.q.iter().all(|entry| entry.abs() < 1e-12));
+        assert_abs_diff_eq!(stuffed.objective_offset, 0.0, epsilon = 1e-12);
+    }
+}
+
+#[test]
+fn test_canonicalize_mul_direct_constant_broadcast() {
+    let row = constant_matrix(vec![2.0, -3.0, 0.0], 1, 3);
+    let column = constant_matrix(vec![4.0, -1.0], 2, 1);
+    let expected = DMatrix::from_vec(2, 3, vec![8.0, -2.0, -12.0, 3.0, 0.0, 0.0]);
+    for (a, b) in [(&row, &column), (&column, &row)] {
+        let expr = Expr::Mul(Arc::new(a.clone()), Arc::new(b.clone()));
+        let result = canonicalize(&expr, false, &mut VariableDomains::default());
+        let lin = result.expr.as_linear();
+        assert_eq!(lin.shape, expr.shape());
+        assert!(lin.coeffs.is_empty());
+        assert!(result.constraints.is_empty());
+        assert!(result.aux_vars.is_empty());
+        assert_abs_diff_eq!(lin.constant, expected, epsilon = 1e-12);
+    }
+}
+
+#[test]
+#[should_panic]
+fn test_canonicalize_mul_direct_incompatible_shapes() {
+    let expr = Expr::Mul(
+        Arc::new(constant_matrix(vec![1.0; 6], 2, 3)),
+        Arc::new(variable((3, 2))),
+    );
+    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 
 #[test]

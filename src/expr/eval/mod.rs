@@ -31,6 +31,7 @@ use super::expression::{Array, Expr, ExprId};
 
 mod affine;
 mod broadcast;
+mod constant;
 mod nonlinear;
 mod structural;
 
@@ -38,6 +39,7 @@ mod structural;
 mod tests;
 
 use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
+pub(crate) use constant::{ConstantEvaluation, evaluate_constant};
 use nonlinear::{
     eval_elementwise, eval_maximum, eval_minimum, eval_norm1, eval_norm2, eval_norminf,
     eval_quad_form, eval_quad_over_lin,
@@ -102,88 +104,99 @@ impl Expr {
 
     /// Evaluate this expression, returning `Result<Array>`.
     pub fn eval<E: Evaluable>(&self, ctx: &E) -> crate::Result<Array> {
-        match self {
-            Expr::Variable(v) => ctx
+        if let Expr::Variable(v) = self {
+            return ctx
                 .get_variable_value(v.id)
                 .cloned()
-                .ok_or_else(|| crate::CvxError::InvalidProblem("Variable not in solution".into())),
+                .ok_or_else(|| crate::CvxError::InvalidProblem("Variable not in solution".into()));
+        }
+        self.eval_with(|child| child.eval(ctx))
+    }
+
+    /// Evaluate one node using the supplied operand values.
+    pub(crate) fn eval_with(
+        &self,
+        mut evaluate: impl FnMut(&Expr) -> crate::Result<Array>,
+    ) -> crate::Result<Array> {
+        match self {
+            Expr::Variable(_) => evaluate(self),
             Expr::Constant(c) => Ok(c.value.clone()),
 
             Expr::Add(a, b) => {
-                let av = a.eval(ctx)?;
-                let bv = b.eval(ctx)?;
+                let av = evaluate(a)?;
+                let bv = evaluate(b)?;
                 eval_add(av, &a.shape(), bv, &b.shape())
             }
-            Expr::Neg(a) => Ok(eval_neg(a.eval(ctx)?)),
+            Expr::Neg(a) => Ok(eval_neg(evaluate(a)?)),
             Expr::Mul(a, b) => {
-                let av = a.eval(ctx)?;
-                let bv = b.eval(ctx)?;
+                let av = evaluate(a)?;
+                let bv = evaluate(b)?;
                 eval_mul(av, &a.shape(), bv, &b.shape())
             }
-            Expr::Promote(a, shape) => eval_promote(a.eval(ctx)?, shape),
-            Expr::Sum(a, axis) => eval_sum(a.eval(ctx)?, *axis),
-            Expr::Reshape(a, shape) => eval_reshape(a.eval(ctx)?, shape),
-            Expr::Index(a, spec) => eval_index(a.eval(ctx)?, spec),
+            Expr::Promote(a, shape) => eval_promote(evaluate(a)?, shape),
+            Expr::Sum(a, axis) => eval_sum(evaluate(a)?, *axis),
+            Expr::Reshape(a, shape) => eval_reshape(evaluate(a)?, shape),
+            Expr::Index(a, spec) => eval_index(evaluate(a)?, spec),
             Expr::VStack(exprs) => {
-                let arrs: crate::Result<Vec<_>> = exprs.iter().map(|e| e.eval(ctx)).collect();
+                let arrs: crate::Result<Vec<_>> = exprs.iter().map(|e| evaluate(e)).collect();
                 eval_vstack(arrs?)
             }
             Expr::HStack(exprs) => {
-                let arrs: crate::Result<Vec<_>> = exprs.iter().map(|e| e.eval(ctx)).collect();
+                let arrs: crate::Result<Vec<_>> = exprs.iter().map(|e| evaluate(e)).collect();
                 eval_hstack(arrs?)
             }
-            Expr::Transpose(a) => Ok(eval_transpose(a.eval(ctx)?)),
-            Expr::Trace(a) => Ok(eval_trace(a.eval(ctx)?)),
+            Expr::Transpose(a) => Ok(eval_transpose(evaluate(a)?)),
+            Expr::Trace(a) => Ok(eval_trace(evaluate(a)?)),
             Expr::MatMul(a, b) => {
-                let av = a.eval(ctx)?;
-                let bv = b.eval(ctx)?;
+                let av = evaluate(a)?;
+                let bv = evaluate(b)?;
                 eval_matmul(av, &a.shape(), bv, &b.shape())
             }
-            Expr::Norm1(a) => Ok(Array::Scalar(eval_norm1(&a.eval(ctx)?))),
-            Expr::Norm2(a) => Ok(Array::Scalar(eval_norm2(&a.eval(ctx)?))),
-            Expr::NormInf(a) => Ok(Array::Scalar(eval_norminf(&a.eval(ctx)?))),
-            Expr::Abs(a) => Ok(eval_elementwise(a.eval(ctx)?, f64::abs)),
-            Expr::Pos(a) => Ok(eval_elementwise(a.eval(ctx)?, |x| x.max(0.0))),
-            Expr::NegPart(a) => Ok(eval_elementwise(a.eval(ctx)?, |x| (-x).max(0.0))),
+            Expr::Norm1(a) => Ok(Array::Scalar(eval_norm1(&evaluate(a)?))),
+            Expr::Norm2(a) => Ok(Array::Scalar(eval_norm2(&evaluate(a)?))),
+            Expr::NormInf(a) => Ok(Array::Scalar(eval_norminf(&evaluate(a)?))),
+            Expr::Abs(a) => Ok(eval_elementwise(evaluate(a)?, f64::abs)),
+            Expr::Pos(a) => Ok(eval_elementwise(evaluate(a)?, |x| x.max(0.0))),
+            Expr::NegPart(a) => Ok(eval_elementwise(evaluate(a)?, |x| (-x).max(0.0))),
             Expr::Maximum(exprs) => {
                 let arrs: crate::Result<Vec<_>> = exprs
                     .iter()
-                    .map(|e| e.eval(ctx).map(|array| (array, e.shape())))
+                    .map(|e| evaluate(e).map(|array| (array, e.shape())))
                     .collect();
                 eval_maximum(arrs?)
             }
             Expr::Minimum(exprs) => {
                 let arrs: crate::Result<Vec<_>> = exprs
                     .iter()
-                    .map(|e| e.eval(ctx).map(|array| (array, e.shape())))
+                    .map(|e| evaluate(e).map(|array| (array, e.shape())))
                     .collect();
                 eval_minimum(arrs?)
             }
             Expr::QuadForm(x, p) => {
-                let xv = x.eval(ctx)?;
-                let pv = p.eval(ctx)?;
+                let xv = evaluate(x)?;
+                let pv = evaluate(p)?;
                 eval_quad_form(xv, pv)
             }
             Expr::SumSquares(a) => {
-                let av = a.eval(ctx)?;
+                let av = evaluate(a)?;
                 Ok(Array::Scalar(eval_norm2(&av).powi(2)))
             }
             Expr::QuadOverLin(x, y) => {
-                let xv = x.eval(ctx)?;
-                let yv = y.eval(ctx)?;
+                let xv = evaluate(x)?;
+                let yv = evaluate(y)?;
                 eval_quad_over_lin(xv, yv)
             }
-            Expr::Exp(a) => Ok(eval_elementwise(a.eval(ctx)?, f64::exp)),
-            Expr::Log(a) => Ok(eval_elementwise(a.eval(ctx)?, f64::ln)),
-            Expr::Entropy(a) => Ok(eval_elementwise(a.eval(ctx)?, |x| {
+            Expr::Exp(a) => Ok(eval_elementwise(evaluate(a)?, f64::exp)),
+            Expr::Log(a) => Ok(eval_elementwise(evaluate(a)?, f64::ln)),
+            Expr::Entropy(a) => Ok(eval_elementwise(evaluate(a)?, |x| {
                 if x <= 0.0 { 0.0 } else { -x * x.ln() }
             })),
             Expr::Power(a, p) => {
                 let p = *p;
-                Ok(eval_elementwise(a.eval(ctx)?, move |x| x.powf(p)))
+                Ok(eval_elementwise(evaluate(a)?, move |x| x.powf(p)))
             }
-            Expr::Cumsum(a, axis) => eval_cumsum(a.eval(ctx)?, *axis),
-            Expr::Diag(a) => Ok(eval_diag(a.eval(ctx)?, &a.shape())),
+            Expr::Cumsum(a, axis) => eval_cumsum(evaluate(a)?, *axis),
+            Expr::Diag(a) => Ok(eval_diag(evaluate(a)?, &a.shape())),
         }
     }
 }

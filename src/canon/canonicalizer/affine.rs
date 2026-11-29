@@ -9,6 +9,7 @@ use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
 use super::{CanonContext, CanonExpr, ConeConstraint};
+use crate::atoms::broadcast::broadcast_exprs;
 use crate::canon::lin_expr::LinExpr;
 use crate::expr::{Array, Expr, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
@@ -31,13 +32,17 @@ impl CanonContext<'_> {
         b: &Expr,
         for_objective: bool,
     ) -> CanonExpr {
-        // Zero terms can be constant while still referencing variables with bounds.
-        let a_is_const = a.variables().is_empty() || a.curvature().is_constant();
-        let b_is_const = b.variables().is_empty() || b.curvature().is_constant();
         let result_shape = a
             .shape()
             .broadcast(&b.shape())
             .unwrap_or_else(|| panic!("cannot broadcast shapes {} and {}", a.shape(), b.shape()));
+        // Direct Expr::Mul operands need the same broadcasting as operator-built ones.
+        let (a, b) = broadcast_exprs(a.clone(), b.clone());
+        let (a, b) = (&a, &b);
+
+        // Variable-free nonlinear atoms can still introduce auxiliary coefficients.
+        let a_is_const = a.curvature().is_constant();
+        let b_is_const = b.curvature().is_constant();
 
         // Handle scalar multiplication first (most common case)
         let scalar_operand = scalar_constant_value(a)
@@ -127,8 +132,8 @@ impl CanonContext<'_> {
     }
 
     pub(super) fn canonicalize_matmul(&mut self, a: &Expr, b: &Expr) -> CanonExpr {
-        let a_is_const = a.variables().is_empty() || a.curvature().is_constant();
-        let b_is_const = b.variables().is_empty() || b.curvature().is_constant();
+        let a_is_const = a.curvature().is_constant();
+        let b_is_const = b.curvature().is_constant();
         let result_shape = a.shape().matmul(&b.shape()).unwrap_or_else(|| {
             panic!(
                 "cannot matrix-multiply shapes {} and {}",
@@ -141,7 +146,12 @@ impl CanonContext<'_> {
             // A is constant expression, B has variables: A B is affine in B
             let ca = self.canonicalize_expr(a, false).as_linear().clone();
             let cb = self.canonicalize_expr(b, false).as_linear().clone();
-            let a_arr = Array::Dense(ca.constant);
+            let left = if a.shape().is_vector() {
+                ca.constant.transpose()
+            } else {
+                ca.constant
+            };
+            let a_arr = Array::Dense(left);
             return CanonExpr::Linear(self.matmul_const_lin(&a_arr, &cb, result_shape));
         }
         if b_is_const && !a_is_const {
@@ -155,10 +165,18 @@ impl CanonContext<'_> {
             // Both constant - evaluate and return constant
             let ca = self.canonicalize_expr(a, false).as_linear().clone();
             let cb = self.canonicalize_expr(b, false).as_linear().clone();
-            let result = &ca.constant * &cb.constant;
+            let left = if a.shape().is_vector() {
+                ca.constant.transpose()
+            } else {
+                ca.constant
+            };
+            let result = left * cb.constant;
             return CanonExpr::Linear(LinExpr {
                 coeffs: std::collections::HashMap::new(),
-                constant: result,
+                constant: result.reshape_generic(
+                    nalgebra::Dyn(result_shape.rows()),
+                    nalgebra::Dyn(result_shape.cols()),
+                ),
                 shape: result_shape,
             });
         }
@@ -205,7 +223,8 @@ impl CanonContext<'_> {
             new_coeffs.insert(*var_id, dense_to_csc(&new_coeff_data));
         }
 
-        let new_const = &a_mat * &b.constant;
+        let new_const = (&a_mat * &b.constant)
+            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
 
         LinExpr {
             coeffs: new_coeffs,
@@ -224,8 +243,11 @@ impl CanonContext<'_> {
             Array::Sparse(s) => csc_to_dense(s),
         };
 
-        let m = a.shape.rows(); // rows of E
-        let n = a.shape.cols(); // cols of E (should equal b_mat.nrows())
+        let (m, n) = if a.shape.is_vector() {
+            (1, a.shape.size())
+        } else {
+            (a.shape.rows(), a.shape.cols())
+        };
         let p = b_mat.ncols(); // cols of result
 
         let mut new_coeffs = std::collections::HashMap::new();
@@ -254,7 +276,12 @@ impl CanonContext<'_> {
             new_coeffs.insert(*var_id, dense_to_csc(&new_coeff_data));
         }
 
-        let new_const = &a.constant * &b_mat;
+        let left = a
+            .constant
+            .clone()
+            .reshape_generic(nalgebra::Dyn(m), nalgebra::Dyn(n));
+        let new_const = (left * &b_mat)
+            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
 
         LinExpr {
             coeffs: new_coeffs,
