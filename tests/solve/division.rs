@@ -1,0 +1,160 @@
+/*
+Copyright 2026 CVXRust Authors
+SPDX-License-Identifier: Apache-2.0
+*/
+
+//! Elementwise division by constant arrays.
+
+use approx::assert_abs_diff_eq;
+use cvxrust::prelude::*;
+use cvxrust::sparse::csc_from_triplets;
+
+use super::TOL;
+
+fn assert_division_values(
+    quotient: Expr,
+    x: &Expr,
+    target: Expr,
+    expected: &[f64],
+    maximize: bool,
+) {
+    assert_eq!(quotient.shape().size(), expected.len());
+    let output = variable(quotient.shape());
+    let builder = if maximize {
+        Problem::maximize(sum(&output)).constraint(output.le(quotient.clone()))
+    } else {
+        Problem::minimize(sum(&output)).constraint(output.ge(quotient.clone()))
+    };
+    let problem = builder.constraint(x.eq(target)).build();
+    assert!(problem.is_dcp());
+    let solution = problem.solve().expect("division problem should solve");
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert_abs_diff_eq!(
+        solution.value.unwrap(),
+        expected.iter().sum::<f64>(),
+        epsilon = TOL
+    );
+    let evaluated = quotient.eval(&solution).unwrap();
+    let solved = output.eval(&solution).unwrap();
+    let rows = quotient.shape().rows();
+    for (index, &value) in expected.iter().enumerate() {
+        assert_abs_diff_eq!(solved[(index % rows, index / rows)], value, epsilon = TOL);
+        assert_abs_diff_eq!(
+            evaluated[(index % rows, index / rows)],
+            value,
+            epsilon = TOL
+        );
+    }
+}
+
+#[test]
+fn division_arrays_scale_convex_and_concave_entries() {
+    let x = variable(3);
+    for sign in [1.0, -1.0] {
+        let entries = vec![2.0 * sign, 3.0 * sign, 4.0 * sign];
+        for denominator in [
+            constant_vec(entries.clone()),
+            constant_sparse(csc_from_triplets(
+                3,
+                1,
+                vec![0, 1, 2],
+                vec![0, 0, 0],
+                entries,
+            )),
+        ] {
+            assert_division_values(
+                abs(&x) / &denominator,
+                &x,
+                constant_vec(vec![-2.0, 6.0, -12.0]),
+                &[sign, 2.0 * sign, 3.0 * sign],
+                sign < 0.0,
+            );
+            assert_division_values(
+                log(&x) / &denominator,
+                &x,
+                constant_vec(vec![std::f64::consts::E, 2.0_f64.exp(), 3.0_f64.exp()]),
+                &[0.5 * sign, (2.0 / 3.0) * sign, 0.75 * sign],
+                sign > 0.0,
+            );
+        }
+    }
+}
+
+#[test]
+fn division_broadcasts_scalars_rows_and_columns() {
+    let x = variable((2, 3));
+    for (denominator, expected) in [
+        (constant(2.0), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+        (
+            constant_matrix(vec![1.0, 3.0, 4.0], 1, 3) + ones((1, 3)),
+            [1.0, 2.0, 1.5, 2.0, 2.0, 2.4],
+        ),
+        (
+            constant_matrix(vec![2.0, 4.0], 2, 1),
+            [1.0, 1.0, 3.0, 2.0, 5.0, 3.0],
+        ),
+    ] {
+        let quotient = abs(&x) / denominator;
+        assert_eq!(quotient.shape(), x.shape());
+        assert_division_values(
+            quotient,
+            &x,
+            constant_matrix(vec![2.0, -4.0, 6.0, -8.0, 10.0, -12.0], 2, 3),
+            &expected,
+            false,
+        );
+    }
+
+    let vector = variable(2);
+    let denominator = reshape(&constant_vec(vec![2.0, 5.0]), 2);
+    let quotient = norm2(&vector) / denominator;
+    assert_eq!(quotient.shape(), Shape::vector(2));
+    assert_division_values(
+        quotient,
+        &vector,
+        constant_vec(vec![3.0, 4.0]),
+        &[2.5, 1.0],
+        false,
+    );
+}
+
+#[test]
+fn division_weights_select_the_lower_cost_simplex_vertex() {
+    let x = variable(2);
+    for sign in [1.0, -1.0] {
+        let quotient = abs(&x) / constant_vec(vec![2.0 * sign, 4.0 * sign]);
+        let builder = if sign > 0.0 {
+            Problem::minimize(sum(&quotient))
+        } else {
+            Problem::maximize(sum(&quotient))
+        };
+        let problem = builder.subject_to([x.ge(0.0), sum(&x).eq(1.0)]).build();
+        assert!(problem.is_dcp());
+        let solution = problem.solve().expect("division problem should solve");
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), 0.25 * sign, epsilon = TOL);
+        let value = x.eval(&solution).unwrap();
+        assert_abs_diff_eq!(value[(0, 0)], 0.0, epsilon = TOL);
+        assert_abs_diff_eq!(value[(1, 0)], 1.0, epsilon = TOL);
+    }
+}
+
+#[test]
+fn division_mixed_signs_allow_affine_but_reject_nonlinear_expressions() {
+    let x = variable(2);
+    let denominator = constant_vec(vec![2.0, -4.0]);
+    for maximize in [false, true] {
+        assert_division_values(
+            &x / &denominator,
+            &x,
+            constant_vec(vec![-2.0, 12.0]),
+            &[-1.0, -3.0],
+            maximize,
+        );
+    }
+    for quotient in [abs(&x) / &denominator, log(&x) / &denominator] {
+        let problem = Problem::minimize(sum(&quotient)).build();
+        assert!(!problem.is_dcp());
+        assert!(matches!(problem.solve(), Err(CvxError::NotDcp(_))));
+    }
+}

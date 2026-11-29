@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 mod atoms;
 mod broadcasting;
 mod constants;
+mod division;
 mod domains;
 mod matrix;
 mod objectives;
