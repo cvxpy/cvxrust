@@ -3,7 +3,9 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Arithmetic operator implementations for expressions.
+//! Elementwise arithmetic operators with broadcasting for `+`, `-`, and `*`.
+//!
+//! Division accepts an `f64` scalar divisor and scales every entry by its reciprocal.
 
 use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::sync::Arc;

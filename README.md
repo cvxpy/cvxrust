@@ -87,7 +87,7 @@ cargo doc --open
 ## Expression Atoms
 
 ### Affine Operations
-- Arithmetic: `+`, `-`, `*` (scalar), `/` (scalar)
+- Elementwise arithmetic: `+`, `-`; `*` by constant scalars or arrays; `/` by scalar constants
 - Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`
 - Structural: `reshape`, `flatten`, `vstack`, `hstack`, `transpose`, `diag`
 - Linear algebra: `matmul`, `dot`, `trace`
@@ -178,14 +178,14 @@ let dual_0 = solution.constraint_dual(0);  // Dual for first constraint
 ### Least Squares
 ```rust
 let x = variable(n);
-let residual = &A * &x - &b;
+let residual = matmul(&A, &x) - &b;
 let solution = Problem::minimize(sum_squares(&residual)).solve()?;
 ```
 
 ### L1 Regularized Regression (Lasso)
 ```rust
 let x = variable(n);
-let loss = sum_squares(&(&A * &x - &b));
+let loss = sum_squares(&(matmul(&A, &x) - &b));
 let reg = norm1(&x);
 let solution = Problem::minimize(loss + lambda * reg).solve()?;
 ```
@@ -230,9 +230,11 @@ cvxrust enforces [Disciplined Convex Programming](https://dcp.stanford.edu/) rul
 - `concave >= convex`
 - `affine == affine`
 
-Curvature is determined by DCP composition rules - for example, `convex + convex = convex`, and `nonneg * convex = convex`. See [dcp.stanford.edu](https://dcp.stanford.edu/) for a complete reference.
+Curvature follows DCP composition rules, such as `convex + convex = convex`.
+Multiplication by a nonnegative constant preserves convexity.
+See [dcp.stanford.edu](https://dcp.stanford.edu/) for a complete reference.
 
-Problems that violate DCP rules will return a `DcpError`.
+Problems that violate DCP rules return `CvxError::NotDcp`.
 
 ## Architecture
 

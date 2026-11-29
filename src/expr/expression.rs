@@ -82,11 +82,13 @@ pub enum Expr {
     Constant(ConstantData),
 
     // Affine atoms
-    /// Addition: `a + b`.
+    /// Elementwise addition with broadcasting: `a + b`.
     Add(Arc<Expr>, Arc<Expr>),
-    /// Negation: `-a`.
+    /// Elementwise negation: `-a`.
     Neg(Arc<Expr>),
-    /// Multiplication: `a * b` (scalar or matrix).
+    /// Elementwise multiplication with broadcasting: `a * b`.
+    ///
+    /// DCP requires a constant operand. Use [`Expr::MatMul`] for matrix multiplication.
     Mul(Arc<Expr>, Arc<Expr>),
     /// Promote a scalar-like expression to a larger shape.
     Promote(Arc<Expr>, Shape),

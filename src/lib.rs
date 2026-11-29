@@ -23,7 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 //! let a = constant_dmatrix(/* your matrix */);
 //! let b = constant_vec(/* your vector */);
 //!
-//! let solution = Problem::minimize(sum_squares(&(&a.matmul(&x) - &b)))
+//! let solution = Problem::minimize(sum_squares(&(matmul(&a, &x) - &b)))
 //!     .subject_to([x.ge(constant(0.0))])
 //!     .solve()?;
 //!
@@ -40,10 +40,39 @@ SPDX-License-Identifier: Apache-2.0
 //! Curvature follows DCP composition rules (e.g., `convex + convex = convex`).
 //! See <https://dcp.stanford.edu/> for details.
 //!
+//! The operators `+`, `-`, `*`, and `/` act elementwise. Addition, subtraction,
+//! and multiplication broadcast compatible shapes; division accepts an `f64`
+//! scalar divisor. Use [`atoms::matmul`] for matrix multiplication.
+//!
+//! Multiplication by constant scalars or arrays preserves convexity
+//! and concavity when their entries are known to be nonnegative, and reverses
+//! them when the entries are known to be nonpositive. Mixed-sign weights require
+//! an affine operand. All-zero weights give constant curvature while retaining
+//! the operand's domain restrictions. An operand with unknown curvature remains
+//! non-DCP even when multiplied by zero.
+//!
+//! For example, minimize the weighted L1 norm `2 * abs(x_0) + 3 * abs(x_1)`:
+//!
+//! ```
+//! use cvxrust::prelude::*;
+//!
+//! let x = variable(2);
+//! let weights = constant_vec(vec![2.0, 3.0]);
+//! let solution = Problem::minimize(sum(&(weights * abs(&x))))
+//!     .subject_to([x.ge(0.0), sum(&x).eq(1.0)])
+//!     .solve()
+//!     .unwrap();
+//!
+//! assert!((solution[&x][(0, 0)] - 1.0).abs() < 1e-5);
+//! assert!(solution[&x][(1, 0)].abs() < 1e-5);
+//! assert!((solution.value.unwrap() - 2.0).abs() < 1e-5);
+//! ```
+//!
 //! ## Supported Atoms
 //!
 //! ### Affine (both convex and concave)
-//! - Arithmetic: `+`, `-`, `*` (by scalar), `/` (by scalar)
+//! - Elementwise arithmetic: `+`, `-`; `*` by constant scalars or arrays;
+//!   `/` by scalar constants
 //! - Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`, `trace`
 //! - Structural: `reshape`, `transpose`, `vstack`, `hstack`
 //! - Linear algebra: `matmul`, `dot`
