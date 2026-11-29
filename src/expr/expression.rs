@@ -140,7 +140,8 @@ pub enum Expr {
     Power(Arc<Expr>, f64),
 
     // Additional affine atoms
-    /// Cumulative sum along axis.
+    /// Cumulative sum preserving shape: `None` or `Some(0)` accumulates down
+    /// each matrix column, and `Some(1)` accumulates across each row.
     Cumsum(Arc<Expr>, Option<usize>),
     /// Diagonal matrix from vector (or diagonal of matrix).
     Diag(Arc<Expr>),

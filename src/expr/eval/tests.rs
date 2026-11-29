@@ -536,6 +536,45 @@ fn test_eval_sum() {
 }
 
 #[test]
+fn test_eval_cumsum_matrix_axes() {
+    let values = DMatrix::from_vec(2, 3, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    let x = variable((2, 3));
+    let ctx = TestCtx(HashMap::from([(
+        x.variable_id().unwrap(),
+        Array::Dense(values.clone()),
+    )]));
+    for input in [
+        x,
+        constant_dmatrix(values.clone()),
+        constant_sparse(crate::sparse::dense_to_csc(&values)),
+    ] {
+        for (expression, entries) in [
+            (cumsum(&input), vec![1.0, 3.0, 3.0, 7.0, 5.0, 11.0]),
+            (cumsum_axis(&input, 0), vec![1.0, 3.0, 3.0, 7.0, 5.0, 11.0]),
+            (cumsum_axis(&input, 1), vec![1.0, 2.0, 4.0, 6.0, 9.0, 12.0]),
+        ] {
+            assert_eq!(expression.shape(), input.shape());
+            let actual = affine::arr_to_dense(expression.eval(&ctx).unwrap());
+            assert_eq!(actual.shape(), (2, 3));
+            let expected = DMatrix::from_vec(2, 3, entries);
+            assert!((actual - expected).norm() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn test_eval_cumsum_rejects_invalid_direct_axis() {
+    let (x, ctx) = make_var_vec(vec![1.0, 2.0, 3.0]);
+    for input in [x, constant_vec(vec![1.0, 2.0, 3.0])] {
+        let expression = Expr::Cumsum(Arc::new(input), Some(2));
+        assert!(matches!(
+            expression.eval(&ctx),
+            Err(CvxError::InvalidProblem(_))
+        ));
+    }
+}
+
+#[test]
 fn test_eval_matrix_first_axis_slice() {
     let x = constant_dmatrix(DMatrix::from_row_slice(
         3,

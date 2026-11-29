@@ -16,8 +16,8 @@ pub mod nonlinear;
 
 // Re-export affine operations
 pub use affine::{
-    cumsum, diag, dot, flatten, hstack, index, indexc, matmul, promote, reshape, select, slice,
-    slicec, sum, sum_axis, trace, transpose, vstack,
+    cumsum, cumsum_axis, diag, dot, flatten, hstack, index, indexc, matmul, promote, reshape,
+    select, slice, slicec, sum, sum_axis, trace, transpose, vstack,
 };
 
 // Re-export nonlinear atoms

@@ -96,6 +96,46 @@ fn test_canonicalize_variable() {
 }
 
 #[test]
+fn test_canonicalize_cumsum_raw_axis_one_scalar_and_vector() {
+    for shape in [Shape::scalar(), Shape::vector(3)] {
+        let x = variable(shape.clone());
+        let x_id = x.variable_id().unwrap();
+        let expr = Expr::Cumsum(Arc::new(x), Some(1));
+        let result = canonicalize(&expr, false, &mut VariableDomains::default());
+        assert_eq!(result.expr.as_linear().shape, shape);
+        assert_eq!(result.aux_vars.len(), 1);
+        assert_eq!(result.constraints.len(), shape.size());
+
+        // With one column, accumulation along axis 1 leaves every value unchanged.
+        let values = DMatrix::from_fn(shape.size(), 1, |i, _| i as f64 + 1.0);
+        let y_id = result.aux_vars[0].0;
+        for constraint in &result.constraints {
+            let ConeConstraint::Zero { a } = constraint else {
+                panic!("expected a cumulative sum equality");
+            };
+            let residual = csc_to_dense(&a.coeffs[&x_id]) * &values
+                + csc_to_dense(&a.coeffs[&y_id]) * &values
+                + &a.constant;
+            assert_abs_diff_eq!(residual[(0, 0)], 0.0, epsilon = 1e-10);
+        }
+    }
+}
+
+#[test]
+#[should_panic]
+fn test_canonicalize_cumsum_invalid_axis_constant() {
+    let expr = Expr::Cumsum(Arc::new(constant(1.0)), Some(2));
+    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+}
+
+#[test]
+#[should_panic]
+fn test_canonicalize_cumsum_invalid_axis_variable() {
+    let expr = Expr::Cumsum(Arc::new(variable((2, 3))), Some(2));
+    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+}
+
+#[test]
 fn test_canonicalize_norm2() {
     let x = variable(5);
     let n = Expr::Norm2(Arc::new(x));

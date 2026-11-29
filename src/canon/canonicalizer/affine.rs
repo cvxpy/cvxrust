@@ -399,11 +399,8 @@ impl CanonContext<'_> {
     }
 
     pub(super) fn canonicalize_cumsum(&mut self, x: &Expr, axis: Option<usize>) -> CanonExpr {
-        // Cumulative sum using auxiliary variables and constraints
-        // cumsum([x_1, x_2, x_3]) = [y_1, y_2, y_3] where:
-        //   y_1 = x_1
-        //   y_2 = y_1 + x_2  =>  y_2 - y_1 = x_2
-        //   y_3 = y_2 + x_3  =>  y_3 - y_2 = x_3
+        let axis = axis.unwrap_or(0);
+        assert!(axis <= 1, "cumsum axis must be 0 or 1");
 
         let mut cx = self.canonicalize_expr(x, false).as_linear().clone();
         if cx
@@ -411,53 +408,42 @@ impl CanonContext<'_> {
             .values()
             .all(|coefficient| coefficient.values().iter().all(|&value| value == 0.0))
         {
-            match axis.unwrap_or(0) {
-                0 => {
-                    for j in 0..cx.constant.ncols() {
-                        for i in 1..cx.constant.nrows() {
-                            cx.constant[(i, j)] += cx.constant[(i - 1, j)];
-                        }
+            if axis == 0 {
+                for j in 0..cx.constant.ncols() {
+                    for i in 1..cx.constant.nrows() {
+                        cx.constant[(i, j)] += cx.constant[(i - 1, j)];
                     }
                 }
-                1 => {
-                    for j in 1..cx.constant.ncols() {
-                        for i in 0..cx.constant.nrows() {
-                            cx.constant[(i, j)] += cx.constant[(i, j - 1)];
-                        }
+            } else {
+                for j in 1..cx.constant.ncols() {
+                    for i in 0..cx.constant.nrows() {
+                        cx.constant[(i, j)] += cx.constant[(i, j - 1)];
                     }
                 }
-                _ => panic!("cumsum axis must be 0 or 1"),
             }
             cx.coeffs.clear();
             return CanonExpr::Linear(cx);
         }
-        let n = cx.size();
+        let rows = cx.shape.rows();
+        let cols = cx.shape.cols();
+        let (_, y) = self.new_aux_var(cx.shape.clone());
 
-        // Create auxiliary variables for the cumsum result
-        let (y_var_id, y) = self.new_aux_var(cx.shape.clone());
-        let _ = y_var_id;
-
-        // For each element, add constraint: y[i] - y[i-1] = x[i]
-        // Or for i=0: y[0] = x[0]
-
-        for i in 0..n {
-            if i == 0 {
-                // y[0] = x[0]
-                // Extract element 0 from both x and y
-                let x0 = self.extract_element(&cx, i);
-                let y0 = self.extract_element(&y, i);
-
-                // Constrain `y0` to equal `x0`.
-                let diff = y0.add(&x0.scale(-1.0));
-                self.constraints.push(ConeConstraint::Zero { a: diff });
-            } else {
-                // y[i] - y[i-1] = x[i]
+        // Enforce y[i] - y[previous] = x[i], resetting at each axis boundary.
+        for col in 0..cols {
+            for row in 0..rows {
+                let i = row + col * rows;
+                let previous = match axis {
+                    0 if row > 0 => Some(i - 1),
+                    1 if col > 0 => Some(i - rows),
+                    _ => None,
+                };
                 let yi = self.extract_element(&y, i);
-                let yi_prev = self.extract_element(&y, i - 1);
                 let xi = self.extract_element(&cx, i);
-
-                // y[i] - y[i-1] - x[i] = 0
-                let diff = yi.add(&yi_prev.scale(-1.0)).add(&xi.scale(-1.0));
+                let mut diff = yi.add(&xi.scale(-1.0));
+                if let Some(previous) = previous {
+                    let yi_prev = self.extract_element(&y, previous);
+                    diff = diff.add(&yi_prev.scale(-1.0));
+                }
                 self.constraints.push(ConeConstraint::Zero { a: diff });
             }
         }

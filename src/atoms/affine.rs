@@ -206,11 +206,52 @@ fn axis_index_drops_axis(selector: AxisIndex) -> bool {
     matches!(selector, AxisIndex::Index(_))
 }
 
-/// Cumulative sum along an axis.
+/// Cumulative sum along axis 0, preserving the expression shape.
 ///
 /// Returns `cumsum([x_1, x_2, x_3]) = [x_1, x_1 + x_2, x_1 + x_2 + x_3]`.
+/// For matrices, accumulation proceeds independently down each column.
+/// Scalars are unchanged. Use [`cumsum_axis`] to choose a matrix axis.
 pub fn cumsum(expr: &Expr) -> Expr {
     Expr::Cumsum(Arc::new(expr.clone()), None)
+}
+
+/// Cumulative sum along a specific axis, preserving the expression shape.
+///
+/// Axis 0 accumulates down each matrix column; axis 1 accumulates across each
+/// row. Scalar and vector expressions support axis 0. A scalar is unchanged.
+/// Valid axes are determined by the expression shape, as with [`sum_axis`].
+///
+/// # Panics
+///
+/// Panics if `axis` is out of bounds for the expression shape.
+///
+/// # Example
+///
+/// ```
+/// use cvxrust::prelude::*;
+///
+/// let x = variable((2, 2));
+/// // Column-major data for [[1, 3], [2, 4]].
+/// let values = constant_matrix(vec![1.0, 2.0, 3.0, 4.0], 2, 2);
+/// let solution = Problem::minimize(sum(&x))
+///     .constraint(x.eq(values))
+///     .solve()
+///     .unwrap();
+///
+/// let down_columns = cumsum(&x).value(&solution);
+/// let across_rows = cumsum_axis(&x, 1).value(&solution);
+/// assert!((down_columns[(1, 1)] - 7.0).abs() < 1e-6);
+/// assert!((across_rows[(1, 1)] - 6.0).abs() < 1e-6);
+/// ```
+pub fn cumsum_axis(expr: &Expr, axis: usize) -> Expr {
+    let shape = expr.shape();
+    assert!(
+        axis < shape.ndim().max(1),
+        "axis {} out of bounds for shape {}",
+        axis,
+        shape
+    );
+    Expr::Cumsum(Arc::new(expr.clone()), Some(axis))
 }
 
 /// Diagonal matrix from vector, or diagonal of matrix.
@@ -245,6 +286,41 @@ mod tests {
     fn test_sum_axis_invalid_axis_panics() {
         let x = variable(3);
         let _ = sum_axis(&x, 1);
+    }
+
+    #[test]
+    fn test_cumsum_shape_and_metadata() {
+        for shape in [Shape::scalar(), Shape::vector(3), Shape::matrix(2, 3)] {
+            let x = nonneg_variable(shape.clone());
+            let mut expressions = vec![cumsum(&x)];
+            for axis in 0..shape.ndim().max(1) {
+                expressions.push(cumsum_axis(&x, axis));
+            }
+            for expression in expressions {
+                assert_eq!(expression.shape(), shape);
+                assert_eq!(expression.variables(), x.variables());
+                assert_eq!(expression.curvature(), x.curvature());
+                assert_eq!(expression.sign(), x.sign());
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_cumsum_axis_rejects_scalar_axis_one() {
+        let _ = cumsum_axis(&variable(()), 1);
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_cumsum_axis_rejects_vector_axis_one() {
+        let _ = cumsum_axis(&variable(3), 1);
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_cumsum_axis_rejects_matrix_axis_two() {
+        let _ = cumsum_axis(&variable((2, 3)), 2);
     }
 
     #[test]
