@@ -13,7 +13,6 @@ SPDX-License-Identifier: Apache-2.0
 
 mod array;
 pub mod constant;
-pub(crate) mod constant_eval;
 pub mod eval;
 pub mod expression;
 mod indexing;

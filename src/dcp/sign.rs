@@ -11,7 +11,7 @@ SPDX-License-Identifier: Apache-2.0
 use std::sync::Arc;
 
 use crate::expr::Expr;
-use crate::expr::constant_eval::{ConstantEvaluation, evaluate_constant};
+use crate::expr::eval::{ConstantEvaluation, evaluate_constant};
 use crate::expr::semidefinite::{self, Definiteness};
 
 /// Sign of an expression.

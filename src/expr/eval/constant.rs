@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Finite constant values with nonlinear domain checks.
 
-use super::semidefinite::{self, Definiteness};
 use super::{Array, Expr};
+use crate::expr::semidefinite::{self, Definiteness};
 
 pub(crate) enum ConstantEvaluation {
     Value(Array),

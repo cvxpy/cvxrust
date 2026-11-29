@@ -16,7 +16,7 @@ use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
 use super::lin_expr::{LinExpr, QuadExpr};
-use crate::expr::constant_eval::{ConstantEvaluation, evaluate_constant};
+use crate::expr::eval::{ConstantEvaluation, evaluate_constant};
 use crate::expr::{Expr, ExprId, Shape, VariableBuilder};
 use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
 

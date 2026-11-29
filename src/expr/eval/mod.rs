@@ -31,6 +31,7 @@ use super::expression::{Array, Expr, ExprId};
 
 mod affine;
 mod broadcast;
+mod constant;
 mod nonlinear;
 mod structural;
 
@@ -38,6 +39,7 @@ mod structural;
 mod tests;
 
 use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
+pub(crate) use constant::{ConstantEvaluation, evaluate_constant};
 use nonlinear::{
     eval_elementwise, eval_maximum, eval_minimum, eval_norm1, eval_norm2, eval_norminf,
     eval_quad_form, eval_quad_over_lin,
