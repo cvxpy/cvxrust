@@ -13,6 +13,7 @@ mod division;
 mod domains;
 mod matrix;
 mod objectives;
+mod power;
 mod statuses;
 mod stress;
 mod weighted;
