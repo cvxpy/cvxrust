@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::expr::Expr;
 use crate::expr::eval::{ConstantEvaluation, evaluate_constant};
+use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
 
 /// Sign of an expression.
@@ -178,27 +179,11 @@ impl Expr {
                 // Conservative: Unknown
                 Sign::Unknown
             }
-            Expr::Power(x, p) => {
-                // x^p sign depends on p and x
-                if *p > 0.0 {
-                    // x^p for p > 0 is nonneg when x is nonneg
-                    if x.sign().is_nonneg() {
-                        Sign::Nonnegative
-                    } else {
-                        Sign::Unknown
-                    }
-                } else if *p < 0.0 {
-                    // x^p for p < 0 is nonneg when x is nonneg (and x > 0)
-                    if x.sign().is_nonneg() {
-                        Sign::Nonnegative
-                    } else {
-                        Sign::Unknown
-                    }
-                } else {
-                    // p = 0 means x^0 = 1
-                    Sign::Nonnegative
-                }
-            }
+            Expr::Power(x, p) => match PowerKind::classify(*p) {
+                Some(PowerKind::Identity) => x.sign(),
+                Some(_) => Sign::Nonnegative,
+                None => Sign::Unknown,
+            },
 
             // Additional affine atoms
             Expr::Cumsum(x, _) => x.sign(), // Cumsum preserves sign

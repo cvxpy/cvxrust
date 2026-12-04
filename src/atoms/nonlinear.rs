@@ -241,19 +241,29 @@ pub fn entropy(x: &Expr) -> Expr {
 
 /// Power function (elementwise): `x^p`.
 ///
-/// - `p > 1` or `p < 0`: Convex when x is affine and nonnegative
-/// - `0 < p < 1`: Concave when x is affine and nonnegative
-/// - `p = 1`: Affine
-/// - `p = 2`: Elementwise square; equals `sum_squares(x)` only for scalar `x`
+/// Requires finite `p`. Uses native power cones and enforces domains elementwise.
 ///
-/// Uses native power cones for better performance than exp/log reformulation.
+/// - `p = 0`: Elementwise ones for a DCP input; child domains are retained.
+/// - `p = 1`: Identity, preserving child curvature and domains.
+/// - Positive even integer: Convex for affine, nonnegative convex, or nonpositive
+///   concave `x`; negative inputs are allowed.
+/// - Other `p > 1`: Convex for affine or nonnegative convex `x`, with `x >= 0`.
+/// - `0 < p < 1`: Concave for concave `x`, with `x >= 0`.
+/// - `p < 0`: Convex for concave `x`, with `x > 0`.
+///
+/// ```
+/// use cvxrust::prelude::*;
+/// let x = variable(());
+/// assert_eq!(power(&abs(&x), 3.0).curvature(), Curvature::Convex);
+/// assert_eq!(sqrt(&log(&x)).curvature(), Curvature::Concave);
+/// ```
 pub fn power(x: &Expr, p: f64) -> Expr {
     Expr::Power(Arc::new(x.clone()), p)
 }
 
 /// Square root: `sqrt(x) = x^(0.5)`.
 ///
-/// Concave when x is affine and nonnegative.
+/// Concave for concave `x`, with domain `x >= 0`; see [`power`].
 pub fn sqrt(x: &Expr) -> Expr {
     power(x, 0.5)
 }

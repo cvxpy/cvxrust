@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 //! Finite constant values with nonlinear domain checks.
 
 use super::{Array, Expr};
+use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
 
 pub(crate) enum ConstantEvaluation {
@@ -17,7 +18,7 @@ pub(crate) enum ConstantEvaluation {
 pub(crate) fn evaluate_constant(expr: &Expr) -> Option<ConstantEvaluation> {
     use ConstantEvaluation::{InvalidDomain, Value};
 
-    if matches!(expr, Expr::Power(_, p) if !p.is_finite()) {
+    if matches!(expr, Expr::Power(_, p) if PowerKind::classify(*p).is_none()) {
         return None;
     }
 
@@ -92,13 +93,8 @@ pub(crate) fn evaluate_constant(expr: &Expr) -> Option<ConstantEvaluation> {
         Expr::Entropy(_) => all_entries(&values[0], |x| x >= 0.0),
         Expr::QuadOverLin(_, _) => values[1].as_scalar()? > 0.0,
         Expr::Power(_, p) => {
-            if *p == 0.0 || *p == 1.0 || *p == 2.0 {
-                true
-            } else if *p < 0.0 {
-                all_entries(&values[0], |x| x > 0.0)
-            } else {
-                all_entries(&values[0], |x| x >= 0.0)
-            }
+            let kind = PowerKind::classify(*p)?;
+            all_entries(&values[0], |x| kind.contains(x))
         }
         _ => true,
     };
@@ -151,6 +147,8 @@ mod tests {
             (power(&constant(-2.0), 0.0), 1.0),
             (power(&constant(-2.0), 1.0), -2.0),
             (power(&constant(-2.0), 2.0), 4.0),
+            (power(&constant(-2.0), 4.0), 16.0),
+            (power(&constant(-2.0), 6.0), 64.0),
             (power(&constant(0.0), 0.5), 0.0),
             (power(&constant(4.0), 0.5), 2.0),
             (power(&constant(2.0), -1.0), 0.5),
@@ -164,8 +162,14 @@ mod tests {
             quad_over_lin(&constant(1.0), &constant(0.0)),
             quad_over_lin(&constant(1.0), &constant(-1.0)),
             power(&constant(-1.0), 0.5),
+            power(&constant(-1.0), 1.5),
             power(&constant(-1.0), 3.0),
+            power(&constant(-1.0), 1.0 - 1e-12),
+            power(&constant(-1.0), 1.0 + 1e-12),
+            power(&constant(-1.0), 2.0 - 1e-12),
+            power(&constant(-1.0), 2.0 + 1e-12),
             power(&constant(0.0), -1.0),
+            power(&constant(0.0), -1e-12),
         ] {
             assert!(matches!(
                 evaluate_constant(&expression),

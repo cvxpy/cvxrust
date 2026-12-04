@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::dcp::sign::Sign;
 use crate::expr::eval::evaluate_constant;
+use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Array, Expr};
 
@@ -261,39 +262,31 @@ impl Expr {
                 }
             }
             Expr::Power(x, p) => {
-                // x^p curvature depends on p and sign of x
-                if *p == 0.0 {
-                    // x^0 = 1 is constant
-                    Curvature::Constant
-                } else if *p == 1.0 {
-                    // x^1 = x is affine
-                    x.curvature()
-                } else if *p == 2.0 {
-                    // Elementwise x^2 is convex when x is affine.
-                    if x.curvature().is_affine() {
+                let Some(kind) = PowerKind::classify(*p) else {
+                    return Curvature::Unknown;
+                };
+                let curvature = x.curvature();
+                match kind {
+                    PowerKind::Zero if curvature != Curvature::Unknown => Curvature::Constant,
+                    PowerKind::Identity => curvature,
+                    PowerKind::Even
+                        if curvature.is_affine()
+                            || (curvature.is_convex() && x.sign().is_nonneg())
+                            || (curvature.is_concave() && x.sign().is_nonpos()) =>
+                    {
                         Curvature::Convex
-                    } else {
-                        Curvature::Unknown
                     }
-                } else if *p > 1.0 || *p < 0.0 {
-                    // x^p is convex for p > 1 or p < 0 when x is concave and nonneg
-                    // For DCP we require x to be affine for simplicity
-                    if x.curvature().is_affine() {
+                    // A convex nonlinear input needs a known nonnegative sign:
+                    // imposing its lower bound through an epigraph is not exact.
+                    PowerKind::Convex
+                        if curvature.is_affine()
+                            || (curvature.is_convex() && x.sign().is_nonneg()) =>
+                    {
                         Curvature::Convex
-                    } else {
-                        Curvature::Unknown
                     }
-                } else if *p > 0.0 && *p < 1.0 {
-                    // x^p is concave for 0 < p < 1 when x is convex and nonneg
-                    // For DCP we require x to be affine
-                    if x.curvature().is_affine() {
-                        Curvature::Concave
-                    } else {
-                        Curvature::Unknown
-                    }
-                } else {
-                    // Other edge cases (NaN, etc.)
-                    Curvature::Unknown
+                    PowerKind::Concave if curvature.is_concave() => Curvature::Concave,
+                    PowerKind::Negative if curvature.is_concave() => Curvature::Convex,
+                    _ => Curvature::Unknown,
                 }
             }
 

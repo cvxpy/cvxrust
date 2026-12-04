@@ -8,7 +8,7 @@ use std::sync::Arc;
 use approx::assert_abs_diff_eq;
 
 use super::*;
-use crate::atoms::{matmul, promote, quad_form, reshape, sum, sum_axis, sum_squares};
+use crate::atoms::{matmul, power, promote, quad_form, reshape, sum, sum_axis, sum_squares};
 use crate::expr::{
     VariableExt, constant, constant_dmatrix, constant_matrix, constant_sparse, constant_vec,
     variable,
@@ -436,6 +436,123 @@ fn test_canonicalize_sum_squares_composed_objectives_stay_native() {
         );
         assert_abs_diff_eq!(stuffed.q.as_slice(), &linear[..], epsilon = 1e-10);
         assert_abs_diff_eq!(stuffed.objective_offset, offset, epsilon = 1e-10);
+    }
+}
+
+#[test]
+fn test_canonicalize_power_identity_preserves_native_quadratic_objective() {
+    let x = variable(2);
+    let id = x.variable_id().unwrap();
+    let objective = power(&sum_squares(&(&x - constant_vec(vec![1.0, -2.0]))), 1.0);
+    let result = canonicalize(&objective, true, &mut VariableDomains::default());
+
+    assert!(result.constraints.is_empty());
+    assert!(result.aux_vars.is_empty());
+    let CanonExpr::Quadratic(q) = result.expr else {
+        panic!("the identity power must preserve a quadratic objective");
+    };
+    let stuffed = stuff_problem(&q, &[], &[(id, x.shape())]);
+    assert_abs_diff_eq!(csc_to_dense(&stuffed.p), DMatrix::identity(2, 2) * 2.0);
+    assert_abs_diff_eq!(stuffed.q.as_slice(), &[-2.0, 4.0][..]);
+    assert_abs_diff_eq!(stuffed.objective_offset, 5.0);
+}
+
+#[test]
+fn test_canonicalize_power_input_domains_preserve_shape_and_offsets() {
+    for shape in [Shape::scalar(), Shape::vector(3), Shape::matrix(2, 3)] {
+        let x = variable(shape.clone());
+        let id = x.variable_id().unwrap();
+        let input = &x - constant(2.0);
+        for (p, needs_bound) in [
+            (0.0, false),
+            (1.0, false),
+            (1.5, true),
+            (2.0, false),
+            (3.0, true),
+            (4.0, false),
+            (6.0, false),
+        ] {
+            let result = canonicalize(&power(&input, p), false, &mut VariableDomains::default());
+            assert_eq!(result.expr.as_linear().shape, shape);
+            let bounds: Vec<_> = result
+                .constraints
+                .iter()
+                .filter_map(|constraint| match constraint {
+                    ConeConstraint::NonNeg { a } if a.coeffs.contains_key(&id) => Some(a),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bounds.len(), usize::from(needs_bound), "p = {p}");
+            for bound in bounds {
+                assert_eq!(bound.shape, shape);
+                let coefficients = csc_to_dense(&bound.coeffs[&id]);
+                let offset = bound
+                    .constant
+                    .clone()
+                    .reshape_generic(nalgebra::Dyn(shape.size()), nalgebra::Dyn(1));
+                let boundary = DMatrix::from_element(shape.size(), 1, 2.0);
+                assert_abs_diff_eq!(
+                    &coefficients * &boundary + &offset,
+                    DMatrix::zeros(shape.size(), 1)
+                );
+                for entry in 0..shape.size() {
+                    let mut outside = boundary.clone();
+                    outside[(entry, 0)] = 1.0;
+                    let residual = &coefficients * outside + &offset;
+                    assert!(residual[(entry, 0)] < 0.0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_canonicalize_power_zero_preserves_operand_domains() {
+    let x = variable(3);
+    let id = x.variable_id().unwrap();
+    let expression = power(&power(&x, 3.0), 0.0);
+    let result = canonicalize(&expression, false, &mut VariableDomains::default());
+
+    let linear = result.expr.as_linear();
+    assert_eq!(linear.shape, x.shape());
+    assert!(linear.coeffs.is_empty());
+    assert_abs_diff_eq!(linear.constant, DMatrix::from_element(3, 1, 1.0));
+    assert!(result.constraints.iter().any(|constraint| {
+        matches!(constraint, ConeConstraint::NonNeg { a } if a.coeffs.contains_key(&id))
+    }));
+}
+
+#[test]
+fn test_canonicalize_power_cone_parameters_remain_strictly_inside_unit_interval() {
+    let x = variable(());
+    for p in [
+        -f64::MAX,
+        -2.0,
+        -1.0,
+        -0.5,
+        -1e-12,
+        -f64::MIN_POSITIVE,
+        -f64::from_bits(1),
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        1e-12,
+        f64::from_bits(1.0_f64.to_bits() - 1),
+        f64::from_bits(1.0_f64.to_bits() + 1),
+        2.0,
+        f64::MAX,
+    ] {
+        let result = canonicalize(&power(&x, p), false, &mut VariableDomains::default());
+        let parameters: Vec<_> = result
+            .constraints
+            .iter()
+            .filter_map(|constraint| match constraint {
+                ConeConstraint::PowerCone { alpha, .. } => Some(*alpha),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parameters.len(), 1, "p = {p}");
+        let alpha = parameters[0];
+        assert!(alpha.is_finite() && alpha > 0.0 && alpha < 1.0, "p = {p}");
     }
 }
 

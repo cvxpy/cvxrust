@@ -287,7 +287,7 @@ impl<'a> CanonContext<'a> {
             Expr::Log(x) => self.canonicalize_log(x),
             Expr::Entropy(x) => self.canonicalize_entropy(x),
             // Power cone atoms
-            Expr::Power(x, p) => self.canonicalize_power(x, *p),
+            Expr::Power(x, p) => self.canonicalize_power(x, *p, for_objective),
 
             // Additional affine atoms
             Expr::Cumsum(x, axis) => self.canonicalize_cumsum(x, *axis),
