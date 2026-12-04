@@ -98,7 +98,7 @@ cargo doc --open
 - Element-wise: `abs`, `pos`, `neg_part`, `exp`
 - Aggregation: `maximum`, `max2`
 - Quadratic: `quad_form` (PSD), `sum_squares`, `quad_over_lin`
-- Powers: `power` (`p >= 1` or `p < 0`)
+- Powers: `power` (`p > 1` or `p < 0`)
 
 ### Concave Atoms
 - Aggregation: `minimum`, `min2`
