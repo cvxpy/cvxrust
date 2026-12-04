@@ -7,11 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::sync::Arc;
 
-use nalgebra::DMatrix;
-
 use super::{CanonContext, CanonExpr, ConeConstraint};
 use crate::atoms::broadcast::broadcast_elementwise_exprs;
 use crate::canon::lin_expr::LinExpr;
+use crate::expr::power::PowerKind;
 use crate::expr::{Expr, Shape};
 
 impl CanonContext<'_> {
@@ -289,28 +288,32 @@ impl CanonContext<'_> {
         CanonExpr::Linear(t)
     }
 
-    pub(super) fn canonicalize_power(&mut self, x: &Expr, p: f64) -> CanonExpr {
-        // x^p using power cones
-        // Each element requires its own power cone constraint
-        let cx = self.canonicalize_expr(x, false).as_linear().clone();
-
-        if (p - 1.0).abs() < 1e-10 {
-            // x^1 = x (affine)
-            return CanonExpr::Linear(cx);
+    pub(super) fn canonicalize_power(
+        &mut self,
+        x: &Expr,
+        p: f64,
+        for_objective: bool,
+    ) -> CanonExpr {
+        let kind = PowerKind::classify(p).expect("power exponent must be finite");
+        if kind == PowerKind::Identity {
+            return self.canonicalize_expr(x, for_objective);
         }
 
-        if p.abs() < 1e-10 {
-            // x^0 = 1 elementwise.
-            return CanonExpr::Linear(LinExpr::constant(DMatrix::from_element(
-                cx.shape.rows(),
-                cx.shape.cols(),
-                1.0,
-            )));
+        // Lower the operand even for x^0 to preserve its domain constraints.
+        let cx = self.canonicalize_expr(x, false).as_linear().clone();
+        if kind == PowerKind::Zero {
+            let mut ones = LinExpr::zeros(cx.shape);
+            ones.constant.fill(1.0);
+            return CanonExpr::Linear(ones);
+        }
+
+        if kind == PowerKind::Convex {
+            self.constraints
+                .push(ConeConstraint::NonNeg { a: cx.clone() });
         }
 
         // Create auxiliary variable t for the result
-        let (t_var_id, t) = self.new_nonneg_aux_var(cx.shape.clone());
-        let _ = t_var_id;
+        let (_, t) = self.new_nonneg_aux_var(cx.shape.clone());
 
         // Add one power cone constraint per element
         let n = cx.size();
@@ -319,39 +322,38 @@ impl CanonContext<'_> {
             let ti = self.extract_element(&t, i);
             let one_scalar = LinExpr::scalar(1.0);
 
-            if p > 0.0 && p < 1.0 {
-                // x^p concave for p in (0, 1): (x, 1, t) in K_{pow}(p) means t <= x^p
-                let alpha = p;
-                self.constraints.push(ConeConstraint::PowerCone {
+            let cone = match kind {
+                // (x, 1, t) in K_pow(p) means 0 <= t <= x^p.
+                PowerKind::Concave => ConeConstraint::PowerCone {
                     x: xi,
                     y: one_scalar,
                     z: ti,
-                    alpha,
-                });
-            } else if p > 1.0 {
-                // x^p convex for p > 1: (t, 1, x) in K_{pow}(1/p) means t >= x^p
-                let alpha = 1.0 / p;
-                self.constraints.push(ConeConstraint::PowerCone {
+                    alpha: p,
+                },
+                // (t, 1, x) in K_pow(1/p) means t >= |x|^p.
+                PowerKind::Even | PowerKind::Convex => ConeConstraint::PowerCone {
                     x: ti,
                     y: one_scalar,
                     z: xi,
-                    alpha,
-                });
-            } else if p < 0.0 {
-                // x^p convex for p < 0: t >= x^p = 1/x^(-p)
-                // Equivalently: t * x^(-p) >= 1
-                // Use (t, x, 1) in K_{pow}(alpha) with alpha = 1/(1-p)
-                // This gives t^(alpha) * x^(1-alpha) >= 1
-                // where alpha = 1/(1-p), 1-alpha = -p/(1-p)
-                // Raising to power (1-p): t * x^(-p) >= 1
-                let alpha = 1.0 / (1.0 - p);
-                self.constraints.push(ConeConstraint::PowerCone {
+                    alpha: 1.0 / p,
+                },
+                // Choose the smaller exponent to keep alpha strictly below 1.
+                // Both orientations express t * x^(-p) >= 1.
+                PowerKind::Negative if p >= -1.0 => ConeConstraint::PowerCone {
+                    x: xi,
+                    y: ti,
+                    z: one_scalar,
+                    alpha: -p / (1.0 - p),
+                },
+                PowerKind::Negative => ConeConstraint::PowerCone {
                     x: ti,
                     y: xi,
                     z: one_scalar,
-                    alpha,
-                });
-            }
+                    alpha: 1.0 / (1.0 - p),
+                },
+                PowerKind::Zero | PowerKind::Identity => unreachable!(),
+            };
+            self.constraints.push(cone);
         }
 
         CanonExpr::Linear(t)
