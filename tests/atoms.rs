@@ -330,19 +330,89 @@ fn test_log_dcp_rules() {
 
 #[test]
 fn test_power_dcp_rules() {
-    use cvxrust::dcp::Curvature;
-
     let x = variable(());
-
-    // p > 1: convex
-    assert_eq!(power(&x, 2.5).curvature(), Curvature::Convex);
-
-    // 0 < p < 1: concave
-    assert_eq!(power(&x, 0.7).curvature(), Curvature::Concave);
+    for (p, expected) in [
+        (0.0, Curvature::Constant),
+        (1.0, Curvature::Affine),
+        (2.0, Curvature::Convex),
+        (6.0, Curvature::Convex),
+        (2.5, Curvature::Convex),
+        (-1.0, Curvature::Convex),
+        (0.7, Curvature::Concave),
+        (1e-12, Curvature::Concave),
+        (-1e-12, Curvature::Convex),
+        (1.0 - 1e-12, Curvature::Concave),
+        (1.0 + 1e-12, Curvature::Convex),
+    ] {
+        assert_eq!(power(&x, p).curvature(), expected, "exponent {p}");
+    }
     assert_eq!(sqrt(&x).curvature(), Curvature::Concave);
+}
 
-    // p = 1: affine
-    assert_eq!(power(&x, 1.0).curvature(), Curvature::Affine);
+#[test]
+fn test_power_dcp_composition_rules() {
+    let x = variable(());
+    let convex_nonnegative = abs(&x);
+    let concave_nonpositive = -abs(&x);
+    let convex_unknown = &convex_nonnegative - constant(1.0);
+    let concave_unknown = constant(4.0) - power(&x, 2.0);
+
+    for p in [2.0, 4.0, 6.0] {
+        for input in [&convex_nonnegative, &concave_nonpositive] {
+            assert_eq!(power(input, p).curvature(), Curvature::Convex);
+        }
+        for input in [&convex_unknown, &concave_unknown] {
+            assert_eq!(power(input, p).curvature(), Curvature::Unknown);
+        }
+    }
+    for p in [1.5, 3.0] {
+        assert_eq!(power(&convex_nonnegative, p).curvature(), Curvature::Convex);
+        for input in [&convex_unknown, &concave_unknown, &concave_nonpositive] {
+            assert_eq!(power(input, p).curvature(), Curvature::Unknown);
+        }
+    }
+    for (p, expected) in [(0.5, Curvature::Concave), (-1.0, Curvature::Convex)] {
+        assert_eq!(power(&concave_unknown, p).curvature(), expected);
+        assert_eq!(
+            power(&convex_nonnegative, p).curvature(),
+            Curvature::Unknown
+        );
+    }
+
+    for input in [&x, &convex_nonnegative, &concave_unknown] {
+        assert_eq!(power(input, 0.0).curvature(), Curvature::Constant);
+        assert_eq!(power(input, 1.0).curvature(), input.curvature());
+    }
+    assert_eq!(power(&(&x * &x), 0.0).curvature(), Curvature::Unknown);
+}
+
+#[test]
+fn test_power_sign_and_shape() {
+    for shape in [Shape::scalar(), Shape::vector(3), Shape::matrix(2, 3)] {
+        let x = variable(shape.clone());
+        for p in [-2.0, -0.5, 0.0, 0.5, 1.5, 2.0, 3.0, 6.0] {
+            let expression = power(&x, p);
+            assert_eq!(expression.sign(), Sign::Nonnegative);
+            assert_eq!(expression.shape(), shape);
+        }
+        for input in [x.clone(), x.clone().nonneg(), x.nonpos()] {
+            let expression = power(&input, 1.0);
+            assert_eq!(expression.sign(), input.sign());
+            assert_eq!(expression.shape(), shape);
+        }
+    }
+    assert_eq!(power(&constant(0.0), 1.0).sign(), Sign::Zero);
+}
+
+#[test]
+fn test_power_nonfinite_exponent_metadata() {
+    for p in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for x in [variable(()), constant(2.0)] {
+            let expression = power(&x, p);
+            assert_eq!(expression.curvature(), Curvature::Unknown);
+            assert_eq!(expression.sign(), Sign::Unknown);
+        }
+    }
 }
 
 #[test]
