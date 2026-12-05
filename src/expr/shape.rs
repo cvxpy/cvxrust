@@ -37,9 +37,9 @@ impl Shape {
         Shape(dims.into())
     }
 
-    /// Total number of elements.
+    /// Total number of elements: 1 for a scalar, 0 if any dimension is zero.
     pub fn size(&self) -> usize {
-        self.0.iter().product::<usize>().max(1)
+        self.0.iter().product()
     }
 
     /// Number of dimensions (0 for scalar, 1 for vector, 2 for matrix).
@@ -260,6 +260,29 @@ mod tests {
         assert_eq!(s.ndim(), 2);
         assert_eq!(s.rows(), 3);
         assert_eq!(s.cols(), 4);
+    }
+
+    #[test]
+    fn test_empty_shapes_are_not_scalar_like() {
+        for shape in [
+            Shape::vector(0),
+            Shape::matrix(0, 3),
+            Shape::matrix(3, 0),
+            Shape::matrix(0, 0),
+        ] {
+            assert_eq!(shape.size(), 0);
+            assert!(!shape.is_scalar());
+            assert!(!shape.is_scalar_like());
+            assert_eq!(shape.transpose().size(), 0);
+            assert_eq!(shape.broadcast(&Shape::scalar()), Some(shape.clone()));
+            assert_eq!(Shape::scalar().broadcast(&shape), Some(shape));
+        }
+
+        for shape in [Shape::scalar(), Shape::vector(1), Shape::matrix(1, 1)] {
+            assert_eq!(shape.size(), 1);
+            assert!(shape.is_scalar_like());
+        }
+        assert_eq!(Shape::vector(0).broadcast(&Shape::vector(3)), None);
     }
 
     #[test]

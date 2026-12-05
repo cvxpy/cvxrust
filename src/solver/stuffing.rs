@@ -361,7 +361,6 @@ mod tests {
                 z: t.add(&LinExpr::scalar(2.0)),
             },
             ConeConstraint::Zero { a: shifted_x },
-            // Shape::size reserves one element even for a zero dimension.
             ConeConstraint::NonNeg {
                 a: LinExpr::zeros(Shape::vector(0)),
             },
@@ -385,14 +384,14 @@ mod tests {
             &[8.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
             &[7.0, 8.0, 9.0],
             &[-11.0, -22.0, -33.0, -44.0, -55.0, -66.0],
-            &[0.0],
+            &[],
         ];
         assert_eq!(
             stuffed.constraint_rows,
-            vec![23..26, 6..12, 13..20, 20..23, 0..6, 12..13]
+            vec![22..25, 6..12, 12..19, 19..22, 0..6, 12..12]
         );
         assert_eq!(stuffed.cone_dims.zero, 6);
-        assert_eq!(stuffed.cone_dims.nonneg, 7);
+        assert_eq!(stuffed.cone_dims.nonneg, 6);
         assert_eq!(stuffed.cone_dims.soc, vec![7]);
         assert_eq!(stuffed.cone_dims.exp, 1);
         assert_eq!(stuffed.cone_dims.power, vec![0.5]);
