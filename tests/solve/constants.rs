@@ -4,6 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 
 use approx::assert_abs_diff_eq;
+use cvxrust::atoms::slice;
 use cvxrust::prelude::*;
 
 fn assert_constant_solution(problem: &Problem, expected: f64) -> Solution {
@@ -65,6 +66,20 @@ fn constant_objectives_preserve_offsets_and_sense() {
     ] {
         let solution = assert_constant_solution(&problem, expected);
         assert!(solution.constraint_dual(0).is_none());
+    }
+}
+
+#[test]
+fn singleton_slice_norm_objectives_preserve_extreme_magnitudes() {
+    for magnitude in [1e-200, 1e200] {
+        let x = reshape(&constant_vec(vec![-magnitude, 0.0]), 2);
+        let objective = (1.0 / magnitude) * norm2(&slice(&x, 0, 1));
+        for problem in [
+            Problem::minimize(objective.clone()).build(),
+            Problem::maximize(objective).build(),
+        ] {
+            assert_constant_solution(&problem, 1.0);
+        }
     }
 }
 

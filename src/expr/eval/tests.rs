@@ -520,6 +520,46 @@ fn test_eval_norm2() {
 }
 
 #[test]
+fn test_eval_singleton_norm2_preserves_extreme_magnitudes() {
+    for value in [-1e200, 1e-200] {
+        let (x, ctx) = make_var_vec(vec![value, 0.0]);
+        for input in [x, reshape(&constant_vec(vec![value, 0.0]), 2)] {
+            for singleton in [
+                slice(&input, 0, 1),
+                select(
+                    &reshape(&input, (2, 1)),
+                    AxisIndex::Slice(0, 1),
+                    AxisIndex::All,
+                ),
+            ] {
+                let norm = norm2(&singleton).value(&ctx).as_scalar().unwrap();
+                assert!((norm / value.abs() - 1.0).abs() < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_eval_singleton_norm_inf_preserves_nan() {
+    let (x, ctx) = make_var_vec(vec![f64::NAN]);
+    for input in [
+        x,
+        reshape(&constant_vec(vec![f64::NAN]), 1),
+        log(&reshape(&constant_vec(vec![-1.0]), 1)),
+    ] {
+        for singleton in [slice(&input, 0, 1), slice(&reshape(&input, (1, 1)), 0, 1)] {
+            assert!(
+                norm_inf(&singleton)
+                    .value(&ctx)
+                    .as_scalar()
+                    .unwrap()
+                    .is_nan()
+            );
+        }
+    }
+}
+
+#[test]
 fn test_eval_norm1() {
     let (x, ctx) = make_var_vec(vec![-1.0, 2.0, -3.0]);
     let expr = norm1(&x);
