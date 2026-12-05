@@ -16,6 +16,7 @@ use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
 use super::lin_expr::{LinExpr, QuadExpr};
+use crate::atoms::broadcast::broadcast_exprs;
 use crate::expr::eval::{ConstantEvaluation, evaluate_constant};
 use crate::expr::{Expr, ExprId, Shape, VariableBuilder};
 use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
@@ -232,8 +233,9 @@ impl<'a> CanonContext<'a> {
 
             // Affine operations
             Expr::Add(a, b) => {
-                let ca = self.canonicalize_expr(a, for_objective);
-                let cb = self.canonicalize_expr(b, for_objective);
+                let (a, b) = broadcast_exprs(a.as_ref().clone(), b.as_ref().clone());
+                let ca = self.canonicalize_expr(&a, for_objective);
+                let cb = self.canonicalize_expr(&b, for_objective);
                 match (ca, cb) {
                     (CanonExpr::Linear(la), CanonExpr::Linear(lb)) => {
                         CanonExpr::Linear(la.add(&lb))

@@ -594,6 +594,41 @@ fn test_canonicalize_empty_slices_and_sums() {
 }
 
 #[test]
+fn test_canonicalize_direct_add_preserves_empty_broadcast_axes() {
+    for (source_shape, target_shape) in [
+        (Shape::matrix(0, 1), Shape::matrix(0, 2)),
+        (Shape::matrix(1, 0), Shape::matrix(2, 0)),
+    ] {
+        let x = Arc::new(variable(source_shape));
+        let id = x.variable_id().unwrap();
+        let empty = Arc::new(constant_matrix(
+            Vec::new(),
+            target_shape.rows(),
+            target_shape.cols(),
+        ));
+        for expression in [
+            Expr::Add(x.clone(), empty.clone()),
+            Expr::Add(empty.clone(), x.clone()),
+        ] {
+            let reductions = [
+                (expression.clone(), target_shape.clone()),
+                (sum_axis(&expression, 0), Shape::vector(target_shape.cols())),
+                (sum_axis(&expression, 1), Shape::vector(target_shape.rows())),
+            ];
+            for (expression, expected) in reductions {
+                let result = canonicalize(&expression, false, &mut VariableDomains::default());
+                let linear = result.expr.as_linear();
+                assert_eq!(linear.shape, expected);
+                assert_eq!(linear.constant.shape(), (expected.rows(), expected.cols()));
+                assert!(linear.constant.iter().all(|value| value.abs() < 1e-12));
+                assert_eq!(linear.coeffs[&id].nrows(), expected.size());
+                assert_eq!(linear.coeffs[&id].ncols(), 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn test_canonicalize_sum_axis_vector_returns_scalar() {
     let x = variable(3);
     let result = canonicalize(&sum_axis(&x, 0), false, &mut VariableDomains::default());

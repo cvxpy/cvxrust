@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use super::TOL;
 use cvxrust::atoms::{slice, slicec};
 use cvxrust::prelude::*;
+use std::sync::Arc;
 
 #[test]
 fn test_broadcast_rows_and_columns_into_empty_slices() {
@@ -24,7 +25,12 @@ fn test_broadcast_rows_and_columns_into_empty_slices() {
             ),
             variable(source_shape),
         ] {
-            for expression in [&empty + &source, &source + &empty] {
+            for expression in [
+                &empty + &source,
+                &source + &empty,
+                Expr::Add(Arc::new(empty.clone()), Arc::new(source.clone())),
+                Expr::Add(Arc::new(source.clone()), Arc::new(empty.clone())),
+            ] {
                 assert_eq!(expression.shape(), empty.shape());
                 let solution = Problem::minimize(sum(&expression))
                     .subject_to([x.eq(1.0), source.eq(2.0)])
