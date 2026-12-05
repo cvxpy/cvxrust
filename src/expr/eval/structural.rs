@@ -66,7 +66,7 @@ pub(super) fn eval_index(a: Array, spec: &IndexSpec) -> crate::Result<Array> {
             } else {
                 indices.iter().map(|&i| m.as_slice()[i]).collect()
             };
-            if data.len() == 1 {
+            if spec.drop_axes.first().copied().unwrap_or(false) && data.len() == 1 {
                 Ok(Array::Scalar(data[0]))
             } else {
                 Ok(Array::Dense(DMatrix::from_vec(data.len(), 1, data)))
@@ -100,7 +100,7 @@ pub(super) fn eval_index(a: Array, spec: &IndexSpec) -> crate::Result<Array> {
             let result = DMatrix::from_fn(row_range.len(), col_range.len(), |i, j| {
                 m[(row_range[i], col_range[j])]
             });
-            if result.nrows() == 1 && result.ncols() == 1 {
+            if row_drop && col_drop && result.nrows() == 1 && result.ncols() == 1 {
                 Ok(Array::Scalar(result[(0, 0)]))
             } else {
                 Ok(Array::Dense(result))
