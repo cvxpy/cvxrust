@@ -60,13 +60,17 @@ fn broadcast_2d_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Opti
         return None;
     }
 
-    if expr_shape.rows() == 1 && target_shape.rows() > 1 && expr_shape.cols() == target_shape.cols()
+    if expr_shape.rows() == 1
+        && target_shape.rows() != 1
+        && expr_shape.cols() == target_shape.cols()
     {
         let left = ones((target_shape.rows(), 1));
         return Some(matmul(&left, &expr));
     }
 
-    if expr_shape.cols() == 1 && target_shape.cols() > 1 && expr_shape.rows() == target_shape.rows()
+    if expr_shape.cols() == 1
+        && target_shape.cols() != 1
+        && expr_shape.rows() == target_shape.rows()
     {
         let right = ones((1, target_shape.cols()));
         return Some(matmul(&expr, &right));

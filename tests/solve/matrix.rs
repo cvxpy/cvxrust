@@ -453,6 +453,116 @@ fn test_index_slice_in_constraint() {
 }
 
 #[test]
+fn empty_slice_sums_preserve_fixed_variables() {
+    use cvxrust::atoms::slice;
+
+    let vector = variable(3);
+    let matrix = variable((3, 2));
+    for (x, empty) in [
+        (&vector, slice(&vector, 1, 1)),
+        (&vector, slice(&vector, 3, 3)),
+        (&matrix, slice(&matrix, 1, 1)),
+        (&matrix, slicec(&matrix, 1, 1)),
+        (
+            &matrix,
+            select(&matrix, AxisIndex::Slice(1, 1), AxisIndex::Slice(1, 1)),
+        ),
+    ] {
+        let solution = Problem::minimize(sum(&empty))
+            .constraint(x.eq(1.0))
+            .solve()
+            .unwrap();
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert!(solution.value.unwrap().abs() < TOL);
+        assert_eq!(empty.value(&solution).size(), 0);
+        assert!(sum(&empty).value(&solution).as_scalar().unwrap().abs() < TOL);
+        let values = &solution[x];
+        assert_eq!(values.shape(), (x.shape().rows(), x.shape().cols()));
+        assert!(values.iter().all(|value| (value - 1.0).abs() < TOL));
+    }
+}
+
+#[test]
+fn empty_constraints_preserve_explicit_dual_indices() {
+    use cvxrust::atoms::slice;
+
+    let x = variable(3).nonneg();
+    let empty = slice(&x, 1, 1);
+    let solution = Problem::minimize(sum(&x))
+        .subject_to([
+            empty.eq(7.0),
+            x.ge(1.0),
+            empty.ge(4.0),
+            x.le(2.0),
+            empty.le(-5.0),
+        ])
+        .solve()
+        .unwrap();
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert!((solution.value.unwrap() - 3.0).abs() < TOL);
+    for index in [0, 2, 4, 5] {
+        assert!(solution.constraint_dual(index).is_none());
+    }
+    assert!((solution.constraint_dual(1).unwrap() - 1.0).abs() < TOL);
+    assert!(solution.constraint_dual(3).unwrap().abs() < TOL);
+}
+
+#[test]
+fn empty_slices_retain_operand_sign_bounds() {
+    use cvxrust::atoms::slice;
+
+    for nonnegative in [true, false] {
+        let raw = variable(3);
+        let (signed, forbidden) = if nonnegative {
+            (raw.clone().nonneg(), -1.0)
+        } else {
+            (raw.clone().nonpos(), 1.0)
+        };
+        let solution = Problem::minimize(sum(&slice(&signed, 1, 1)))
+            .constraint(raw.eq(forbidden))
+            .solve()
+            .unwrap();
+        assert_eq!(solution.status, SolveStatus::Infeasible);
+    }
+}
+
+#[test]
+fn empty_variables_preserve_shapes_on_recovery() {
+    for shape in [
+        Shape::vector(0),
+        Shape::matrix(0, 2),
+        Shape::matrix(3, 0),
+        Shape::matrix(0, 0),
+    ] {
+        let raw = variable(shape.clone());
+        for x in [raw.clone(), raw.clone().nonneg(), raw.nonpos()] {
+            let solution = Problem::minimize(sum(&x)).solve().unwrap();
+            assert_eq!(solution.status, SolveStatus::Optimal);
+            assert!(solution.value.unwrap().abs() < TOL);
+            assert_eq!(solution.primal.as_ref().unwrap().len(), 1);
+            let value = x.value(&solution);
+            assert_eq!(value.size(), 0);
+            assert_eq!(value.shape().rows(), shape.rows());
+            assert_eq!(value.shape().cols(), shape.cols());
+            assert!(solution.constraint_dual(0).is_none());
+        }
+    }
+}
+
+#[test]
+fn empty_slice_sums_solve_without_explicit_constraints() {
+    use cvxrust::atoms::slice;
+
+    for input in [variable(3), constant_vec(vec![1.0, 2.0, 3.0])] {
+        let empty = slice(&input, 1, 1);
+        let solution = Problem::minimize(sum(&empty)).solve().unwrap();
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert!(solution.value.unwrap().abs() < TOL);
+        assert_eq!(empty.value(&solution).size(), 0);
+    }
+}
+
+#[test]
 fn test_index_single_element() {
     // Test single element indexing
     // minimize x[0] s.t. x >= 0, sum(x) == 5

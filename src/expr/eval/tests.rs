@@ -575,6 +575,88 @@ fn test_eval_cumsum_rejects_invalid_direct_axis() {
 }
 
 #[test]
+fn test_eval_empty_slices_and_affine_transforms() {
+    for shape in [Shape::vector(3), Shape::matrix(3, 2)] {
+        let x = variable(shape.clone());
+        let values = DMatrix::from_element(shape.rows(), shape.cols(), 2.0);
+        let ctx = TestCtx(HashMap::from([(
+            x.variable_id().unwrap(),
+            Array::Dense(values.clone()),
+        )]));
+        let constant_input = reshape(&constant_dmatrix(values), shape.clone());
+        for input in [x, constant_input] {
+            let slice_shape = if shape.is_vector() {
+                Shape::vector(0)
+            } else {
+                Shape::matrix(0, 2)
+            };
+            let mut cases: Vec<_> = [0, 1, 3]
+                .into_iter()
+                .map(|endpoint| (slice(&input, endpoint, endpoint), slice_shape.clone()))
+                .collect();
+            if shape.is_matrix() {
+                cases.extend([
+                    (slicec(&input, 2, 2), Shape::matrix(3, 0)),
+                    (
+                        select(&input, AxisIndex::Slice(1, 1), AxisIndex::Slice(2, 2)),
+                        Shape::matrix(0, 0),
+                    ),
+                    (
+                        select(&input, AxisIndex::Index(1), AxisIndex::Slice(2, 2)),
+                        Shape::vector(0),
+                    ),
+                    (
+                        select(&input, AxisIndex::Slice(1, 1), AxisIndex::Index(1)),
+                        Shape::vector(0),
+                    ),
+                ]);
+            }
+            for (empty, expected) in cases {
+                assert_eq!(empty.shape(), expected);
+                assert_eq!(empty.shape().size(), 0);
+                for expr in [
+                    empty.clone(),
+                    &empty + constant(2.0),
+                    2.0 * &empty,
+                    flatten(&empty),
+                    reshape(&empty, (0, 2)),
+                ] {
+                    let value = affine::arr_to_dense(expr.eval(&ctx).unwrap());
+                    assert_eq!(value.shape(), (expr.shape().rows(), expr.shape().cols()));
+                    assert_eq!(value.len(), 0);
+                    assert!(sum(&expr).value(&ctx).as_scalar().unwrap().abs() < 1e-12);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_eval_empty_matrix_axis_sums() {
+    let x = variable((3, 2));
+    let values = DMatrix::from_element(3, 2, 2.0);
+    let ctx = TestCtx(HashMap::from([(
+        x.variable_id().unwrap(),
+        Array::Dense(values.clone()),
+    )]));
+    for input in [x, constant_dmatrix(values)] {
+        for empty in [
+            slice(&input, 1, 1),
+            slicec(&input, 2, 2),
+            select(&input, AxisIndex::Slice(1, 1), AxisIndex::Slice(2, 2)),
+        ] {
+            for (axis, length) in [(0, empty.shape().cols()), (1, empty.shape().rows())] {
+                let reduced = sum_axis(&empty, axis);
+                assert_eq!(reduced.shape(), Shape::vector(length));
+                let values = affine::arr_to_dense(reduced.eval(&ctx).unwrap());
+                assert_eq!(values.shape(), (length, 1));
+                assert!(values.iter().all(|value| value.abs() < 1e-12));
+            }
+        }
+    }
+}
+
+#[test]
 fn test_eval_matrix_first_axis_slice() {
     let x = constant_dmatrix(DMatrix::from_row_slice(
         3,

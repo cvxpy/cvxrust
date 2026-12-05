@@ -8,10 +8,12 @@ use std::sync::Arc;
 use approx::assert_abs_diff_eq;
 
 use super::*;
-use crate::atoms::{matmul, power, promote, quad_form, reshape, sum, sum_axis, sum_squares};
+use crate::atoms::{
+    matmul, power, promote, quad_form, reshape, select, slice, slicec, sum, sum_axis, sum_squares,
+};
 use crate::expr::{
-    VariableExt, constant, constant_dmatrix, constant_matrix, constant_sparse, constant_vec,
-    variable,
+    AxisIndex, VariableExt, constant, constant_dmatrix, constant_matrix, constant_sparse,
+    constant_vec, variable,
 };
 use crate::solver::stuff_problem;
 
@@ -553,6 +555,76 @@ fn test_canonicalize_power_cone_parameters_remain_strictly_inside_unit_interval(
         assert_eq!(parameters.len(), 1, "p = {p}");
         let alpha = parameters[0];
         assert!(alpha.is_finite() && alpha > 0.0 && alpha < 1.0, "p = {p}");
+    }
+}
+
+#[test]
+fn test_canonicalize_empty_slices_and_sums() {
+    for x in [variable(3), variable((3, 2))] {
+        let id = x.variable_id().unwrap();
+        let input = &x + constant(2.0);
+        let mut slices = vec![slice(&input, 1, 1), slice(&input, 3, 3)];
+        if x.shape().is_matrix() {
+            slices.extend([
+                slicec(&input, 2, 2),
+                select(&input, AxisIndex::Slice(1, 1), AxisIndex::Slice(2, 2)),
+            ]);
+        }
+        for empty in slices {
+            let mut expressions = vec![empty.clone(), sum(&empty)];
+            for axis in 0..empty.shape().ndim() {
+                expressions.push(sum_axis(&empty, axis));
+            }
+            for expr in expressions {
+                let expected = expr.shape();
+                let result = canonicalize(&expr, false, &mut VariableDomains::default());
+                let linear = result.expr.as_linear();
+                assert_eq!(linear.shape, expected);
+                assert_eq!(linear.constant.shape(), (expected.rows(), expected.cols()));
+                assert!(linear.constant.iter().all(|value| value.abs() < 1e-12));
+                let coefficient = &linear.coeffs[&id];
+                assert_eq!(coefficient.nrows(), expected.size());
+                assert_eq!(coefficient.ncols(), x.shape().size());
+                assert!(coefficient.values().iter().all(|value| value.abs() < 1e-12));
+                assert!(result.constraints.is_empty());
+                assert!(result.aux_vars.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn test_canonicalize_direct_add_preserves_empty_broadcast_axes() {
+    for (source_shape, target_shape) in [
+        (Shape::matrix(0, 1), Shape::matrix(0, 2)),
+        (Shape::matrix(1, 0), Shape::matrix(2, 0)),
+    ] {
+        let x = Arc::new(variable(source_shape));
+        let id = x.variable_id().unwrap();
+        let empty = Arc::new(constant_matrix(
+            Vec::new(),
+            target_shape.rows(),
+            target_shape.cols(),
+        ));
+        for expression in [
+            Expr::Add(x.clone(), empty.clone()),
+            Expr::Add(empty.clone(), x.clone()),
+        ] {
+            let reductions = [
+                (expression.clone(), target_shape.clone()),
+                (sum_axis(&expression, 0), Shape::vector(target_shape.cols())),
+                (sum_axis(&expression, 1), Shape::vector(target_shape.rows())),
+            ];
+            for (expression, expected) in reductions {
+                let result = canonicalize(&expression, false, &mut VariableDomains::default());
+                let linear = result.expr.as_linear();
+                assert_eq!(linear.shape, expected);
+                assert_eq!(linear.constant.shape(), (expected.rows(), expected.cols()));
+                assert!(linear.constant.iter().all(|value| value.abs() < 1e-12));
+                assert_eq!(linear.coeffs[&id].nrows(), expected.size());
+                assert_eq!(linear.coeffs[&id].ncols(), 0);
+            }
+        }
     }
 }
 

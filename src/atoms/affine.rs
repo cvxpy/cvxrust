@@ -9,12 +9,12 @@ use std::sync::Arc;
 
 use crate::expr::{AxisIndex, Expr, IndexSpec, Shape};
 
-/// Sum of all elements, or along an axis.
+/// Sum of all elements. The sum of an empty expression is zero.
 pub fn sum(expr: &Expr) -> Expr {
     Expr::Sum(Arc::new(expr.clone()), None)
 }
 
-/// Sum along a specific axis.
+/// Sum along a specific axis. Empty sums are zero.
 pub fn sum_axis(expr: &Expr, axis: usize) -> Expr {
     let shape = expr.shape();
     assert!(
@@ -122,7 +122,7 @@ pub fn index(expr: &Expr, idx: usize) -> Expr {
     select(expr, AxisIndex::Index(idx), AxisIndex::All)
 }
 
-/// Slice a range from an expression.
+/// Slice a range from an expression. Equal endpoints produce an empty slice.
 pub fn slice(expr: &Expr, start: usize, stop: usize) -> Expr {
     select(expr, AxisIndex::Slice(start, stop), AxisIndex::All)
 }
@@ -132,7 +132,7 @@ pub fn indexc(expr: &Expr, idx: usize) -> Expr {
     select(expr, AxisIndex::All, AxisIndex::Index(idx))
 }
 
-/// Slice a range of matrix columns.
+/// Slice a range of matrix columns. Equal endpoints produce an empty slice.
 pub fn slicec(expr: &Expr, start: usize, stop: usize) -> Expr {
     select(expr, AxisIndex::All, AxisIndex::Slice(start, stop))
 }

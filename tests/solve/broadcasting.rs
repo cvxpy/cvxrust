@@ -6,7 +6,46 @@ SPDX-License-Identifier: Apache-2.0
 //! Broadcasting in affine objectives and constraints.
 
 use super::TOL;
+use cvxrust::atoms::{slice, slicec};
 use cvxrust::prelude::*;
+use std::sync::Arc;
+
+#[test]
+fn test_broadcast_rows_and_columns_into_empty_slices() {
+    let x = variable((2, 3));
+    for (empty, source_shape) in [
+        (slice(&x, 1, 1), Shape::matrix(1, 3)),
+        (slicec(&x, 2, 2), Shape::matrix(2, 1)),
+    ] {
+        for source in [
+            constant_matrix(
+                vec![2.0; source_shape.size()],
+                source_shape.rows(),
+                source_shape.cols(),
+            ),
+            variable(source_shape),
+        ] {
+            for expression in [
+                &empty + &source,
+                &source + &empty,
+                Expr::Add(Arc::new(empty.clone()), Arc::new(source.clone())),
+                Expr::Add(Arc::new(source.clone()), Arc::new(empty.clone())),
+            ] {
+                assert_eq!(expression.shape(), empty.shape());
+                let solution = Problem::minimize(sum(&expression))
+                    .subject_to([x.eq(1.0), source.eq(2.0)])
+                    .solve()
+                    .unwrap();
+                assert_eq!(solution.status, SolveStatus::Optimal);
+                assert!(solution.value.unwrap().abs() < TOL);
+                let value = expression.eval(&solution).unwrap();
+                assert_eq!(value.shape().rows(), empty.shape().rows());
+                assert_eq!(value.shape().cols(), empty.shape().cols());
+                assert_eq!(value.size(), 0);
+            }
+        }
+    }
+}
 
 #[test]
 fn test_broadcasted_affine_constraints_public_workflow() {
