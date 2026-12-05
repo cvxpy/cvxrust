@@ -19,6 +19,9 @@ pub(super) fn eval_norm1(a: &Array) -> f64 {
 }
 
 pub(super) fn eval_norm2(a: &Array) -> f64 {
+    if let Some(value) = a.as_scalar() {
+        return value.abs();
+    }
     match a {
         Array::Scalar(v) => v.abs(),
         Array::Dense(m) => m.iter().map(|x| x * x).sum::<f64>().sqrt(),
@@ -27,6 +30,9 @@ pub(super) fn eval_norm2(a: &Array) -> f64 {
 }
 
 pub(super) fn eval_norminf(a: &Array) -> f64 {
+    if let Some(value) = a.as_scalar() {
+        return value.abs();
+    }
     match a {
         Array::Scalar(v) => v.abs(),
         Array::Dense(m) => m.iter().map(|x| x.abs()).fold(0.0_f64, f64::max),

@@ -138,6 +138,7 @@ pub fn slicec(expr: &Expr, start: usize, stop: usize) -> Expr {
 }
 
 /// Select rows and columns from an expression.
+/// Integer indices drop axes; slices preserve them, including axes of length 1.
 pub fn select(expr: &Expr, rows: AxisIndex, cols: AxisIndex) -> Expr {
     let shape = expr.shape();
     assert!(!shape.is_scalar(), "cannot select from a scalar expression");

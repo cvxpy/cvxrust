@@ -520,6 +520,46 @@ fn test_eval_norm2() {
 }
 
 #[test]
+fn test_eval_singleton_norm2_preserves_extreme_magnitudes() {
+    for value in [-1e200, 1e-200] {
+        let (x, ctx) = make_var_vec(vec![value, 0.0]);
+        for input in [x, reshape(&constant_vec(vec![value, 0.0]), 2)] {
+            for singleton in [
+                slice(&input, 0, 1),
+                select(
+                    &reshape(&input, (2, 1)),
+                    AxisIndex::Slice(0, 1),
+                    AxisIndex::All,
+                ),
+            ] {
+                let norm = norm2(&singleton).value(&ctx).as_scalar().unwrap();
+                assert!((norm / value.abs() - 1.0).abs() < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_eval_singleton_norm_inf_preserves_nan() {
+    let (x, ctx) = make_var_vec(vec![f64::NAN]);
+    for input in [
+        x,
+        reshape(&constant_vec(vec![f64::NAN]), 1),
+        log(&reshape(&constant_vec(vec![-1.0]), 1)),
+    ] {
+        for singleton in [slice(&input, 0, 1), slice(&reshape(&input, (1, 1)), 0, 1)] {
+            assert!(
+                norm_inf(&singleton)
+                    .value(&ctx)
+                    .as_scalar()
+                    .unwrap()
+                    .is_nan()
+            );
+        }
+    }
+}
+
+#[test]
 fn test_eval_norm1() {
     let (x, ctx) = make_var_vec(vec![-1.0, 2.0, -3.0]);
     let expr = norm1(&x);
@@ -571,6 +611,89 @@ fn test_eval_cumsum_rejects_invalid_direct_axis() {
             expression.eval(&ctx),
             Err(CvxError::InvalidProblem(_))
         ));
+    }
+}
+
+#[test]
+fn test_eval_singleton_selections_preserve_axes() {
+    for shape in [Shape::vector(4), Shape::matrix(2, 2)] {
+        let x = variable(shape.clone());
+        let values = DMatrix::from_vec(shape.rows(), shape.cols(), vec![2.0, 0.0, 5.0, 7.0]);
+        for sparse in [false, true] {
+            let (value, constant) = if sparse {
+                let values = crate::sparse::dense_to_csc(&values);
+                (Array::Sparse(values.clone()), constant_sparse(values))
+            } else {
+                (
+                    Array::Dense(values.clone()),
+                    constant_dmatrix(values.clone()),
+                )
+            };
+            let ctx = TestCtx(HashMap::from([(x.variable_id().unwrap(), value)]));
+            for input in [x.clone(), reshape(&constant, shape.clone())] {
+                let mut cases = Vec::new();
+                if shape.is_vector() {
+                    for (i, expected) in [(1, 0.0), (2, 5.0)] {
+                        cases.push((slice(&input, i, i + 1), Shape::vector(1), expected));
+                        cases.push((index(&input, i), Shape::scalar(), expected));
+                    }
+                } else {
+                    for (i, j, expected) in [(1, 0, 0.0), (0, 1, 5.0)] {
+                        for (row, col, result_shape) in [
+                            (AxisIndex::Index(i), AxisIndex::Index(j), Shape::scalar()),
+                            (
+                                AxisIndex::Index(i),
+                                AxisIndex::Slice(j, j + 1),
+                                Shape::vector(1),
+                            ),
+                            (
+                                AxisIndex::Slice(i, i + 1),
+                                AxisIndex::Index(j),
+                                Shape::vector(1),
+                            ),
+                            (
+                                AxisIndex::Slice(i, i + 1),
+                                AxisIndex::Slice(j, j + 1),
+                                Shape::matrix(1, 1),
+                            ),
+                        ] {
+                            cases.push((select(&input, row, col), result_shape, expected));
+                        }
+                    }
+                }
+                for (selection, expected_shape, expected_value) in cases {
+                    let mut expressions = vec![(selection.clone(), expected_shape.clone())];
+                    if !expected_shape.is_scalar() {
+                        expressions.extend([
+                            (
+                                select(&selection, AxisIndex::All, AxisIndex::All),
+                                expected_shape.clone(),
+                            ),
+                            (slice(&selection, 0, 1), expected_shape.clone()),
+                        ]);
+                        let indexed_shape = if expected_shape.is_vector() {
+                            Shape::scalar()
+                        } else {
+                            Shape::vector(1)
+                        };
+                        expressions.push((index(&selection, 0), indexed_shape));
+                    }
+                    for (expression, expected_shape) in expressions {
+                        assert_eq!(expression.shape(), expected_shape);
+                        let value = expression.eval(&ctx).unwrap();
+                        if expected_shape.is_scalar() {
+                            assert!(matches!(value, Array::Scalar(_)));
+                        } else {
+                            let Array::Dense(matrix) = &value else {
+                                panic!("expected a dense singleton for {expected_shape}");
+                            };
+                            assert_eq!(matrix.shape(), (1, 1));
+                        }
+                        assert!((value[(0, 0)] - expected_value).abs() < 1e-12);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -739,6 +862,7 @@ fn test_eval_matrix_scalar_select() {
     let (_, ctx) = make_var_scalar(0.0);
     let value = select(&x, AxisIndex::Index(1), AxisIndex::Index(2)).value(&ctx);
 
+    assert!(matches!(value, Array::Scalar(_)));
     assert_eq!(value.as_scalar(), Some(7.0));
 }
 

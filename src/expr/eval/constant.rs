@@ -123,9 +123,12 @@ fn all_entries(array: &Array, predicate: impl Fn(f64) -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{ConstantEvaluation, evaluate_constant};
-    use crate::atoms::{entropy, exp, log, matmul, power, quad_form, quad_over_lin};
+    use crate::atoms::{
+        entropy, exp, index, log, matmul, power, quad_form, quad_over_lin, reshape, select, slice,
+    };
     use crate::expr::{
-        Expr, VariableExt, constant, constant_matrix, constant_sparse, constant_vec, variable,
+        Array, AxisIndex, Expr, VariableExt, constant, constant_matrix, constant_sparse,
+        constant_vec, variable,
     };
 
     fn assert_scalar(expr: Expr, expected: f64) {
@@ -133,6 +136,39 @@ mod tests {
             panic!("expected a finite constant value");
         };
         assert!((value.as_scalar().unwrap() - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn singleton_selection_folding_preserves_array_variants() {
+        let vector = reshape(&constant_vec(vec![2.0, 0.0, 5.0]), 3);
+        let matrix = constant_sparse(nalgebra_sparse::CscMatrix::identity(2));
+        for (expression, scalar, expected) in [
+            (slice(&vector, 2, 3), false, 5.0),
+            (index(&vector, 2), true, 5.0),
+            (
+                select(&matrix, AxisIndex::Slice(0, 1), AxisIndex::Slice(1, 2)),
+                false,
+                0.0,
+            ),
+            (
+                select(&matrix, AxisIndex::Index(0), AxisIndex::Index(1)),
+                true,
+                0.0,
+            ),
+        ] {
+            let Some(ConstantEvaluation::Value(value)) = evaluate_constant(&expression) else {
+                panic!("expected a finite constant selection");
+            };
+            if scalar {
+                assert!(matches!(value, Array::Scalar(_)));
+            } else {
+                let Array::Dense(matrix) = &value else {
+                    panic!("expected a dense singleton");
+                };
+                assert_eq!(matrix.shape(), (1, 1));
+            }
+            assert!((value[(0, 0)] - expected).abs() < 1e-12);
+        }
     }
 
     #[test]
