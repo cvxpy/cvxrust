@@ -3,6 +3,7 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
+use cvxrust::atoms::slice;
 use cvxrust::prelude::*;
 
 const TOL: f64 = 1e-4;
@@ -47,6 +48,35 @@ fn test_value_vector_variable_indexing() {
     // All elements should be approximately 1.0
     for i in 0..3 {
         assert!(approx(vals[(i, 0)], 1.0));
+    }
+}
+
+#[test]
+fn test_singleton_slices_preserve_dense_values_after_solving() {
+    for x in [variable(3), variable((3, 2))] {
+        let (selected, expected_shape) = if x.shape().is_vector() {
+            (slice(&x, 1, 2), Shape::vector(1))
+        } else {
+            (
+                select(&x, AxisIndex::Slice(1, 2), AxisIndex::Slice(0, 1)),
+                Shape::matrix(1, 1),
+            )
+        };
+        assert_eq!(selected.shape(), expected_shape);
+        for (problem, expected_objective) in [
+            (Problem::minimize(sum(&x)), 2.0 * x.shape().size() as f64),
+            (Problem::minimize(selected.clone()), 2.0),
+            (Problem::maximize(selected.clone()), 2.0),
+        ] {
+            let solution = problem.constraint(x.eq(2.0)).solve().unwrap();
+            assert_eq!(solution.status, SolveStatus::Optimal);
+            assert!(approx(solution.value.unwrap(), expected_objective));
+            let Array::Dense(values) = selected.value(&solution) else {
+                panic!("a slice must retain dense storage");
+            };
+            assert_eq!(values.shape(), (1, 1));
+            assert!(approx(values[(0, 0)], 2.0));
+        }
     }
 }
 
