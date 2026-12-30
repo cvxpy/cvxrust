@@ -140,8 +140,9 @@ impl SignRule {
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
             | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
             Atom(atom) => atom.sign(),
-            Norm1(_) | NormInf(_) | InducedNorm(..) | Abs(_) | Pos(_) | NegPart(_)
-            | SumSquares(_) | QuadOverLin(..) | Exp(_) => Known(Sign::Nonnegative),
+            Pos(_) | NegPart(_) | SumSquares(_) | QuadOverLin(..) | Exp(_) => {
+                Known(Sign::Nonnegative)
+            }
             Maximum(_) => Operands(Self::Maximum),
             Minimum(_) => Operands(Self::Minimum),
             QuadForm(_, p) => Known(

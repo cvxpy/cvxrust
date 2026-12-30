@@ -168,7 +168,6 @@ impl<'a> CurvatureRule<'a> {
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
             | Cumsum(..) | Diag(_) => Self::Preserve,
             Atom(atom) => Self::Atom(atom.as_ref()),
-            NormInf(x) | Norm1(x) | Abs(x) | InducedNorm(x, _) => Self::SignedConvex(x),
             Exp(_) | SumSquares(_) => Self::AffineInput(Curvature::Convex),
             Entropy(_) => Self::AffineInput(Curvature::Concave),
             Pos(_) | Maximum(_) => Self::Compose(Composition::Convex, Monotonicity::INCREASING),
@@ -195,6 +194,7 @@ impl<'a> CurvatureRule<'a> {
 
     pub(super) fn decisive(&self, input: Curvature) -> bool {
         match self {
+            Self::Atom(atom) => atom.decisive(input),
             Self::Compose(outer, direction) => !outer.accepts(input, *direction),
             // The matrix must be a literal. Its curvature is irrelevant.
             Self::QuadForm(..) => true,

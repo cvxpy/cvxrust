@@ -12,7 +12,7 @@ use super::broadcast::broadcast_pair;
 use crate::expr::Shape;
 
 /// Convert Array to DMatrix (always 2D column-major).
-pub(super) fn arr_to_dense(a: Array) -> DMatrix<f64> {
+pub(crate) fn arr_to_dense(a: Array) -> DMatrix<f64> {
     match a {
         Array::Dense(m) => m,
         Array::Scalar(v) => DMatrix::from_element(1, 1, v),

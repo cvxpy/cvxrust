@@ -24,12 +24,7 @@ pub(crate) enum ConstantEvaluation {
 pub(super) fn reduction_input(expr: &Expr) -> Option<&Expr> {
     match expr.kind() {
         ExprKind::Atom(atom) => atom.sparse_input(),
-        ExprKind::Norm1(x)
-        | ExprKind::NormInf(x)
-        | ExprKind::InducedNorm(x, _)
-        | ExprKind::Sum(x, None)
-        | ExprKind::SumSquares(x)
-        | ExprKind::QuadOverLin(x, _) => Some(x),
+        ExprKind::Sum(x, None) | ExprKind::SumSquares(x) | ExprKind::QuadOverLin(x, _) => Some(x),
         _ => None,
     }
 }

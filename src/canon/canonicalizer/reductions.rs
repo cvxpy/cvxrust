@@ -1,0 +1,44 @@
+/*
+Copyright 2026 CVXRust Authors
+SPDX-License-Identifier: Apache-2.0
+*/
+
+//! Typed entry points for the conic and quadratic reductions.
+
+use super::{CanonContext, CanonExpr, Canonicalize};
+use crate::atoms;
+
+impl Canonicalize for atoms::Norm1 {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_norm1(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::Norm2 {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_norm2(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::NormInf {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_norm_inf(&self.0)
+    }
+}
+
+use crate::expr::InducedNorm;
+impl Canonicalize for atoms::MatrixNorm {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let axis = match self.1 {
+            InducedNorm::One => 0,
+            InducedNorm::Infinity => 1,
+        };
+        ctx.canonicalize_norm_inf(&atoms::sum_axis(&atoms::abs(&self.0), axis))
+    }
+}
+
+impl Canonicalize for atoms::Abs {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_abs(&self.0)
+    }
+}

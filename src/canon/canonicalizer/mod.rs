@@ -17,9 +17,9 @@ use nalgebra_sparse::CscMatrix;
 
 use super::lin_expr::{LinExpr, QuadExpr};
 use crate::atoms::broadcast::broadcast_exprs;
-use crate::atoms::{abs, sum_axis};
+
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
-use crate::expr::{Expr, ExprId, ExprKind, InducedNorm, Shape};
+use crate::expr::{Expr, ExprId, ExprKind, Shape};
 use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
 
 mod affine;
@@ -165,19 +165,15 @@ pub fn canonicalize(
     }
 }
 
-/// Context for canonicalization, tracking auxiliary variables and constraints.
 /// Each operation supplies a typed conversion, implemented alongside the
 /// cone and quadratic reductions.
 pub(crate) trait Canonicalize {
     fn canonicalize(&self, context: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr;
 }
 
-impl Canonicalize for crate::atoms::Norm2 {
-    fn canonicalize(&self, context: &mut CanonContext<'_>, _: bool) -> CanonExpr {
-        context.canonicalize_norm2(&self.0)
-    }
-}
+mod reductions;
 
+/// Context for canonicalization, tracking auxiliary variables and constraints.
 pub(crate) struct CanonContext<'a> {
     constraints: Vec<ConeConstraint>,
     aux_vars: Vec<(ExprId, Shape)>,
@@ -274,17 +270,7 @@ impl<'a> CanonContext<'a> {
             ExprKind::Trace(a) => self.canonicalize_trace(a),
 
             // Nonlinear atoms - introduce auxiliary variables and cone constraints
-            ExprKind::Norm1(x) => self.canonicalize_norm1(x),
             ExprKind::Atom(atom) => atom.canonicalize(self, for_objective),
-            ExprKind::NormInf(x) => self.canonicalize_norm_inf(x),
-            ExprKind::InducedNorm(x, order) => {
-                let axis = match order {
-                    InducedNorm::One => 0,
-                    InducedNorm::Infinity => 1,
-                };
-                self.canonicalize_norm_inf(&sum_axis(&abs(x), axis))
-            }
-            ExprKind::Abs(x) => self.canonicalize_abs(x),
             ExprKind::Pos(x) => self.canonicalize_pos(x),
             ExprKind::NegPart(x) => self.canonicalize_neg_part(x),
             ExprKind::Maximum(exprs) => self.canonicalize_maximum(exprs),

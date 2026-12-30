@@ -13,28 +13,41 @@ use crate::canon::canonicalizer::Canonicalize;
 use crate::dcp::{
     Curvature, Request, Sign, composition::Composition, monotonicity::Monotonicity, sign::SignRule,
 };
-use crate::expr::{Array, Expr, Shape};
+use crate::expr::{Array, Expr, IndexSpec, Shape};
 
 pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
     /// All operand edges, in expression order, including repeated uses.
     fn args(&self) -> &[Expr];
 
     fn name(&self) -> &'static str;
-    fn shape(&self) -> Shape;
+    fn shape(&self) -> ShapeRule<'_>;
     fn sign(&self) -> Request<Sign, SignRule>;
-    fn curvature(&self) -> Composition;
+    /// Intrinsic curvature on the domain of this atom.
+    fn curvature(&self) -> Curvature;
+
     fn monotonicity(&self, index: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity;
 
+    /// A decisive input allows the analysis to skip the remaining arguments.
+    fn decisive(&self, input: Curvature) -> bool {
+        input == Curvature::Unknown
+    }
+
     fn compose(&self, inputs: &[Curvature], sign: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
-        self.curvature()
-            .apply(inputs.iter().enumerate().map(|(i, &c)| {
-                // Affine inputs always compose. Unknown curvature always fails.
-                let direction = match c {
-                    Curvature::Convex | Curvature::Concave => self.monotonicity(i, sign),
-                    _ => Monotonicity::INCREASING,
-                };
-                (c, direction)
-            }))
+        let outer = self.curvature();
+        let rule = match outer {
+            Curvature::Convex => Composition::Convex,
+            Curvature::Concave => Composition::Concave,
+            _ => return outer,
+        };
+        for (i, &input) in inputs.iter().enumerate() {
+            if input.is_affine() {
+                continue;
+            }
+            if input == Curvature::Unknown || !rule.accepts(input, self.monotonicity(i, sign)) {
+                return Curvature::Unknown;
+            }
+        }
+        outer
     }
 
     /// Check constant operands before applying the numerical kernel.
@@ -48,4 +61,18 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
     }
 
     fn numeric(&self, value: &mut dyn FnMut(&Expr) -> Result<Array>) -> Result<Array>;
+}
+
+/// A local shape query records only the operands needed for that result.
+pub(crate) enum ShapeRule<'a> {
+    Fixed(&'a Shape),
+    Scalar,
+    Same(&'a Expr),
+    Broadcast(&'a Expr, &'a Expr),
+    MatMul(&'a Expr, &'a Expr),
+    Sum(&'a Expr, usize),
+    Index(&'a Expr, &'a IndexSpec),
+    Transform(&'a Expr, fn(&Shape) -> Shape),
+    Elementwise(&'a [Expr]),
+    Stack(&'a [Expr], fn(&Shape, &Shape) -> crate::Result<Shape>),
 }

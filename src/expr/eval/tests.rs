@@ -9,7 +9,8 @@ use nalgebra::DMatrix;
 use std::collections::HashMap;
 
 /// Simple test context using a HashMap of variable values.
-struct TestCtx(HashMap<ExprId, Array>);
+#[derive(Default)]
+pub(crate) struct TestCtx(HashMap<ExprId, Array>);
 
 impl Evaluable for TestCtx {
     fn primal(&self, id: ExprId) -> Option<&Array> {
@@ -17,7 +18,7 @@ impl Evaluable for TestCtx {
     }
 }
 
-fn make_var_scalar(val: f64) -> (Expr, TestCtx) {
+pub(crate) fn make_var_scalar(val: f64) -> (Expr, TestCtx) {
     let x = variable(());
     let id = x.id();
     let mut map = HashMap::new();
@@ -25,7 +26,7 @@ fn make_var_scalar(val: f64) -> (Expr, TestCtx) {
     (x, TestCtx(map))
 }
 
-fn make_var_vec(vals: Vec<f64>) -> (Expr, TestCtx) {
+pub(crate) fn make_var_vec(vals: Vec<f64>) -> (Expr, TestCtx) {
     let n = vals.len();
     let x = variable(n);
     let id = x.id();
@@ -59,7 +60,7 @@ fn assert_direct_elementwise_values(
         expanded_a.zip_map(expanded_b, f64::min),
     ];
     for (expression, expected) in direct_elementwise(a, b).into_iter().zip(expected) {
-        let actual = affine::arr_to_dense(expression.value(ctx).unwrap());
+        let actual = arr_to_dense(expression.value(ctx).unwrap());
         assert_eq!(actual.shape(), expected.shape());
         assert!((actual - expected).norm() < 1e-12);
     }
@@ -134,7 +135,7 @@ fn test_eval_direct_extrema_broadcast_multiple_and_nested_arguments() {
     ] {
         let expected = DMatrix::from_vec(2, 3, expected);
         for expression in [direct, nested] {
-            let actual = affine::arr_to_dense(expression.value(&ctx).unwrap());
+            let actual = arr_to_dense(expression.value(&ctx).unwrap());
             assert_eq!(actual.shape(), expected.shape());
             assert!((actual - &expected).norm() < 1e-12);
         }
@@ -300,7 +301,7 @@ fn test_eval_matmul_preserves_declared_shapes() -> Result<()> {
             if shape.is_scalar() {
                 assert!(matches!(actual, Array::Scalar(_)));
             }
-            let actual = affine::arr_to_dense(actual);
+            let actual = arr_to_dense(actual);
             assert_eq!(actual.shape(), expected.shape());
             assert!((actual - &expected).norm() < 1e-12);
             if shape.is_vector() {
@@ -596,51 +597,6 @@ fn test_eval_incompatible_broadcast_panics_at_construction() {
 }
 
 #[test]
-fn test_eval_norm2() -> Result<()> {
-    let (x, ctx) = make_var_vec(vec![3.0, 4.0]);
-    let expr = norm2(&x);
-    let v = expr.value(&ctx)?.as_scalar()?;
-    assert!((v - 5.0).abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
-fn test_eval_singleton_norm2_preserves_extreme_magnitudes() -> Result<()> {
-    for value in [-1e200, 1e-200] {
-        let (x, ctx) = make_var_vec(vec![value, 0.0]);
-        for input in [x, reshape(&constant(vec![value, 0.0]), 2)] {
-            for singleton in [
-                slice(&input, 0, 1),
-                select(
-                    &reshape(&input, (2, 1)),
-                    AxisIndex::Slice(0, 1),
-                    AxisIndex::All,
-                ),
-            ] {
-                let norm = norm2(&singleton).value(&ctx)?.as_scalar()?;
-                assert!((norm / value.abs() - 1.0).abs() < 1e-12);
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn test_eval_singleton_norm_inf_preserves_nan() -> Result<()> {
-    let (x, ctx) = make_var_vec(vec![f64::NAN]);
-    for input in [
-        x,
-        reshape(&constant(vec![f64::NAN]), 1),
-        log(&reshape(&constant(vec![-1.0]), 1)),
-    ] {
-        for singleton in [slice(&input, 0, 1), slice(&reshape(&input, (1, 1)), 0, 1)] {
-            assert!(norm_inf(&singleton).value(&ctx)?.as_scalar()?.is_nan());
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn dense_result_sizes_are_checked_before_evaluation() {
     let n = isize::MAX as usize / size_of::<f64>();
     let column = constant(nalgebra_sparse::CscMatrix::zeros(n, 1));
@@ -730,41 +686,6 @@ fn sparse_reductions_use_only_stored_entries() -> Result<()> {
 }
 
 #[test]
-fn test_eval_matrix_norms_preserve_nonfinite_entries() -> Result<()> {
-    let ctx = TestCtx(HashMap::new());
-    for (first, last) in [
-        (f64::NAN, 3.0),
-        (f64::INFINITY, f64::NAN),
-        (1.0, f64::NEG_INFINITY),
-    ] {
-        let matrix = DMatrix::from_vec(2, 2, vec![first, 0.0, 2.0, last]);
-        for x in [
-            constant(matrix.clone()),
-            constant(crate::sparse::dense_to_csc(&matrix)),
-        ] {
-            for expr in [norm_inf(&x), norm(&x, 1.0), norm(&x, f64::INFINITY)] {
-                let value = expr.value(&ctx)?.as_scalar()?;
-                if first.is_nan() || last.is_nan() {
-                    assert!(value.is_nan());
-                } else {
-                    assert_eq!(value, f64::INFINITY);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn test_eval_norm1() -> Result<()> {
-    let (x, ctx) = make_var_vec(vec![-1.0, 2.0, -3.0]);
-    let expr = norm1(&x);
-    let v = expr.value(&ctx)?.as_scalar()?;
-    assert!((v - 6.0).abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
 fn test_eval_sum() -> Result<()> {
     let (x, ctx) = make_var_vec(vec![1.0, 2.0, 3.0]);
     let expr = sum(&x);
@@ -789,7 +710,7 @@ fn test_eval_cumsum_matrix_axes() {
             (cumsum_axis(&input, 1), vec![1.0, 2.0, 4.0, 6.0, 9.0, 12.0]),
         ] {
             assert_eq!(expression.shape(), input.shape());
-            let actual = affine::arr_to_dense(expression.value(&ctx).unwrap());
+            let actual = arr_to_dense(expression.value(&ctx).unwrap());
             assert_eq!(actual.shape(), (2, 3));
             let expected = DMatrix::from_vec(2, 3, entries);
             assert!((actual - expected).norm() < 1e-12);
@@ -943,7 +864,7 @@ fn test_eval_empty_slices_and_affine_transforms() -> Result<()> {
                     flatten(&empty),
                     reshape(&empty, (0, 2)),
                 ] {
-                    let value = affine::arr_to_dense(expr.value(&ctx)?);
+                    let value = arr_to_dense(expr.value(&ctx)?);
                     assert_eq!(value.shape(), (expr.shape().rows(), expr.shape().cols()));
                     assert_eq!(value.len(), 0);
                     assert!(sum(&expr).value(&ctx)?.as_scalar()?.abs() < 1e-12);
@@ -968,7 +889,7 @@ fn test_eval_empty_matrix_axis_sums() {
             for (axis, length) in [(0, empty.shape().cols()), (1, empty.shape().rows())] {
                 let reduced = sum_axis(&empty, axis);
                 assert_eq!(reduced.shape(), Shape::vector(length));
-                let values = affine::arr_to_dense(reduced.value(&ctx).unwrap());
+                let values = arr_to_dense(reduced.value(&ctx).unwrap());
                 assert_eq!(values.shape(), (length, 1));
                 assert!(values.iter().all(|value| value.abs() < 1e-12));
             }
@@ -1122,15 +1043,6 @@ fn test_eval_sum_squares() -> Result<()> {
     let expr = sum_squares(&x);
     let v = expr.value(&ctx)?.as_scalar()?;
     assert!((v - 14.0).abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
-fn test_eval_abs() -> Result<()> {
-    let (x, ctx) = make_var_scalar(-5.0);
-    let expr = abs(&x);
-    let v = expr.value(&ctx)?.as_scalar()?;
-    assert!((v - 5.0).abs() < 1e-10);
     Ok(())
 }
 

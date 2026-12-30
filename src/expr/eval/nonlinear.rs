@@ -5,43 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Numerical evaluation of nonlinear atoms.
 
-use super::Array;
-use super::affine::arr_to_dense;
 use super::broadcast::broadcast_arrays;
-use super::numeric::{ScaledSquares, max_abs, scaled_squares, stored_values};
-use crate::expr::{InducedNorm, Shape};
-
-pub(super) fn eval_norm1(a: &Array) -> f64 {
-    stored_values(a).iter().map(|x| x.abs()).sum()
-}
-
-pub(super) fn eval_norminf(a: &Array) -> f64 {
-    max_abs(stored_values(a).iter().copied())
-}
-
-pub(super) fn eval_induced_norm(a: &Array, order: InducedNorm) -> f64 {
-    match (a, order) {
-        (Array::Scalar(v), _) => v.abs(),
-        (Array::Dense(m), InducedNorm::One) => {
-            max_abs(m.column_iter().map(|col| col.iter().map(|x| x.abs()).sum()))
-        }
-        (Array::Dense(m), InducedNorm::Infinity) => {
-            max_abs(m.row_iter().map(|row| row.iter().map(|x| x.abs()).sum()))
-        }
-        (Array::Sparse(m), InducedNorm::One) => max_abs(
-            m.col_iter()
-                .map(|col| col.values().iter().map(|x| x.abs()).sum()),
-        ),
-        (Array::Sparse(m), InducedNorm::Infinity) => {
-            // A CSC matrix may have many more rows than stored entries.
-            let mut rows = std::collections::HashMap::new();
-            for (row, _, value) in m.triplet_iter() {
-                *rows.entry(row).or_insert(0.0) += value.abs();
-            }
-            max_abs(rows.into_values())
-        }
-    }
-}
+use super::numeric::{ScaledSquares, scaled_squares};
+use super::{Array, arr_to_dense};
+use crate::expr::Shape;
 
 pub(super) fn eval_sum_squares(a: &Array) -> f64 {
     let squares = scaled_squares(a);
