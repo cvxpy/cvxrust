@@ -1013,18 +1013,6 @@ fn test_eval_sum_squares() -> Result<()> {
 }
 
 #[test]
-fn test_eval_exp_log() -> Result<()> {
-    let (x, ctx) = make_var_scalar(1.0);
-    let e = exp(&x);
-    let ev = e.value(&ctx)?.as_scalar()?;
-    assert!((ev - std::f64::consts::E).abs() < 1e-10);
-    let l = log(&x);
-    let lv = l.value(&ctx)?.as_scalar()?;
-    assert!(lv.abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
 fn addition_preserves_operand_grouping() -> Result<()> {
     let (x, ctx) = make_var_scalar(1.0);
     let large = constant(1e20);

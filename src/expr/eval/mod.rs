@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 //! custom [`Evaluable`] context.
 
 use super::{Array, Expr, ExprId, ExprKind, Shape};
-use crate::atoms::{norms, piecewise};
+use crate::atoms::{exponential, norms, piecewise};
 
 mod affine;
 mod broadcast;
@@ -277,10 +277,9 @@ impl Expr {
             ExprKind::QuadForm(x, p) => eval_quad_form(evaluate(x)?, evaluate(p)?),
             ExprKind::SumSquares(a) => evaluate(a).map(|v| Array::Scalar(eval_sum_squares(&v))),
             ExprKind::QuadOverLin(x, y) => eval_quad_over_lin(evaluate(x)?, evaluate(y)?),
-            ExprKind::Exp(a) => evaluate(a).map(|v| eval_elementwise(v, f64::exp)),
-            ExprKind::Log(a) => evaluate(a).map(|v| eval_elementwise(v, f64::ln)),
-            ExprKind::Entropy(a) => evaluate(a)
-                .map(|v| eval_elementwise(v, |x| if x <= 0.0 { 0.0 } else { -x * x.ln() })),
+            ExprKind::Exp(a) => evaluate(a).map(exponential::eval_exp),
+            ExprKind::Log(a) => evaluate(a).map(exponential::eval_log),
+            ExprKind::Entropy(a) => evaluate(a).map(exponential::eval_entropy),
             ExprKind::Power(a, p) => evaluate(a).map(|v| eval_elementwise(v, |x| x.powf(*p))),
             ExprKind::Cumsum(a, axis) => evaluate(a).and_then(|v| eval_cumsum(v, *axis)),
             ExprKind::Diag(a) => evaluate(a).and_then(|v| eval_diag(v, &a.try_shape()?)),

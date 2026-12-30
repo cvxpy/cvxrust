@@ -10,6 +10,7 @@ use std::collections::hash_map::Entry;
 use rustc_hash::FxHashMap;
 
 use super::{Array, Expr, ExprId};
+use crate::atoms::exponential;
 use crate::expr::ExprKind;
 use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
@@ -219,8 +220,8 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
     }
 
     let in_domain = match expr.kind() {
-        ExprKind::Log(_) => all_entries(&values[0], |x| x > 0.0),
-        ExprKind::Entropy(_) => all_entries(&values[0], |x| x >= 0.0),
+        ExprKind::Log(_) => all_entries(&values[0], exponential::in_log_domain),
+        ExprKind::Entropy(_) => all_entries(&values[0], exponential::in_entropy_domain),
         ExprKind::QuadOverLin(_, _) => values[1].scalar_entry()? > 0.0,
         ExprKind::Power(_, p) => {
             let kind = PowerKind::classify(*p)?;

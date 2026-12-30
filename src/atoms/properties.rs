@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 //! Local atom rules. Selecting a rule never visits children, scans a
 //! constant, or factors a matrix. Each query follows only its own inputs.
 
+use super::exponential;
 use super::norms;
 use super::piecewise;
 use crate::dcp::{
@@ -77,24 +78,9 @@ impl ExprKind {
             NegPart(x) => piecewise::neg_part_properties(x),
             Maximum(xs) => piecewise::maximum_properties(xs),
             Minimum(xs) => piecewise::minimum_properties(xs),
-            Exp(x) => Properties {
-                shape: ShapeRule::Same(x),
-                sign: OutputSign::Known(Sign::Nonnegative),
-                curvature: Request::Operands(CurvatureRule::AffineInput(Curvature::Convex)),
-            },
-            Log(x) => Properties {
-                shape: ShapeRule::Same(x),
-                sign: OutputSign::Known(Sign::Unknown),
-                curvature: Request::Operands(CurvatureRule::Compose(
-                    Composition::Concave,
-                    Monotonicity::INCREASING,
-                )),
-            },
-            Entropy(x) => Properties {
-                shape: ShapeRule::Same(x),
-                sign: OutputSign::Known(Sign::Unknown),
-                curvature: Request::Operands(CurvatureRule::AffineInput(Curvature::Concave)),
-            },
+            Exp(x) => exponential::exp_properties(x),
+            Log(x) => exponential::log_properties(x),
+            Entropy(x) => exponential::entropy_properties(x),
             Power(x, p) => {
                 let kind = PowerKind::classify(*p);
                 Properties {
