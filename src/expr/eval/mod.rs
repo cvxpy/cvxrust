@@ -22,8 +22,8 @@ mod tests;
 use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
 pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
 use nonlinear::{
-    eval_induced_norm, eval_maximum, eval_minimum, eval_norm1, eval_norm2, eval_norminf,
-    eval_quad_form, eval_quad_over_lin, eval_sum_squares,
+    eval_induced_norm, eval_maximum, eval_minimum, eval_norm1, eval_norminf, eval_quad_form,
+    eval_quad_over_lin, eval_sum_squares,
 };
 use structural::{
     eval_diag, eval_hstack, eval_index, eval_promote, eval_reshape, eval_transpose, eval_vstack,
@@ -252,7 +252,7 @@ impl Expr {
             ExprKind::Trace(a) => evaluate(a).map(eval_trace),
             ExprKind::MatMul(a, b) => eval_binary(a, b, evaluate, eval_matmul),
             ExprKind::Norm1(a) => evaluate(a).map(|v| Array::Scalar(eval_norm1(&v))),
-            ExprKind::Norm2(a) => evaluate(a).map(|v| Array::Scalar(eval_norm2(&v))),
+            ExprKind::Atom(atom) => atom.numeric(&mut evaluate),
             ExprKind::NormInf(a) => evaluate(a).map(|v| Array::Scalar(eval_norminf(&v))),
             ExprKind::InducedNorm(a, order) => {
                 evaluate(a).map(|v| Array::Scalar(eval_induced_norm(&v, *order)))

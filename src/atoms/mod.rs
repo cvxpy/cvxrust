@@ -10,6 +10,12 @@ SPDX-License-Identifier: Apache-2.0
 //! - **Affine atoms**: Operations that preserve linearity (add, mul, sum, reshape, etc.)
 //! - **Nonlinear atoms**: Operations with specific curvature (norms, quadratic forms, etc.)
 
+mod atom;
+mod norms;
+pub(crate) use atom::Atom;
+pub(crate) use norms::Norm2;
+pub use norms::{norm_fro, norm2};
+
 pub mod affine;
 pub(crate) mod broadcast;
 pub mod nonlinear;
@@ -22,6 +28,6 @@ pub use affine::{
 
 // Re-export nonlinear atoms
 pub use nonlinear::{
-    abs, entropy, exp, log, maximum, minimum, neg_part, norm, norm_fro, norm_inf, norm1, norm2,
-    pos, power, quad_form, quad_over_lin, sqrt, sum_squares,
+    abs, entropy, exp, log, maximum, minimum, neg_part, norm, norm_inf, norm1, pos, power,
+    quad_form, quad_over_lin, sqrt, sum_squares,
 };

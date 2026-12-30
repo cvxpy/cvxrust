@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 //!
 //! Expressions form an immutable DAG (directed acyclic graph) using `Arc` for sharing.
 
+use crate::atoms::Atom;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -101,8 +102,8 @@ pub(crate) enum InducedNorm {
     Infinity,
 }
 
-#[derive(Debug)]
 pub(crate) enum ExprKind {
+    Atom(Box<dyn Atom>),
     // Leaf nodes
     /// A decision variable.
     Variable(VariableData),
@@ -140,8 +141,6 @@ pub(crate) enum ExprKind {
     // Nonlinear atoms
     /// L1 norm of all entries.
     Norm1(Expr),
-    /// Euclidean norm of all entries.
-    Norm2(Expr),
     /// Largest absolute entry.
     NormInf(Expr),
     /// Matrix norm induced by the corresponding vector norm.
@@ -204,7 +203,7 @@ impl fmt::Debug for Expr {
             Trace(a) => node.field("trace", &a.id()),
             MatMul(a, b) => node.field("matmul", &(a.id(), b.id())),
             Norm1(a) => node.field("norm1", &a.id()),
-            Norm2(a) => node.field("norm2", &a.id()),
+            Atom(atom) => node.field(atom.name(), &ids(atom.args())),
             NormInf(a) => node.field("norm_inf", &a.id()),
             InducedNorm(a, order) => node.field("induced_norm", &(a.id(), order)),
             Abs(a) => node.field("abs", &a.id()),
@@ -227,6 +226,10 @@ impl fmt::Debug for Expr {
 }
 
 impl Expr {
+    pub(crate) fn atom(atom: impl Atom + 'static) -> Self {
+        Self::new(ExprKind::Atom(Box::new(atom)))
+    }
+
     pub(crate) fn new(kind: ExprKind) -> Self {
         // Derive this once from immediate operands. Scanning every occurrence
         // of a shared subtree can take exponential time.
@@ -333,13 +336,13 @@ impl Expr {
                     pending.push(Pending::Remember(expr.id()));
                 }
                 match expr.kind() {
+                    ExprKind::Atom(atom) => atom.shape(),
                     ExprKind::Variable(v) => v.shape.clone(),
                     ExprKind::Constant(c) => c.shape.clone(),
                     ExprKind::Promote(_, shape) | ExprKind::Reshape(_, shape) => shape.clone(),
                     ExprKind::Sum(_, None)
                     | ExprKind::Trace(_)
                     | ExprKind::Norm1(_)
-                    | ExprKind::Norm2(_)
                     | ExprKind::NormInf(_)
                     | ExprKind::InducedNorm(..)
                     | ExprKind::QuadForm(_, _)

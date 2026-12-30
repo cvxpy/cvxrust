@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 //! These atoms have specific curvature properties (convex or concave)
 //! and require DCP composition rules to be applied correctly.
 
+use super::norm2;
 use crate::atoms::broadcast::broadcast_elementwise_exprs;
 use crate::expr::{Expr, ExprKind, InducedNorm};
 
@@ -18,42 +19,6 @@ use crate::expr::{Expr, ExprKind, InducedNorm};
 /// For the maximum absolute column sum, use [`norm`] with `p = 1.0`.
 pub fn norm1(x: &Expr) -> Expr {
     Expr::new(ExprKind::Norm1(x.clone()))
-}
-
-/// Euclidean norm of a vector, row or column. The norm of a scalar is its
-/// absolute value.
-///
-/// Like all supported norms, this is convex for an affine, nonnegative
-/// convex, or nonpositive concave argument.
-///
-/// ```
-/// use cvxrust::prelude::*;
-///
-/// let x = variable(2);
-/// let problem = Problem::minimize(norm2(&exp(&x))).subject_to([x.ge(0.0)]);
-/// assert!(problem.is_dcp());
-/// ```
-///
-/// # Panics
-///
-/// Panics for matrices with multiple rows and columns. Their spectral norm
-/// is unsupported. Use [`norm_fro`] for the Euclidean norm of all entries.
-pub fn norm2(x: &Expr) -> Expr {
-    // Defer malformed operands to the usual evaluation and validation checks.
-    if let Ok(shape) = x.try_shape() {
-        assert!(
-            !shape.is_matrix() || shape.rows() <= 1 || shape.cols() <= 1,
-            "matrix spectral norm is unsupported"
-        );
-    }
-    norm_fro(x)
-}
-
-/// Frobenius norm `||X||_F`, the Euclidean norm of all entries.
-///
-/// This also accepts vectors and scalars. An empty input has norm zero.
-pub fn norm_fro(x: &Expr) -> Expr {
-    Expr::new(ExprKind::Norm2(x.clone()))
 }
 
 /// Largest absolute entry, including for a matrix.
@@ -287,6 +252,7 @@ mod tests {
     use crate::atoms::{promote, transpose};
     use crate::dcp::Curvature;
     use crate::expr::{Shape, constant, variable};
+    use crate::norm_fro;
     use crate::sparse::dense_to_csc;
     use crate::{Problem, Result, SolveStatus};
     use approx::{assert_abs_diff_eq, assert_relative_eq};

@@ -166,7 +166,19 @@ pub fn canonicalize(
 }
 
 /// Context for canonicalization, tracking auxiliary variables and constraints.
-struct CanonContext<'a> {
+/// Each operation supplies a typed conversion, implemented alongside the
+/// cone and quadratic reductions.
+pub(crate) trait Canonicalize {
+    fn canonicalize(&self, context: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr;
+}
+
+impl Canonicalize for crate::atoms::Norm2 {
+    fn canonicalize(&self, context: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        context.canonicalize_norm2(&self.0)
+    }
+}
+
+pub(crate) struct CanonContext<'a> {
     constraints: Vec<ConeConstraint>,
     aux_vars: Vec<(ExprId, Shape)>,
     domains: &'a mut VariableDomains,
@@ -263,7 +275,7 @@ impl<'a> CanonContext<'a> {
 
             // Nonlinear atoms - introduce auxiliary variables and cone constraints
             ExprKind::Norm1(x) => self.canonicalize_norm1(x),
-            ExprKind::Norm2(x) => self.canonicalize_norm2(x),
+            ExprKind::Atom(atom) => atom.canonicalize(self, for_objective),
             ExprKind::NormInf(x) => self.canonicalize_norm_inf(x),
             ExprKind::InducedNorm(x, order) => {
                 let axis = match order {

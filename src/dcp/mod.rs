@@ -16,7 +16,7 @@ pub mod curvature;
 pub(crate) mod monotonicity;
 pub mod sign;
 
-pub(crate) use analysis::Analysis;
+pub(crate) use analysis::{Analysis, Request};
 pub use curvature::Curvature;
 #[cfg(test)]
 pub(crate) use curvature::PsdStatus;

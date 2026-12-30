@@ -23,8 +23,8 @@ pub(crate) enum ConstantEvaluation {
 /// Scalar reductions that can consume a sparse operand without dense storage.
 pub(super) fn reduction_input(expr: &Expr) -> Option<&Expr> {
     match expr.kind() {
+        ExprKind::Atom(atom) => atom.sparse_input(),
         ExprKind::Norm1(x)
-        | ExprKind::Norm2(x)
         | ExprKind::NormInf(x)
         | ExprKind::InducedNorm(x, _)
         | ExprKind::Sum(x, None)
@@ -218,6 +218,7 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
     }
 
     let in_domain = match expr.kind() {
+        ExprKind::Atom(atom) => atom.in_domain(&values)?,
         ExprKind::Log(_) => all_entries(&values[0], |x| x > 0.0),
         ExprKind::Entropy(_) => all_entries(&values[0], |x| x >= 0.0),
         ExprKind::QuadOverLin(_, _) => values[1].scalar_entry()? > 0.0,

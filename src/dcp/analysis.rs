@@ -37,7 +37,7 @@ struct Frame<'a, Rule> {
 }
 
 /// A query can finish at this node or need facts from its operands.
-pub(super) enum Request<T, Rule> {
+pub(crate) enum Request<T, Rule> {
     Known(T),
     Operands(Rule),
 }
@@ -142,6 +142,7 @@ impl Analysis {
                             results_start: results.len(),
                         });
                         match expr.kind() {
+                            ExprKind::Atom(atom) => pending.push(atom.args()),
                             ExprKind::VStack(args)
                             | ExprKind::HStack(args)
                             | ExprKind::Maximum(args)

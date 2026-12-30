@@ -43,14 +43,6 @@ pub(super) fn eval_induced_norm(a: &Array, order: InducedNorm) -> f64 {
     }
 }
 
-pub(super) fn eval_norm2(a: &Array) -> f64 {
-    if let Some(value) = a.scalar_entry() {
-        return value.abs();
-    }
-    let squares = scaled_squares(a);
-    squares.scale * squares.sum.sqrt()
-}
-
 pub(super) fn eval_sum_squares(a: &Array) -> f64 {
     let squares = scaled_squares(a);
     squares.sum * squares.scale * squares.scale
