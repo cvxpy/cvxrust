@@ -15,7 +15,7 @@ use crate::expr::{Expr, ExprId};
 /// Results live for one query. A variable declaration belongs to its
 /// occurrence, so two variable leaves with the same ID can differ in sign.
 #[derive(Default)]
-pub(super) struct Analysis {
+pub(crate) struct Analysis {
     signs: FxHashMap<ExprId, Sign>,
     curvatures: FxHashMap<ExprId, Curvature>,
     constants: ConstantEvaluator,
@@ -65,7 +65,7 @@ impl Analysis {
         }
     }
 
-    pub(super) fn curvature(&mut self, root: &Expr) -> Curvature {
+    pub(crate) fn curvature(&mut self, root: &Expr) -> Curvature {
         // Curvature may need a sign, but sign analysis never needs curvature.
         // Each traversal uses its own stack and both use this query's cache.
         self.analyze(
@@ -141,6 +141,20 @@ impl Analysis {
             }
             results.push(value);
         }
+    }
+}
+
+#[cfg(test)]
+impl Analysis {
+    pub(crate) fn curvature_count(&self, id: ExprId) -> usize {
+        self.curvature_visits
+            .iter()
+            .filter(|&&visit| visit == id)
+            .count()
+    }
+
+    pub(crate) fn fold_count(&self, id: ExprId) -> usize {
+        self.constants.fold_count(id)
     }
 }
 
