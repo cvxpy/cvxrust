@@ -9,7 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 //! or have unknown sign. Sign information is used in DCP composition rules.
 
 use super::analysis::{Analysis, Request};
-use crate::expr::power::PowerKind;
+use crate::atoms::properties::OutputSign;
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
 
@@ -111,7 +111,7 @@ pub(super) fn array_sign(value: &crate::expr::Array) -> Sign {
 }
 
 /// How to combine operand signs when the output sign depends on them.
-pub(super) enum SignRule {
+pub(crate) enum SignRule {
     Preserve,
     Negate,
     Add,
@@ -122,28 +122,12 @@ pub(super) enum SignRule {
 
 impl SignRule {
     pub(super) fn of(kind: &ExprKind) -> Request<Sign, Self> {
-        use ExprKind::*;
         use Request::{Known, Operands};
-        match kind {
-            Variable(v) => Known(if v.nonneg {
-                Sign::Nonnegative
-            } else if v.nonpos {
-                Sign::Nonpositive
-            } else {
-                Sign::Unknown
-            }),
-            Constant(c) => Known(array_sign(&c.value)),
-            // Stacking combines sign information just like addition.
-            Add(..) | VStack(_) | HStack(_) => Operands(Self::Add),
-            Neg(_) => Operands(Self::Negate),
-            Mul(..) | MatMul(..) => Operands(Self::Multiply),
-            Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
-            | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
-            Norm1(_) | Norm2(_) | NormInf(_) | InducedNorm(..) | Abs(_) | Pos(_) | NegPart(_)
-            | SumSquares(_) | QuadOverLin(..) | Exp(_) => Known(Sign::Nonnegative),
-            Maximum(_) => Operands(Self::Maximum),
-            Minimum(_) => Operands(Self::Minimum),
-            QuadForm(_, p) => Known(
+        match kind.properties().sign {
+            OutputSign::Known(sign) => Known(sign),
+            OutputSign::Literal(array) => Known(array_sign(array)),
+            OutputSign::Operands(rule) => Operands(rule),
+            OutputSign::QuadForm(p) => Known(
                 match p
                     .constant_value()
                     .and_then(semidefinite::analyze)
@@ -155,12 +139,6 @@ impl SignRule {
                     _ => Sign::Unknown,
                 },
             ),
-            Log(_) | Entropy(_) => Known(Sign::Unknown),
-            Power(_, p) => match PowerKind::classify(*p) {
-                Some(PowerKind::Identity) => Operands(Self::Preserve),
-                Some(_) => Known(Sign::Nonnegative),
-                None => Known(Sign::Unknown),
-            },
         }
     }
 

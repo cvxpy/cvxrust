@@ -147,3 +147,45 @@ fn norm_auxiliaries_preserve_explicit_bound_duals() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn matrix_norms_of_exponentials_agree_in_objectives_and_epigraphs() -> Result<()> {
+    let entries = nalgebra::DMatrix::from_row_slice(2, 3, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    let x = variable((2, 3));
+    let fixed = x.eq(entries.map(f64::ln));
+    let matrix = exp(&x);
+    let flat = flatten(&matrix);
+    assert_eq!(flat.shape(), Shape::vector(6));
+
+    // Column sums are 5, 7, 9. Row sums are 6, 15.
+    for (expr, expected) in [
+        (norm_fro(&matrix), 91.0_f64.sqrt()),
+        (norm2(&flat), 91.0_f64.sqrt()),
+        (norm(&matrix, 1.0), 9.0),
+        (norm(&matrix, f64::INFINITY), 15.0),
+        (norm1(&matrix), 21.0),
+        (norm_inf(&matrix), 6.0),
+    ] {
+        let t = variable(());
+        for problem in [
+            Problem::minimize(expr.clone()).subject_to([fixed.clone()]),
+            Problem::minimize(t.clone()).subject_to([fixed.clone(), expr.le(&t)]),
+        ] {
+            assert!(problem.is_dcp());
+            let solution = problem.compile()?.solve()?;
+            assert_eq!(solution.status, SolveStatus::Optimal, "{expr:?}");
+            assert_abs_diff_eq!(solution.value.unwrap(), expected, epsilon = TOL);
+            assert_abs_diff_eq!(
+                expr.value(&solution)?.as_scalar()?,
+                expected,
+                epsilon = VALUE_TOL
+            );
+
+            let values = flat.value(&solution)?;
+            for (i, entry) in [1.0, 4.0, 2.0, 5.0, 3.0, 6.0].into_iter().enumerate() {
+                assert_abs_diff_eq!(values[(i, 0)], entry, epsilon = VALUE_TOL);
+            }
+        }
+    }
+    Ok(())
+}

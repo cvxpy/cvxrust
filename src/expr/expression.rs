@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use super::array::Array;
 use super::indexing::IndexSpec;
 use super::shape::Shape;
+use crate::atoms::properties::ShapeRule;
 
 /// Unique identifier for expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -332,73 +333,52 @@ impl Expr {
                 if expr.is_shared() && !expr.is_variable() && !expr.is_constant() {
                     pending.push(Pending::Remember(expr.id()));
                 }
-                match expr.kind() {
-                    ExprKind::Variable(v) => v.shape.clone(),
-                    ExprKind::Constant(c) => c.shape.clone(),
-                    ExprKind::Promote(_, shape) | ExprKind::Reshape(_, shape) => shape.clone(),
-                    ExprKind::Sum(_, None)
-                    | ExprKind::Trace(_)
-                    | ExprKind::Norm1(_)
-                    | ExprKind::Norm2(_)
-                    | ExprKind::NormInf(_)
-                    | ExprKind::InducedNorm(..)
-                    | ExprKind::QuadForm(_, _)
-                    | ExprKind::SumSquares(_)
-                    | ExprKind::QuadOverLin(_, _) => Shape::scalar(),
-                    ExprKind::Neg(a)
-                    | ExprKind::Abs(a)
-                    | ExprKind::Pos(a)
-                    | ExprKind::NegPart(a)
-                    | ExprKind::Exp(a)
-                    | ExprKind::Log(a)
-                    | ExprKind::Entropy(a)
-                    | ExprKind::Power(a, _)
-                    | ExprKind::Cumsum(a, _) => {
+                let rule = expr.kind().properties().shape;
+                match rule {
+                    ShapeRule::Fixed(shape) => shape.clone(),
+                    ShapeRule::Scalar => Shape::scalar(),
+                    ShapeRule::Same(a) => {
                         expr = a;
                         continue;
                     }
-                    ExprKind::Add(a, b) | ExprKind::Mul(a, b) => {
+                    ShapeRule::Broadcast(a, b) => {
                         pending.push(Pending::Right(b, Shape::try_broadcast));
                         expr = a;
                         continue;
                     }
-                    ExprKind::MatMul(a, b) => {
+                    ShapeRule::MatMul(a, b) => {
                         pending.push(Pending::Right(b, matmul));
                         expr = a;
                         continue;
                     }
-                    ExprKind::Sum(a, Some(axis)) => {
-                        pending.push(Pending::Sum(*axis));
+                    ShapeRule::Sum(a, axis) => {
+                        pending.push(Pending::Sum(axis));
                         expr = a;
                         continue;
                     }
-                    ExprKind::Index(a, spec) => {
+                    ShapeRule::Index(a, spec) => {
                         pending.push(Pending::Index(spec));
                         expr = a;
                         continue;
                     }
-                    ExprKind::Transpose(a) => {
+                    ShapeRule::Transpose(a) => {
                         pending.push(Pending::Transpose);
                         expr = a;
                         continue;
                     }
-                    ExprKind::Diag(a) => {
+                    ShapeRule::Diag(a) => {
                         pending.push(Pending::Diag);
                         expr = a;
                         continue;
                     }
-                    ExprKind::VStack(exprs)
-                    | ExprKind::HStack(exprs)
-                    | ExprKind::Maximum(exprs)
-                    | ExprKind::Minimum(exprs) => {
+                    ShapeRule::Elementwise(exprs) | ShapeRule::Stack(exprs, _) => {
                         if let Some((first, rest)) = exprs.split_first() {
-                            let combine: Combine = match expr.kind() {
-                                ExprKind::VStack(_) => Shape::try_vstack,
-                                ExprKind::HStack(_) => Shape::try_hstack,
+                            let combine: Combine = match rule {
+                                ShapeRule::Stack(_, combine) => combine,
                                 _ => Shape::try_broadcast,
                             };
                             pending.extend(rest.iter().rev().map(|e| Pending::Right(e, combine)));
-                            if matches!(expr.kind(), ExprKind::VStack(_) | ExprKind::HStack(_)) {
+                            if matches!(rule, ShapeRule::Stack(..)) {
                                 pending.push(Pending::Matrix);
                             }
                             expr = first;

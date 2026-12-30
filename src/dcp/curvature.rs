@@ -14,7 +14,6 @@ use super::monotonicity::Monotonicity;
 use super::sign::Sign;
 #[cfg(test)]
 use crate::expr::Array;
-use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
 
@@ -136,7 +135,7 @@ impl Expr {
 
 /// A curvature rule receives the operand curvatures in expression order.
 /// Only rules that need more information retain references to the inputs.
-pub(super) enum CurvatureRule<'a> {
+pub(crate) enum CurvatureRule<'a> {
     Preserve,
     Negate,
     Add,
@@ -152,43 +151,11 @@ pub(super) enum CurvatureRule<'a> {
 
 impl<'a> CurvatureRule<'a> {
     pub(super) fn of(expr: &'a Expr) -> Request<Curvature, Self> {
-        use ExprKind::*;
-        use Request::{Known, Operands};
-        let rule = match expr.kind() {
-            Variable(_) => return Known(Curvature::Affine),
-            Constant(_) => return Known(Curvature::Constant),
-            Add(..) | VStack(_) | HStack(_) => Self::Add,
-            Neg(_) => Self::Negate,
-            // A scalar reduction can hide an incompatible product's dimensions.
-            MatMul(..) if expr.validate_result_storage().is_err() => {
-                return Known(Curvature::Unknown);
-            }
-            Mul(a, b) | MatMul(a, b) => Self::Multiply(a, b),
-            Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
-            | Cumsum(..) | Diag(_) => Self::Preserve,
-            NormInf(x) | Norm1(x) | Norm2(x) | Abs(x) | InducedNorm(x, _) => Self::SignedConvex(x),
-            Exp(_) | SumSquares(_) => Self::AffineInput(Curvature::Convex),
-            Entropy(_) => Self::AffineInput(Curvature::Concave),
-            Pos(_) | Maximum(_) => Self::Compose(Composition::Convex, Monotonicity::INCREASING),
-            NegPart(_) => Self::Compose(Composition::Convex, Monotonicity::DECREASING),
-            Log(_) | Minimum(_) => Self::Compose(Composition::Concave, Monotonicity::INCREASING),
-            QuadForm(x, p) => Self::QuadForm(x, p),
-            QuadOverLin(..) => Self::QuadOverLin,
-            Power(x, p) => match PowerKind::classify(*p) {
-                Some(PowerKind::Zero) => Self::ZeroPower,
-                Some(PowerKind::Identity) => Self::Preserve,
-                Some(PowerKind::Even) => Self::SignedConvex(x),
-                Some(PowerKind::Convex) => Self::ConvexPower(x),
-                Some(PowerKind::Concave) => {
-                    Self::Compose(Composition::Concave, Monotonicity::INCREASING)
-                }
-                Some(PowerKind::Negative) => {
-                    Self::Compose(Composition::Convex, Monotonicity::DECREASING)
-                }
-                None => return Known(Curvature::Unknown),
-            },
-        };
-        Operands(rule)
+        // A scalar reduction can hide an incompatible product's dimensions.
+        if matches!(expr.kind(), ExprKind::MatMul(..)) && expr.validate_result_storage().is_err() {
+            return Request::Known(Curvature::Unknown);
+        }
+        expr.kind().properties().curvature
     }
 
     pub(super) fn decisive(&self, input: Curvature) -> bool {

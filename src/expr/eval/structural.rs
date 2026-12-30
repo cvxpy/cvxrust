@@ -7,8 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::Array;
-use super::affine::arr_to_dense;
+use super::{Array, arr_to_dense};
 use crate::expr::{IndexSpec, Shape};
 
 pub(super) fn eval_promote(a: Array, shape: &Shape) -> crate::Result<Array> {

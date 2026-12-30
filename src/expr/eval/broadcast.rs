@@ -7,8 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::Array;
-use super::affine::arr_to_dense;
+use super::{Array, arr_to_dense};
 use crate::expr::Shape;
 
 pub(super) fn broadcast_array(

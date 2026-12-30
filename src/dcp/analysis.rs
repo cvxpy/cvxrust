@@ -37,7 +37,7 @@ struct Frame<'a, Rule> {
 }
 
 /// A query can finish at this node or need facts from its operands.
-pub(super) enum Request<T, Rule> {
+pub(crate) enum Request<T, Rule> {
     Known(T),
     Operands(Rule),
 }
