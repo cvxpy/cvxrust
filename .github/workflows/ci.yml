@@ -20,9 +20,11 @@ env:
 
 jobs:
   check:
-    name: Linux / stable
-    runs-on: ubuntu-24.04
+    name: Full checks (Linux, stable)
+    runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RUSTDOCFLAGS: -Dwarnings
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,16 +33,20 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
-      - name: Check formatting, lint, tests, examples and docs
-        env:
-          RUSTDOCFLAGS: -Dwarnings
-        run: make check
-      - name: Verify the package
+      - name: Check formatting and lint
+        run: make lint
+      - name: Run tests
+        run: make test
+      - name: Run examples
+        run: make examples
+      - name: Build documentation
+        run: make docs
+      - name: Verify package
         if: github.event_name != 'pull_request'
         run: make package
 
   test:
-    name: ${{ matrix.os }} / ${{ matrix.rust }}
+    name: Test (${{ matrix.platform }}, ${{ matrix.rust }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -48,8 +54,10 @@ jobs:
       matrix:
         include:
           - os: windows-latest
+            platform: Windows
             rust: stable
-          - os: ubuntu-24.04
+          - os: ubuntu-latest
+            platform: Linux
             rust: beta
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,8 +69,8 @@ jobs:
       - run: cargo test --all-features
 
   msrv:
-    name: Linux / minimum supported Rust
-    runs-on: ubuntu-24.04
+    name: Check MSRV (Linux, 1.87)
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,7 +82,7 @@ jobs:
       - run: cargo check --lib --all-features
 
   macos:
-    name: macOS / stable
+    name: Test (macOS, stable)
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 15
