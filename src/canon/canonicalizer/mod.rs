@@ -24,6 +24,7 @@ use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
 mod affine;
 mod nonlinear;
 mod quadratic;
+mod reductions;
 mod stacking;
 mod structural;
 
@@ -170,8 +171,6 @@ pub(crate) trait Canonicalize {
     fn canonicalize(&self, context: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr;
 }
 
-mod reductions;
-
 /// Context for canonicalization, tracking auxiliary variables and constraints.
 pub(crate) struct CanonContext<'a> {
     constraints: Vec<ConeConstraint>,
@@ -242,7 +241,6 @@ impl<'a> CanonContext<'a> {
             return self.canonicalize_folded(value, expr.shape());
         }
         match expr.kind() {
-            // Leaves
             ExprKind::Variable(v) => {
                 self.canonicalize_variable(expr.id(), v.shape.clone(), v.nonneg, v.nonpos)
             }
@@ -250,12 +248,7 @@ impl<'a> CanonContext<'a> {
                 CanonExpr::Linear(self.canonicalize_constant(c.value.clone(), c.shape.clone()))
             }
 
-            // Affine operations
-            // Nonlinear atoms - introduce auxiliary variables and cone constraints
             ExprKind::Atom(atom) => atom.canonicalize(self, for_objective),
-            // Exponential cone atoms
-            // Power cone atoms
-            // Additional affine atoms
         }
     }
 

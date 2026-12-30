@@ -150,10 +150,8 @@ fn fold_constant(
         if allow_nonfinite {
             if let Some(value) = reduction_input(expr).and_then(Expr::constant_value) {
                 results.push(Value(value.clone()));
-                if let ExprKind::Atom(atom) = expr.kind() {
-                    for arg in atom.args()[1..].iter().rev() {
-                        pending.push(Visit(arg, false));
-                    }
+                for arg in expr.kind().args()[1..].iter().rev() {
+                    pending.push(Visit(arg, false));
                 }
                 continue;
             }
@@ -184,7 +182,6 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
     }
     let in_domain = match expr.kind() {
         ExprKind::Atom(atom) => atom.in_domain(&values)?,
-
         _ => true,
     };
     if !in_domain {

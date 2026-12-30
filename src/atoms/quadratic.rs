@@ -19,18 +19,23 @@ impl Atom for QuadForm {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "quad_form"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(quad_form_sign(&self.0[1]))
     }
+
     fn curvature(&self) -> Curvature {
         quad_form_curvature(&self.0[0], &self.0[1])
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::NEITHER
     }
@@ -38,9 +43,11 @@ impl Atom for QuadForm {
     fn decisive(&self, _: Curvature) -> bool {
         true
     }
+
     fn requires_affine(&self, _: usize) -> bool {
         true
     }
+
     fn prepare_fold(&self, values: &mut [Array]) -> Option<()> {
         let matrix = corrected_matrix(&self.0[0], &self.0[1])?;
         if let Some(p) = values.get_mut(1) {
@@ -48,6 +55,7 @@ impl Atom for QuadForm {
         }
         Some(())
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         eval_quad_form(value(&self.0[0])?.value, value(&self.0[1])?.value).map(Into::into)
     }
@@ -59,29 +67,37 @@ impl Atom for SumSquares {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "sum_squares"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::signed(sign(&self.0))
     }
+
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
+
     fn requires_affine(&self, _: usize) -> bool {
         true
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((Array::Scalar(eval_sum_squares(&value(&self.0)?.value))).into())
+        Ok(Array::Scalar(eval_sum_squares(&value(&self.0)?.value)).into())
     }
 }
 
@@ -91,18 +107,23 @@ impl Atom for QuadOverLin {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "quad_over_lin"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, index: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         if index == 0 {
             Monotonicity::signed(sign(&self.0[0]))
@@ -110,21 +131,27 @@ impl Atom for QuadOverLin {
             Monotonicity::DECREASING
         }
     }
+
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0[0])
     }
+
     fn decisive(&self, input: Curvature) -> bool {
         !input.is_affine()
     }
+
     fn requires_affine(&self, index: usize) -> bool {
         index == 0
     }
+
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
         in_ratio_domain(&values[1])
     }
+
     fn validate(&self) -> crate::Result<()> {
         crate::problem::validate_scalar(&self.0[1], "quad_over_lin denominator")
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         eval_quad_over_lin(value(&self.0[0])?.value, value(&self.0[1])?.value).map(Into::into)
     }

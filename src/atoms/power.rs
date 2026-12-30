@@ -18,12 +18,15 @@ impl Atom for Power {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "power"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         match PowerKind::classify(self.1) {
             Some(PowerKind::Identity) => Request::Operands(SignRule::Preserve),
@@ -31,6 +34,7 @@ impl Atom for Power {
             None => Request::Known(Sign::Unknown),
         }
     }
+
     fn curvature(&self) -> Curvature {
         match PowerKind::classify(self.1) {
             Some(PowerKind::Zero) => Curvature::Constant,
@@ -40,6 +44,7 @@ impl Atom for Power {
             None => Curvature::Unknown,
         }
     }
+
     fn monotonicity(&self, _: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         match PowerKind::classify(self.1) {
             Some(PowerKind::Even) => Monotonicity::signed(sign(&self.0)),
@@ -50,17 +55,20 @@ impl Atom for Power {
             _ => Monotonicity::INCREASING,
         }
     }
+
     fn valid_parameters(&self) -> bool {
         PowerKind::classify(self.1).is_some()
     }
+
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
         let kind = PowerKind::classify(self.1)?;
         Some(crate::expr::eval::all_entries(&values[0], |x| {
             kind.contains(x)
         }))
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((eval_power(value(&self.0)?.value, self.1)).into())
+        Ok(eval_power(value(&self.0)?.value, self.1).into())
     }
 }
 

@@ -19,30 +19,39 @@ impl Atom for Index {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "index"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Index(&self.0, &self.1)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Preserve)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn validate(&self) -> crate::Result<()> {
         self.1.validate_for(&self.0.try_shape()?)
     }
+
     fn allow_nonfinite(&self, _: bool) -> bool {
         true
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         eval_index(value(&self.0)?.value, &self.0.try_shape()?, &self.1).map(Into::into)
     }
@@ -54,27 +63,35 @@ impl Atom for Reshape {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "reshape"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Fixed(&self.1)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Preserve)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn validate(&self) -> crate::Result<()> {
         self.1.validate_storage()
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         eval_reshape(value(&self.0)?.value, &self.1).map(Into::into)
     }
@@ -86,33 +103,42 @@ impl Atom for VStack {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "vstack"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Stack(&self.0, Shape::try_vstack)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Add)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn compose(&self, inputs: &[Curvature], _: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
         inputs
             .iter()
             .copied()
             .fold(Curvature::Constant, crate::dcp::curvature::add_curvature)
     }
+
     fn validate_storage(&self, expr: &Expr) -> crate::Result<()> {
         expr.try_evaluation_shape()?.validate_storage()
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let values = self
             .0
@@ -129,33 +155,42 @@ impl Atom for HStack {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "hstack"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Stack(&self.0, Shape::try_hstack)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Add)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn compose(&self, inputs: &[Curvature], _: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
         inputs
             .iter()
             .copied()
             .fold(Curvature::Constant, crate::dcp::curvature::add_curvature)
     }
+
     fn validate_storage(&self, expr: &Expr) -> crate::Result<()> {
         expr.try_evaluation_shape()?.validate_storage()
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let values = self
             .0
@@ -172,22 +207,28 @@ impl Atom for Transpose {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "transpose"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Transform(&self.0, Shape::transpose)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Preserve)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
 
@@ -202,9 +243,11 @@ impl Atom for Diag {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "diag"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Transform(&self.0, |s| {
             if s.is_vector() {
@@ -214,21 +257,27 @@ impl Atom for Diag {
             }
         })
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Preserve)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn validate_storage(&self, expr: &Expr) -> crate::Result<()> {
         expr.try_evaluation_shape()?.validate_storage()
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         eval_diag(value(&self.0)?.value, &self.0.try_shape()?).map(Into::into)
     }

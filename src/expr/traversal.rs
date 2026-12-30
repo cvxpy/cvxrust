@@ -28,12 +28,10 @@ impl ExprKind {
             ExprKind::Variable(_) | ExprKind::Constant(_) => &[],
         }
     }
+
     // Push children in reverse so a stack processes operands from left to right.
     pub(crate) fn for_each_child_rev<'a>(&'a self, visit: impl FnMut(&'a Expr)) {
-        match self {
-            ExprKind::Variable(_) | ExprKind::Constant(_) => {}
-            ExprKind::Atom(atom) => atom.args().iter().rev().for_each(visit),
-        }
+        self.args().iter().rev().for_each(visit);
     }
 }
 

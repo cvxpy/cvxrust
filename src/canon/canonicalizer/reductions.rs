@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use super::{CanonContext, CanonExpr, Canonicalize};
 use crate::atoms;
+use crate::expr::InducedNorm;
 
 impl Canonicalize for atoms::Norm1 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
@@ -26,7 +27,6 @@ impl Canonicalize for atoms::NormInf {
     }
 }
 
-use crate::expr::InducedNorm;
 impl Canonicalize for atoms::MatrixNorm {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
         let axis = match self.1 {

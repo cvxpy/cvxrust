@@ -71,7 +71,6 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
                 validate_variable_shape(&v.shape, shapes.insert(node.id(), v.shape.clone()))?;
             }
             ExprKind::Constant(c) => c.shape.validate_storage()?,
-
             ExprKind::Atom(atom) => {
                 atom.validate()?;
                 node.validate_result_storage()?;
@@ -82,17 +81,15 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
         // needs a visit, and only an oversized numerator requires proof that
         // the ratio can be folded without building a dense cone.
         if let Some(input) = sparse_reduction_input(node) {
-            if let ExprKind::Atom(atom) = node.kind() {
-                for y in atom.args()[1..].iter().rev() {
-                    let mut fold = inside_fold;
-                    if !inside_fold {
-                        if let Err(error) = input.shape().validate_storage() {
-                            required_folds.push((y, error));
-                            fold = true;
-                        }
+            for y in node.kind().args()[1..].iter().rev() {
+                let mut fold = inside_fold;
+                if !inside_fold {
+                    if let Err(error) = input.shape().validate_storage() {
+                        required_folds.push((y, error));
+                        fold = true;
                     }
-                    pending.push((y, fold));
                 }
+                pending.push((y, fold));
             }
         } else {
             node.kind()
@@ -107,16 +104,6 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
         }
     }
     Ok(())
-}
-
-// Check the product before DCP analysis can fold its operands or their domains.
-pub(crate) fn validate_matmul(a: &Expr, b: &Expr) -> Result<()> {
-    let left = a.try_shape()?;
-    let right = b.try_shape()?;
-    let shape = left.matmul(&right).ok_or_else(|| {
-        CvxError::NotDcp(format!("cannot matrix-multiply shapes {left} and {right}"))
-    })?;
-    shape.validate_storage()
 }
 
 pub(crate) fn validate_scalar(expr: &Expr, name: &str) -> Result<()> {

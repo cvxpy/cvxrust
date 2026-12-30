@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-use crate::atoms::arithmetic::{add_exprs, mul_exprs, sub_exprs};
+use crate::atoms::{add_exprs, mul_exprs, sub_exprs};
 
 use super::{Array, Evaluable, Expr, ExprId, ExprKind, constant};
 
@@ -268,13 +268,17 @@ fn checked_reciprocal(value: f64) -> f64 {
 
 fn is_constant_divisor(expr: &Expr) -> bool {
     // Nonlinear atoms can impose domains even when they contain no variables.
-    match expr.kind() {
-        ExprKind::Constant(_) => true,
-        ExprKind::Atom(atom) => {
-            atom.allows_division() && atom.args().iter().all(is_constant_divisor)
+    let mut pending = vec![expr];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            ExprKind::Constant(_) => {}
+            ExprKind::Atom(atom) if atom.is_arithmetic_or_structural() => {
+                pending.extend(atom.args().iter().rev());
+            }
+            _ => return false,
         }
-        _ => false,
     }
+    true
 }
 
 struct ConstantContext;
@@ -290,6 +294,25 @@ mod tests {
     use super::ConstantContext;
     use crate::atoms::{log, power, quad_over_lin, reshape};
     use crate::expr::{Shape, constant, variable};
+
+    #[test]
+    fn deep_constant_divisor_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let divisor = (0..20_000).fold(constant(2.0), |x, _| -x);
+                let quotient = constant(6.0) / divisor;
+                let value = quotient
+                    .value(&ConstantContext)
+                    .unwrap()
+                    .as_scalar()
+                    .unwrap();
+                assert!((value - 3.0).abs() < 1e-12);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn test_add() {

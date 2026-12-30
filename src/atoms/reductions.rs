@@ -19,36 +19,45 @@ impl Atom for Sum {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "sum"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         match self.1 {
             None => ShapeRule::Scalar,
             Some(axis) => ShapeRule::Sum(&self.0, axis),
         }
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Preserve)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn sparse_input(&self) -> Option<&Expr> {
         self.1.is_none().then_some(&self.0)
     }
+
     fn validate_storage(&self, expr: &Expr) -> crate::Result<()> {
         if self.1.is_some() {
             expr.try_evaluation_shape()?.validate_storage()?;
         }
         Ok(())
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         eval_sum(value(&self.0)?.value, self.1).map(Into::into)
     }
@@ -60,22 +69,28 @@ impl Atom for Cumsum {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "cumsum"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Preserve)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
 
@@ -90,22 +105,28 @@ impl Atom for Trace {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "trace"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Preserve)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
 

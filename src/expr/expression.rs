@@ -103,12 +103,12 @@ pub(crate) enum InducedNorm {
 }
 
 pub(crate) enum ExprKind {
-    Atom(Box<dyn Atom>),
-    // Leaf nodes
     /// A decision variable.
     Variable(VariableData),
     /// A constant value.
     Constant(ConstantData),
+    /// A mathematical operation with ordered arguments.
+    Atom(Box<dyn Atom>),
 }
 
 impl fmt::Debug for Expr {

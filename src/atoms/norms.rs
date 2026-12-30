@@ -17,26 +17,33 @@ impl Atom for Norm1 {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "norm1"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::signed(sign(&self.0))
     }
+
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((Array::Scalar(eval_norm1(&value(&self.0)?.value))).into())
+        Ok(Array::Scalar(eval_norm1(&value(&self.0)?.value)).into())
     }
 }
 
@@ -46,26 +53,33 @@ impl Atom for Norm2 {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "norm2"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::signed(sign(&self.0))
     }
+
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((Array::Scalar(eval_norm2(&value(&self.0)?.value))).into())
+        Ok(Array::Scalar(eval_norm2(&value(&self.0)?.value)).into())
     }
 }
 
@@ -75,26 +89,33 @@ impl Atom for NormInf {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "norm_inf"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::signed(sign(&self.0))
     }
+
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((Array::Scalar(eval_norm_inf(&value(&self.0)?.value))).into())
+        Ok(Array::Scalar(eval_norm_inf(&value(&self.0)?.value)).into())
     }
 }
 
@@ -104,26 +125,33 @@ impl Atom for MatrixNorm {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "induced_norm"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::signed(sign(&self.0))
     }
+
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((Array::Scalar(eval_induced_norm(&value(&self.0)?.value, self.1))).into())
+        Ok(Array::Scalar(eval_induced_norm(&value(&self.0)?.value, self.1)).into())
     }
 }
 
@@ -133,24 +161,29 @@ impl Atom for Abs {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "abs"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::signed(sign(&self.0))
     }
 
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((eval_abs(value(&self.0)?.value)).into())
+        Ok(eval_abs(value(&self.0)?.value).into())
     }
 }
 

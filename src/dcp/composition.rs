@@ -7,56 +7,75 @@ SPDX-License-Identifier: Apache-2.0
 
 use super::{Curvature, monotonicity::Monotonicity};
 
-#[derive(Clone, Copy)]
-pub(crate) enum Composition {
-    Convex,
-    Concave,
-}
-
-impl Composition {
-    pub fn accepts(self, input: Curvature, direction: Monotonicity) -> bool {
-        if input.is_affine() {
-            return true;
-        }
-        let (increasing, decreasing) = match self {
-            Self::Convex => (Curvature::Convex, Curvature::Concave),
-            Self::Concave => (Curvature::Concave, Curvature::Convex),
-        };
-        (direction.nondecreasing && input == increasing)
-            || (direction.nonincreasing && input == decreasing)
+/// Check input restrictions before computing intrinsic curvature. For a
+/// quadratic form, that avoids factoring a matrix for an invalid input.
+pub(crate) fn compose(
+    inputs: &[Curvature],
+    requires_affine: impl Fn(usize) -> bool,
+    curvature: impl FnOnce() -> Curvature,
+    mut direction: impl FnMut(usize) -> Monotonicity,
+) -> Curvature {
+    if inputs
+        .iter()
+        .enumerate()
+        .any(|(i, c)| *c == Curvature::Unknown || (requires_affine(i) && !c.is_affine()))
+    {
+        return Curvature::Unknown;
     }
-
-    #[cfg(test)]
-    pub fn apply(self, inputs: impl IntoIterator<Item = (Curvature, Monotonicity)>) -> Curvature {
-        if !inputs.into_iter().all(|(c, m)| self.accepts(c, m)) {
+    let outer = curvature();
+    let (increasing, decreasing) = match outer {
+        Curvature::Convex => (Curvature::Convex, Curvature::Concave),
+        Curvature::Concave => (Curvature::Concave, Curvature::Convex),
+        // Order-preserving affine operations preserve their input curvature.
+        Curvature::Affine => return inputs[0],
+        _ => return outer,
+    };
+    for (i, &input) in inputs.iter().enumerate() {
+        if input.is_affine() {
+            continue;
+        }
+        let m = direction(i);
+        if !(m.nondecreasing && input == increasing || m.nonincreasing && input == decreasing) {
             return Curvature::Unknown;
         }
-        match self {
-            Self::Convex => Curvature::Convex,
-            Self::Concave => Curvature::Concave,
-        }
     }
+    outer
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Curvature::*;
 
     #[test]
     fn composition_checks_each_argument() {
         let inc = Monotonicity::INCREASING;
         let dec = Monotonicity::DECREASING;
-        let args = [(Curvature::Convex, inc), (Curvature::Concave, dec)];
-        assert_eq!(Composition::Convex.apply(args), Curvature::Convex);
-        assert_eq!(Composition::Concave.apply(args), Curvature::Unknown);
-        let args = [(Curvature::Convex, dec), (Curvature::Concave, inc)];
-        assert_eq!(Composition::Concave.apply(args), Curvature::Concave);
+        let check = |outer, directions: [Monotonicity; 2]| {
+            compose(&[Convex, Concave], |_| false, || outer, |i| directions[i])
+        };
+        assert_eq!(check(Convex, [inc, dec]), Convex);
+        assert_eq!(check(Concave, [inc, dec]), Unknown);
+        assert_eq!(check(Concave, [dec, inc]), Concave);
+        assert_eq!(check(Convex, [dec, inc]), Unknown);
+    }
+
+    #[test]
+    fn invalid_inputs_skip_intrinsic_curvature_and_sign_queries() {
+        for input in [Convex, Concave, Unknown] {
+            assert_eq!(
+                compose(&[input], |_| true, || unreachable!(), |_| unreachable!()),
+                Unknown
+            );
+        }
         assert_eq!(
-            Composition::Convex.apply([args[1], args[0]]),
-            Curvature::Unknown
+            compose(
+                &[Affine, Constant],
+                |_| false,
+                || Convex,
+                |_| unreachable!()
+            ),
+            Convex
         );
-        let mixed = [(Curvature::Affine, inc), (Curvature::Unknown, dec)];
-        assert_eq!(Composition::Convex.apply(mixed), Curvature::Unknown);
-        assert_eq!(Composition::Concave.apply(mixed), Curvature::Unknown);
     }
 }

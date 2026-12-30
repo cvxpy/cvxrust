@@ -17,26 +17,33 @@ impl Atom for Exp {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "exp"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
+
     fn requires_affine(&self, _: usize) -> bool {
         true
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((eval_exp(value(&self.0)?.value)).into())
+        Ok(eval_exp(value(&self.0)?.value).into())
     }
 }
 
@@ -46,26 +53,33 @@ impl Atom for Log {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "log"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Unknown)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Concave
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
+
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
         Some(crate::expr::eval::all_entries(&values[0], in_log_domain))
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((eval_log(value(&self.0)?.value)).into())
+        Ok(eval_log(value(&self.0)?.value).into())
     }
 }
 
@@ -75,32 +89,40 @@ impl Atom for Entropy {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "entropy"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Unknown)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Concave
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::NEITHER
     }
+
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
         Some(crate::expr::eval::all_entries(
             &values[0],
             in_entropy_domain,
         ))
     }
+
     fn requires_affine(&self, _: usize) -> bool {
         true
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((eval_entropy(value(&self.0)?.value)).into())
+        Ok(eval_entropy(value(&self.0)?.value).into())
     }
 }
 

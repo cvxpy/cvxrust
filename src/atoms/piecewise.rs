@@ -19,24 +19,29 @@ impl Atom for Pos {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "pos"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
 
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((eval_pos(value(&self.0)?.value)).into())
+        Ok(eval_pos(value(&self.0)?.value).into())
     }
 }
 
@@ -46,24 +51,29 @@ impl Atom for NegPart {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "neg_part"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Known(Sign::Nonnegative)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::DECREASING
     }
 
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
-        Ok((eval_neg_part(value(&self.0)?.value)).into())
+        Ok(eval_neg_part(value(&self.0)?.value).into())
     }
 }
 
@@ -73,24 +83,31 @@ impl Atom for Maximum {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "maximum"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Elementwise(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Maximum)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
+
     fn decisive(&self, input: Curvature) -> bool {
         !input.is_convex()
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let args = self
             .0
@@ -107,24 +124,31 @@ impl Atom for Minimum {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "minimum"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Elementwise(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Minimum)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Concave
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
+
     fn decisive(&self, input: Curvature) -> bool {
         !input.is_concave()
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let args = self
             .0

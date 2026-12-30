@@ -11,7 +11,7 @@ use std::panic::RefUnwindSafe;
 use crate::Result;
 use crate::canon::canonicalizer::Canonicalize;
 use crate::dcp::{
-    Curvature, Request, Sign, composition::Composition, monotonicity::Monotonicity, sign::SignRule,
+    Curvature, Request, Sign, composition, monotonicity::Monotonicity, sign::SignRule,
 };
 use crate::expr::eval::{Operand, Values};
 use crate::expr::{Array, Expr, IndexSpec, Shape};
@@ -23,6 +23,7 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
     fn name(&self) -> &'static str;
     fn shape(&self) -> ShapeRule<'_>;
     fn sign(&self) -> Request<Sign, SignRule>;
+
     /// Intrinsic curvature on the domain of this atom.
     fn curvature(&self) -> Curvature;
 
@@ -38,35 +39,20 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
     }
 
     fn compose(&self, inputs: &[Curvature], sign: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
-        let outer = self.curvature();
-        if inputs
-            .iter()
-            .enumerate()
-            .any(|(i, c)| *c == Curvature::Unknown || (self.requires_affine(i) && !c.is_affine()))
-        {
-            return Curvature::Unknown;
-        }
-        let rule = match outer {
-            Curvature::Affine => return inputs[0],
-            Curvature::Convex => Composition::Convex,
-            Curvature::Concave => Composition::Concave,
-            _ => return outer,
-        };
-        for (i, &input) in inputs.iter().enumerate() {
-            if input.is_affine() {
-                continue;
-            }
-            if !rule.accepts(input, self.monotonicity(i, sign)) {
-                return Curvature::Unknown;
-            }
-        }
-        outer
+        composition::compose(
+            inputs,
+            |i| self.requires_affine(i),
+            || self.curvature(),
+            |i| self.monotonicity(i, sign),
+        )
     }
 
+    /// Reject unsupported parameters before requesting child facts.
     fn valid_parameters(&self) -> bool {
         true
     }
 
+    /// Check operation-specific shapes before compiling a problem.
     fn validate(&self) -> crate::Result<()> {
         Ok(())
     }
@@ -86,22 +72,32 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
         None
     }
 
-    /// Arithmetic and structural operations may form a constant divisor.
-    fn allows_division(&self) -> bool {
+    /// Only arithmetic and structural operations can propagate overflow
+    /// through a slice and appear in a constant divisor. This is a syntactic
+    /// property, even when a nonlinear operation folds to a constant.
+    fn is_arithmetic_or_structural(&self) -> bool {
         false
     }
+
     fn allow_nonfinite(&self, parent: bool) -> bool {
-        parent && self.allows_division()
+        parent && self.is_arithmetic_or_structural()
     }
+
+    /// A promoted scalar coefficient can be applied without materializing it.
     fn promoted_input(&self) -> Option<&Expr> {
         None
     }
+
+    /// Check dense results before evaluating their operands.
     fn validate_storage(&self, _expr: &Expr) -> Result<()> {
         Ok(())
     }
+
     fn valid_curvature_input(&self, _expr: &Expr) -> bool {
         true
     }
+
+    /// Request each value once, in the order returned by args().
     fn numeric(&self, value: &mut Values<'_>) -> Result<Operand>;
 }
 

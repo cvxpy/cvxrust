@@ -92,7 +92,9 @@ impl Analysis {
         match expr.kind() {
             ExprKind::Variable(_) => Request::Known(Curvature::Affine),
             ExprKind::Constant(_) => Request::Known(Curvature::Constant),
-            ExprKind::Atom(atom) if !atom.valid_curvature_input(expr) => {
+            ExprKind::Atom(atom)
+                if !atom.valid_parameters() || !atom.valid_curvature_input(expr) =>
+            {
                 Request::Known(Curvature::Unknown)
             }
             ExprKind::Atom(atom) => Request::Operands(atom.as_ref()),
@@ -241,6 +243,18 @@ mod tests {
             assert_eq!(analysis.curvature(&expr), Curvature::Unknown);
             assert!(!analysis.curvature_visits.contains(&later.id()));
         }
+    }
+
+    #[test]
+    fn invalid_exponents_skip_the_argument() {
+        let input = promote(&constant(1.0), 16);
+        let mut analysis = Analysis::default();
+        assert_eq!(
+            analysis.curvature(&power(&input, f64::NAN)),
+            Curvature::Unknown
+        );
+        assert_eq!(analysis.curvature_count(input.id()), 0);
+        assert_eq!(analysis.fold_count(input.id()), 0);
     }
 
     #[test]

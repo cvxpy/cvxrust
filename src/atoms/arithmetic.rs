@@ -21,30 +21,38 @@ impl Atom for Add {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "add"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Broadcast(&self.0[0], &self.0[1])
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Add)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn compose(&self, inputs: &[Curvature], _: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
         inputs
             .iter()
             .copied()
             .fold(Curvature::Constant, crate::dcp::curvature::add_curvature)
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let [a, b] = &self.0;
         let (left, ls) = value(a)?.with_shape(a)?;
@@ -63,27 +71,35 @@ impl Atom for Neg {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "neg"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Negate)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::DECREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn compose(&self, inputs: &[Curvature], _: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
         inputs[0].negate()
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let mut x = value(&self.0)?;
         x.value = eval_neg(x.value);
@@ -97,27 +113,35 @@ impl Atom for Mul {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "mul"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Broadcast(&self.0[0], &self.0[1])
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Multiply)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, index: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::signed(sign(&self.0[1 - index]))
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn compose(&self, inputs: &[Curvature], sign: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
         mul_curvature(&self.0[0], &self.0[1], inputs, sign)
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let [a, b] = &self.0;
         let (left, ls) = value(a)?.with_shape(a)?;
@@ -136,36 +160,52 @@ impl Atom for MatMul {
     fn args(&self) -> &[Expr] {
         &self.0
     }
+
     fn name(&self) -> &'static str {
         "matmul"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::MatMul(&self.0[0], &self.0[1])
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Multiply)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, index: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::signed(sign(&self.0[1 - index]))
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn compose(&self, inputs: &[Curvature], sign: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
         mul_curvature(&self.0[0], &self.0[1], inputs, sign)
     }
+
     fn validate(&self) -> crate::Result<()> {
-        crate::problem::validate_matmul(&self.0[0], &self.0[1])
+        let left = self.0[0].try_shape()?;
+        let right = self.0[1].try_shape()?;
+        let shape = left.matmul(&right).ok_or_else(|| {
+            crate::CvxError::NotDcp(format!("cannot matrix-multiply shapes {left} and {right}"))
+        })?;
+        shape.validate_storage()
     }
+
     fn validate_storage(&self, expr: &Expr) -> crate::Result<()> {
         expr.try_evaluation_shape().map(drop)
     }
+
     fn valid_curvature_input(&self, expr: &Expr) -> bool {
         self.validate_storage(expr).is_ok()
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let [a, b] = &self.0;
         let (left, ls) = value(a)?.with_shape(a)?;
@@ -181,30 +221,39 @@ impl Atom for Promote {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
     }
+
     fn name(&self) -> &'static str {
         "promote"
     }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Fixed(&self.1)
     }
+
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Preserve)
     }
+
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
+
     fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
         Monotonicity::INCREASING
     }
-    fn allows_division(&self) -> bool {
+
+    fn is_arithmetic_or_structural(&self) -> bool {
         true
     }
+
     fn validate(&self) -> crate::Result<()> {
         self.1.validate_storage()
     }
+
     fn promoted_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
+
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         eval_promote(value(&self.0)?.value, &self.1).map(Into::into)
     }
