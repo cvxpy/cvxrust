@@ -9,6 +9,7 @@ use super::{Atom, ShapeRule};
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::arr_to_dense;
 use crate::expr::eval::numeric::{ScaledSquares, scaled_squares};
+use crate::expr::eval::{Operand, Values};
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Array, Expr};
 
@@ -47,11 +48,8 @@ impl Atom for QuadForm {
         }
         Some(())
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        eval_quad_form(value(&self.0[0])?, value(&self.0[1])?)
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        eval_quad_form(value(&self.0[0])?.value, value(&self.0[1])?.value).map(Into::into)
     }
 }
 
@@ -82,11 +80,8 @@ impl Atom for SumSquares {
     fn requires_affine(&self, _: usize) -> bool {
         true
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(Array::Scalar(eval_sum_squares(&value(&self.0)?)))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((Array::Scalar(eval_sum_squares(&value(&self.0)?.value))).into())
     }
 }
 
@@ -130,11 +125,8 @@ impl Atom for QuadOverLin {
     fn validate(&self) -> crate::Result<()> {
         crate::problem::validate_scalar(&self.0[1], "quad_over_lin denominator")
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        eval_quad_over_lin(value(&self.0[0])?, value(&self.0[1])?)
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        eval_quad_over_lin(value(&self.0[0])?.value, value(&self.0[1])?.value).map(Into::into)
     }
 }
 

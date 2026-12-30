@@ -139,9 +139,7 @@ impl Expr {
 pub(super) enum CurvatureRule<'a> {
     Atom(&'a dyn crate::atoms::Atom),
     Preserve,
-    Negate,
     Add,
-    Multiply(&'a Expr, &'a Expr),
 }
 
 impl<'a> CurvatureRule<'a> {
@@ -151,15 +149,10 @@ impl<'a> CurvatureRule<'a> {
         let rule = match expr.kind() {
             Variable(_) => return Known(Curvature::Affine),
             Constant(_) => return Known(Curvature::Constant),
-            Add(..) | VStack(_) | HStack(_) => Self::Add,
-            Neg(_) => Self::Negate,
-            // A scalar reduction can hide an incompatible product's dimensions.
-            MatMul(..) if expr.validate_result_storage().is_err() => {
-                return Known(Curvature::Unknown);
-            }
-            Mul(a, b) | MatMul(a, b) => Self::Multiply(a, b),
-            Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
-            | Cumsum(..) | Diag(_) => Self::Preserve,
+            VStack(_) | HStack(_) => Self::Add,
+            Sum(..) | Trace(..) | Cumsum(..) | Index(..) | Reshape(..) | Transpose(..)
+            | Diag(..) => Self::Preserve,
+            Atom(atom) if !atom.valid_curvature_input(expr) => return Known(Curvature::Unknown),
             Atom(atom) => Self::Atom(atom.as_ref()),
         };
         Operands(rule)
@@ -168,8 +161,8 @@ impl<'a> CurvatureRule<'a> {
     pub(super) fn decisive(&self, input: Curvature) -> bool {
         match self {
             Self::Atom(atom) => atom.decisive(input),
-            Self::Add | Self::Multiply(..) => input == Curvature::Unknown,
-            _ => false,
+            Self::Add => input == Curvature::Unknown,
+            Self::Preserve => false,
         }
     }
 
@@ -181,38 +174,12 @@ impl<'a> CurvatureRule<'a> {
         match self {
             Self::Atom(atom) => atom.compose(inputs, &mut sign),
             Self::Preserve => inputs[0],
-            Self::Negate => inputs[0].negate(),
+
             Self::Add => inputs
                 .iter()
                 .copied()
                 .fold(Curvature::Constant, add_curvature),
-            Self::Multiply(a, b) => mul_curvature(a, b, inputs, sign),
         }
-    }
-}
-
-fn mul_curvature(
-    a: &Expr,
-    b: &Expr,
-    inputs: &[Curvature],
-    sign: impl FnOnce(&Expr) -> Sign,
-) -> Curvature {
-    // A zero coefficient cannot make an invalid operand DCP.
-    if inputs.contains(&Curvature::Unknown) {
-        return Curvature::Unknown;
-    }
-    let (coefficient, other) = match (inputs[0], inputs[1]) {
-        (Curvature::Constant, Curvature::Constant) => return Curvature::Constant,
-        (Curvature::Constant, other) => (a, other),
-        (other, Curvature::Constant) => (b, other),
-        _ => return Curvature::Unknown,
-    };
-    match sign(coefficient) {
-        Sign::Zero => Curvature::Constant,
-        Sign::Nonnegative => other,
-        Sign::Nonpositive => other.negate(),
-        Sign::Unknown if other.is_affine() => Curvature::Affine,
-        Sign::Unknown => Curvature::Unknown,
     }
 }
 
@@ -299,7 +266,7 @@ mod tests {
     fn test_neg_flips_curvature() {
         let x = variable(5);
         let n = crate::norm2(&x);
-        let neg_n = Expr::new(ExprKind::Neg(n));
+        let neg_n = Expr::atom(crate::atoms::Neg(n));
         assert_eq!(neg_n.curvature(), Curvature::Concave);
     }
 

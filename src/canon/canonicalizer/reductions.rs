@@ -108,3 +108,35 @@ impl Canonicalize for atoms::QuadOverLin {
         ctx.canonicalize_quad_over_lin(&self.0[0], &self.0[1])
     }
 }
+
+impl Canonicalize for atoms::Add {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, objective: bool) -> CanonExpr {
+        let (a, b) = atoms::broadcast::broadcast_exprs(self.0[0].clone(), self.0[1].clone());
+        ctx.canonicalize_expr(&a, objective)
+            .add(ctx.canonicalize_expr(&b, objective))
+    }
+}
+
+impl Canonicalize for atoms::Neg {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, objective: bool) -> CanonExpr {
+        ctx.canonicalize_expr(&self.0, objective).neg()
+    }
+}
+
+impl Canonicalize for atoms::Mul {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, objective: bool) -> CanonExpr {
+        ctx.canonicalize_mul(&self.0[0], &self.0[1], objective)
+    }
+}
+
+impl Canonicalize for atoms::MatMul {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_matmul(&self.0[0], &self.0[1])
+    }
+}
+
+impl Canonicalize for atoms::Promote {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_promote(&self.0, &self.1)
+    }
+}

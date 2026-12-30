@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use super::{Atom, ShapeRule};
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::numeric::eval_elementwise;
+use crate::expr::eval::{Operand, Values};
 use crate::expr::power::PowerKind;
 use crate::expr::{Array, Expr};
 
@@ -58,11 +59,8 @@ impl Atom for Power {
             kind.contains(x)
         }))
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(eval_power(value(&self.0)?, self.1))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((eval_power(value(&self.0)?.value, self.1)).into())
     }
 }
 

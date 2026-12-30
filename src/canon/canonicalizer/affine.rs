@@ -38,7 +38,7 @@ impl CanonContext<'_> {
             .shape()
             .broadcast(&b.shape())
             .unwrap_or_else(|| panic!("cannot broadcast shapes {} and {}", a.shape(), b.shape()));
-        // Direct ExprKind::Mul operands need the same broadcasting as operator-built ones.
+        // Direct multiplication operands need the same broadcasting as operator-built ones.
         let (a, b) = broadcast_exprs(a.clone(), b.clone());
         let (a, b) = (&a, &b);
 
@@ -447,7 +447,7 @@ impl CanonContext<'_> {
 fn scalar_constant_value(expr: &Expr) -> Option<f64> {
     match expr.kind() {
         ExprKind::Constant(c) => c.value.scalar_entry(),
-        ExprKind::Promote(a, _) => scalar_constant_value(a),
+        ExprKind::Atom(atom) => scalar_constant_value(atom.promoted_input()?),
         _ => None,
     }
 }

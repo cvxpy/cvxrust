@@ -605,8 +605,8 @@ fn test_canonicalize_direct_add_preserves_empty_broadcast_axes() {
             Vec::new(),
         ));
         for expression in [
-            Expr::new(ExprKind::Add(x.clone(), empty.clone())),
-            Expr::new(ExprKind::Add(empty.clone(), x.clone())),
+            Expr::atom(crate::atoms::Add([x.clone(), empty.clone()])),
+            Expr::atom(crate::atoms::Add([empty.clone(), x.clone()])),
         ] {
             let reductions = [
                 (expression.clone(), target_shape.clone()),
@@ -854,8 +854,8 @@ fn test_canonicalize_mul_scalar_coefficients_preserve_native_quadratic() {
         for expression in [
             &coefficient * &quadratic,
             &quadratic * &coefficient,
-            Expr::new(ExprKind::Mul(coefficient.clone(), quadratic.clone())),
-            Expr::new(ExprKind::Mul(quadratic.clone(), coefficient)),
+            Expr::atom(crate::atoms::Mul([coefficient.clone(), quadratic.clone()])),
+            Expr::atom(crate::atoms::Mul([quadratic.clone(), coefficient])),
         ] {
             let result = canonicalize(&expression, true, &mut VariableDomains::default());
             assert!(result.aux_vars.is_empty());
@@ -913,7 +913,7 @@ fn test_canonicalize_mul_direct_constant_broadcast() {
     let column = constant(nalgebra::DMatrix::from_vec(2, 1, vec![4.0, -1.0]));
     let expected = DMatrix::from_vec(2, 3, vec![8.0, -2.0, -12.0, 3.0, 0.0, 0.0]);
     for (a, b) in [(&row, &column), (&column, &row)] {
-        let expr = Expr::new(ExprKind::Mul(a.clone(), b.clone()));
+        let expr = Expr::atom(crate::atoms::Mul([a.clone(), b.clone()]));
         let result = canonicalize(&expr, false, &mut VariableDomains::default());
         let lin = result.expr.as_linear();
         assert_eq!(lin.shape, expr.shape());
@@ -927,10 +927,10 @@ fn test_canonicalize_mul_direct_constant_broadcast() {
 #[test]
 #[should_panic]
 fn test_canonicalize_mul_direct_incompatible_shapes() {
-    let expr = Expr::new(ExprKind::Mul(
+    let expr = Expr::atom(crate::atoms::Mul([
         constant(nalgebra::DMatrix::from_vec(2, 3, vec![1.0; 6])),
         variable((3, 2)),
-    ));
+    ]));
     let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 
@@ -952,7 +952,7 @@ fn test_canonicalize_invalid_matmul_shape_panics() {
     ));
     let x = variable(2);
     let _ = canonicalize(
-        &Expr::new(ExprKind::MatMul(a, x)),
+        &Expr::atom(crate::atoms::MatMul([a, x])),
         false,
         &mut VariableDomains::default(),
     );

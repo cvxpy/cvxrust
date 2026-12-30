@@ -9,6 +9,7 @@ use super::{Atom, ShapeRule};
 use crate::atoms::broadcast::broadcast_elementwise_exprs;
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::numeric::eval_elementwise;
+use crate::expr::eval::{Operand, Values};
 use crate::expr::eval::{arr_to_dense, broadcast_arrays};
 use crate::expr::{Array, Expr, Shape};
 
@@ -34,11 +35,8 @@ impl Atom for Pos {
         Monotonicity::INCREASING
     }
 
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(eval_pos(value(&self.0)?))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((eval_pos(value(&self.0)?.value)).into())
     }
 }
 
@@ -64,11 +62,8 @@ impl Atom for NegPart {
         Monotonicity::DECREASING
     }
 
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(eval_neg_part(value(&self.0)?))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((eval_neg_part(value(&self.0)?.value)).into())
     }
 }
 
@@ -96,16 +91,13 @@ impl Atom for Maximum {
     fn decisive(&self, input: Curvature) -> bool {
         !input.is_convex()
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let args = self
             .0
             .iter()
-            .map(|arg| Ok((value(arg)?, arg.try_shape()?)))
+            .map(|arg| Ok((value(arg)?.value, arg.try_shape()?)))
             .collect::<crate::Result<_>>()?;
-        eval_maximum(args)
+        eval_maximum(args).map(Into::into)
     }
 }
 
@@ -133,16 +125,13 @@ impl Atom for Minimum {
     fn decisive(&self, input: Curvature) -> bool {
         !input.is_concave()
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         let args = self
             .0
             .iter()
-            .map(|arg| Ok((value(arg)?, arg.try_shape()?)))
+            .map(|arg| Ok((value(arg)?.value, arg.try_shape()?)))
             .collect::<crate::Result<_>>()?;
-        eval_minimum(args)
+        eval_minimum(args).map(Into::into)
     }
 }
 

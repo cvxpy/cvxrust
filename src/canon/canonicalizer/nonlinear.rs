@@ -9,7 +9,7 @@ use super::{CanonContext, CanonExpr, ConeConstraint};
 use crate::atoms::broadcast::broadcast_elementwise_exprs;
 use crate::canon::lin_expr::LinExpr;
 use crate::expr::power::PowerKind;
-use crate::expr::{Expr, ExprKind, Shape};
+use crate::expr::{Expr, Shape};
 
 impl CanonContext<'_> {
     pub(super) fn canonicalize_norm1(&mut self, x: &Expr) -> CanonExpr {
@@ -102,7 +102,7 @@ impl CanonContext<'_> {
 
     pub(super) fn canonicalize_neg_part(&mut self, x: &Expr) -> CanonExpr {
         // neg(x) = max(-x, 0) = pos(-x)
-        let neg_x = Expr::new(ExprKind::Neg(x.clone()));
+        let neg_x = Expr::atom(crate::atoms::Neg(x.clone()));
         self.canonicalize_pos(&neg_x)
     }
 

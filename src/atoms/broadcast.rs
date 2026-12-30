@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Internal broadcasting helpers for atom construction and canonicalization.
 
-use crate::atoms::affine::{matmul, promote};
+use crate::atoms::arithmetic::{matmul, promote};
 use crate::expr::{Expr, Shape, ones};
 
 pub(crate) fn broadcast_exprs(lhs: Expr, rhs: Expr) -> (Expr, Expr) {
@@ -81,7 +81,7 @@ fn broadcast_2d_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use crate::expr::ExprKind;
+
     use crate::prelude::*;
     use crate::problem::tests::{TOL, solve};
     use crate::sparse::csc_from_triplets;
@@ -98,8 +98,8 @@ mod tests {
         ] {
             for (a, b) in [(x.clone(), scalar.clone()), (scalar, x.clone())] {
                 for (expr, expected) in [
-                    (Expr::new(ExprKind::Add(a.clone(), b.clone())), 6.0),
-                    (Expr::new(ExprKind::Mul(a.clone(), b.clone())), 4.0),
+                    (Expr::atom(crate::atoms::Add([a.clone(), b.clone()])), 6.0),
+                    (Expr::atom(crate::atoms::Mul([a.clone(), b.clone()])), 4.0),
                 ] {
                     for problem in [
                         Problem::minimize(sum(&expr)).subject_to([x.eq(1.0)]),
@@ -197,8 +197,8 @@ mod tests {
                 for expression in [
                     &empty + &source,
                     &source + &empty,
-                    Expr::new(ExprKind::Add(empty.clone(), source.clone())),
-                    Expr::new(ExprKind::Add(source.clone(), empty.clone())),
+                    Expr::atom(crate::atoms::Add([empty.clone(), source.clone()])),
+                    Expr::atom(crate::atoms::Add([source.clone(), empty.clone()])),
                 ] {
                     assert_eq!(expression.shape(), empty.shape());
                     let solution = Problem::minimize(sum(&expression))
@@ -242,8 +242,8 @@ mod tests {
         [
             weight * expr,
             expr * weight,
-            Expr::new(ExprKind::Mul(weight.clone(), expr.clone())),
-            Expr::new(ExprKind::Mul(expr.clone(), weight.clone())),
+            Expr::atom(crate::atoms::Mul([weight.clone(), expr.clone()])),
+            Expr::atom(crate::atoms::Mul([expr.clone(), weight.clone()])),
         ]
     }
 

@@ -132,12 +132,9 @@ impl SignRule {
                 Sign::Unknown
             }),
             Constant(c) => Known(array_sign(&c.value)),
-            // Stacking combines sign information just like addition.
-            Add(..) | VStack(_) | HStack(_) => Operands(Self::Add),
-            Neg(_) => Operands(Self::Negate),
-            Mul(..) | MatMul(..) => Operands(Self::Multiply),
-            Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
-            | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
+            VStack(_) | HStack(_) => Operands(Self::Add),
+            Sum(..) | Trace(..) | Cumsum(..) | Index(..) | Reshape(..) | Transpose(..)
+            | Diag(..) => Operands(Self::Preserve),
             Atom(atom) => atom.sign(),
         }
     }

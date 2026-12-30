@@ -13,6 +13,7 @@ use crate::canon::canonicalizer::Canonicalize;
 use crate::dcp::{
     Curvature, Request, Sign, composition::Composition, monotonicity::Monotonicity, sign::SignRule,
 };
+use crate::expr::eval::{Operand, Values};
 use crate::expr::{Array, Expr, IndexSpec, Shape};
 
 pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
@@ -85,7 +86,23 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
         None
     }
 
-    fn numeric(&self, value: &mut dyn FnMut(&Expr) -> Result<Array>) -> Result<Array>;
+    /// Arithmetic and structural operations may form a constant divisor.
+    fn allows_division(&self) -> bool {
+        false
+    }
+    fn allow_nonfinite(&self, parent: bool) -> bool {
+        parent && self.allows_division()
+    }
+    fn promoted_input(&self) -> Option<&Expr> {
+        None
+    }
+    fn validate_storage(&self, _expr: &Expr) -> Result<()> {
+        Ok(())
+    }
+    fn valid_curvature_input(&self, _expr: &Expr) -> bool {
+        true
+    }
+    fn numeric(&self, value: &mut Values<'_>) -> Result<Operand>;
 }
 
 /// A local shape query records only the operands needed for that result.

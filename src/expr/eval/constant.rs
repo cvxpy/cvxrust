@@ -163,20 +163,16 @@ fn fold_constant(
         // Let indexing discard nonfinite entries through affine operations.
         // Domain violations always propagate, even from an unselected entry.
         let allow_child = match expr.kind() {
+            ExprKind::Atom(atom) => atom.allow_nonfinite(allow_nonfinite),
             ExprKind::Index(..) => true,
-            ExprKind::Neg(_)
-            | ExprKind::Add(..)
-            | ExprKind::Mul(..)
-            | ExprKind::MatMul(..)
-            | ExprKind::Sum(..)
+            ExprKind::Sum(..)
             | ExprKind::Cumsum(..)
-            | ExprKind::Trace(_)
-            | ExprKind::VStack(_)
-            | ExprKind::HStack(_)
-            | ExprKind::Transpose(_)
+            | ExprKind::Trace(..)
+            | ExprKind::VStack(..)
+            | ExprKind::HStack(..)
+            | ExprKind::Transpose(..)
             | ExprKind::Reshape(..)
-            | ExprKind::Promote(..)
-            | ExprKind::Diag(_) => allow_nonfinite,
+            | ExprKind::Diag(..) => allow_nonfinite,
             _ => false,
         };
         expr.kind()

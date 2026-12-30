@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-use crate::atoms::broadcast::broadcast_exprs;
+use crate::atoms::arithmetic::{add_exprs, mul_exprs, sub_exprs};
 
 use super::{Array, Evaluable, Expr, ExprId, ExprKind, constant};
 
@@ -15,7 +15,7 @@ impl Neg for Expr {
     type Output = Expr;
 
     fn neg(self) -> Expr {
-        Expr::new(ExprKind::Neg(self))
+        Expr::atom(crate::atoms::Neg(self))
     }
 }
 
@@ -23,7 +23,7 @@ impl Neg for &Expr {
     type Output = Expr;
 
     fn neg(self) -> Expr {
-        Expr::new(ExprKind::Neg(self.clone()))
+        Expr::atom(crate::atoms::Neg(self.clone()))
     }
 }
 
@@ -229,21 +229,6 @@ impl Div<&Expr> for f64 {
     }
 }
 
-fn add_exprs(lhs: Expr, rhs: Expr) -> Expr {
-    let (lhs, rhs) = broadcast_exprs(lhs, rhs);
-    Expr::new(ExprKind::Add(lhs, rhs))
-}
-
-fn sub_exprs(lhs: Expr, rhs: Expr) -> Expr {
-    let (lhs, rhs) = broadcast_exprs(lhs, rhs);
-    Expr::new(ExprKind::Add(lhs, -rhs))
-}
-
-fn mul_exprs(lhs: Expr, rhs: Expr) -> Expr {
-    let (lhs, rhs) = broadcast_exprs(lhs, rhs);
-    Expr::new(ExprKind::Mul(lhs, rhs))
-}
-
 fn div_exprs(lhs: Expr, rhs: Expr) -> Expr {
     assert!(
         is_constant_divisor(&rhs),
@@ -285,17 +270,15 @@ fn is_constant_divisor(expr: &Expr) -> bool {
     // Nonlinear atoms can impose domains even when they contain no variables.
     match expr.kind() {
         ExprKind::Constant(_) => true,
-        ExprKind::Add(a, b) | ExprKind::Mul(a, b) | ExprKind::MatMul(a, b) => {
-            is_constant_divisor(a) && is_constant_divisor(b)
+        ExprKind::Atom(atom) => {
+            atom.allows_division() && atom.args().iter().all(is_constant_divisor)
         }
-        ExprKind::Neg(a)
-        | ExprKind::Promote(a, _)
-        | ExprKind::Sum(a, _)
+        ExprKind::Sum(a, _)
+        | ExprKind::Cumsum(a, _)
+        | ExprKind::Trace(a)
         | ExprKind::Reshape(a, _)
         | ExprKind::Index(a, _)
         | ExprKind::Transpose(a)
-        | ExprKind::Trace(a)
-        | ExprKind::Cumsum(a, _)
         | ExprKind::Diag(a) => is_constant_divisor(a),
         ExprKind::VStack(exprs) | ExprKind::HStack(exprs) => exprs.iter().all(is_constant_divisor),
         _ => false,

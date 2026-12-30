@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use super::{Atom, ShapeRule};
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::numeric::eval_elementwise;
+use crate::expr::eval::{Operand, Values};
 use crate::expr::{Array, Expr};
 
 pub(crate) struct Exp(pub(crate) Expr);
@@ -34,11 +35,8 @@ impl Atom for Exp {
     fn requires_affine(&self, _: usize) -> bool {
         true
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(eval_exp(value(&self.0)?))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((eval_exp(value(&self.0)?.value)).into())
     }
 }
 
@@ -66,11 +64,8 @@ impl Atom for Log {
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
         Some(crate::expr::eval::all_entries(&values[0], in_log_domain))
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(eval_log(value(&self.0)?))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((eval_log(value(&self.0)?.value)).into())
     }
 }
 
@@ -104,11 +99,8 @@ impl Atom for Entropy {
     fn requires_affine(&self, _: usize) -> bool {
         true
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(eval_entropy(value(&self.0)?))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((eval_entropy(value(&self.0)?.value)).into())
     }
 }
 

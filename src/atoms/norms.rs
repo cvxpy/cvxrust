@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use super::{Atom, ShapeRule};
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::numeric::{eval_elementwise, max_abs, scaled_squares, stored_values};
+use crate::expr::eval::{Operand, Values};
 use crate::expr::{Array, Expr, InducedNorm};
 
 pub(crate) struct Norm1(pub(crate) Expr);
@@ -34,11 +35,8 @@ impl Atom for Norm1 {
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(Array::Scalar(eval_norm1(&value(&self.0)?)))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((Array::Scalar(eval_norm1(&value(&self.0)?.value))).into())
     }
 }
 
@@ -66,11 +64,8 @@ impl Atom for Norm2 {
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(Array::Scalar(eval_norm2(&value(&self.0)?)))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((Array::Scalar(eval_norm2(&value(&self.0)?.value))).into())
     }
 }
 
@@ -98,11 +93,8 @@ impl Atom for NormInf {
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(Array::Scalar(eval_norm_inf(&value(&self.0)?)))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((Array::Scalar(eval_norm_inf(&value(&self.0)?.value))).into())
     }
 }
 
@@ -130,11 +122,8 @@ impl Atom for MatrixNorm {
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(Array::Scalar(eval_induced_norm(&value(&self.0)?, self.1)))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((Array::Scalar(eval_induced_norm(&value(&self.0)?.value, self.1))).into())
     }
 }
 
@@ -160,11 +149,8 @@ impl Atom for Abs {
         Monotonicity::signed(sign(&self.0))
     }
 
-    fn numeric(
-        &self,
-        value: &mut dyn FnMut(&Expr) -> crate::Result<Array>,
-    ) -> crate::Result<Array> {
-        Ok(eval_abs(value(&self.0)?))
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok((eval_abs(value(&self.0)?.value)).into())
     }
 }
 

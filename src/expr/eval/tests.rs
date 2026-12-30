@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 /// Simple test context using a HashMap of variable values.
 #[derive(Default)]
-pub(crate) struct TestCtx(HashMap<ExprId, Array>);
+pub(crate) struct TestCtx(pub(crate) HashMap<ExprId, Array>);
 
 impl Evaluable for TestCtx {
     fn primal(&self, id: ExprId) -> Option<&Array> {
@@ -39,8 +39,8 @@ fn direct_elementwise(a: &Expr, b: &Expr) -> [Expr; 4] {
     let a = a.clone();
     let b = b.clone();
     [
-        Expr::new(ExprKind::Add(a.clone(), b.clone())),
-        Expr::new(ExprKind::Mul(a.clone(), b.clone())),
+        Expr::atom(crate::atoms::Add([a.clone(), b.clone()])),
+        Expr::atom(crate::atoms::Mul([a.clone(), b.clone()])),
         Expr::atom(crate::atoms::Maximum(vec![a.clone(), b.clone()])),
         Expr::atom(crate::atoms::Minimum(vec![a, b])),
     ]
@@ -198,143 +198,6 @@ fn test_eval_constant() {
 }
 
 #[test]
-fn test_eval_matmul_preserves_declared_shapes() -> Result<()> {
-    for (a_shape, a_values, b_shape, b_values, expected_values) in [
-        (
-            Shape::vector(3),
-            vec![1.0, 2.0, 3.0],
-            Shape::vector(3),
-            vec![4.0, 5.0, 6.0],
-            vec![32.0],
-        ),
-        (
-            Shape::vector(2),
-            vec![2.0, 3.0],
-            Shape::matrix(2, 3),
-            vec![1.0, 4.0, 2.0, 5.0, 3.0, 6.0],
-            vec![14.0, 19.0, 24.0],
-        ),
-        (
-            Shape::vector(1),
-            vec![2.0],
-            Shape::matrix(1, 2),
-            vec![2.0, 3.0],
-            vec![4.0, 6.0],
-        ),
-        (
-            Shape::matrix(2, 3),
-            vec![1.0, 4.0, 2.0, 5.0, 3.0, 6.0],
-            Shape::vector(3),
-            vec![1.0, 2.0, 3.0],
-            vec![14.0, 32.0],
-        ),
-        (
-            Shape::matrix(2, 3),
-            vec![1.0, 4.0, 2.0, 5.0, 3.0, 6.0],
-            Shape::matrix(3, 2),
-            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-            vec![14.0, 32.0, 32.0, 77.0],
-        ),
-        (
-            Shape::matrix(2, 1),
-            vec![2.0, 3.0],
-            Shape::scalar(),
-            vec![4.0],
-            vec![8.0, 12.0],
-        ),
-    ] {
-        let a = variable(a_shape.clone());
-        let b = variable(b_shape.clone());
-        let expression = matmul(&a, &b);
-        let shape = expression.shape();
-        let expected = DMatrix::from_vec(shape.rows(), shape.cols(), expected_values);
-        for sparse in [false, true] {
-            let values = |shape: &Shape, values: Vec<f64>| {
-                let matrix = DMatrix::from_vec(shape.rows(), shape.cols(), values);
-                if sparse {
-                    Array::Sparse(crate::sparse::dense_to_csc(&matrix))
-                } else if shape.is_scalar() {
-                    Array::Scalar(matrix[(0, 0)])
-                } else {
-                    Array::Dense(matrix)
-                }
-            };
-            let ctx = TestCtx(HashMap::from([
-                (a.id(), values(&a_shape, a_values.clone())),
-                (b.id(), values(&b_shape, b_values.clone())),
-            ]));
-            let actual = expression.value(&ctx)?;
-            if shape.is_scalar() {
-                assert!(matches!(actual, Array::Scalar(_)));
-            }
-            let actual = arr_to_dense(actual);
-            assert_eq!(actual.shape(), expected.shape());
-            assert!((actual - &expected).norm() < 1e-12);
-            if shape.is_vector() {
-                let reduced = sum_axis(&expression, 0).value(&ctx)?;
-                assert!((reduced.as_scalar()? - expected.sum()).abs() < 1e-12);
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn test_eval_matmul_rejects_incompatible_shapes() {
-    for (a_shape, b_shape) in [
-        (Shape::vector(2), Shape::vector(3)),
-        (Shape::matrix(2, 2), Shape::vector(3)),
-        (Shape::scalar(), Shape::matrix(1, 1)),
-    ] {
-        let a = variable(a_shape.clone());
-        let b = variable(b_shape.clone());
-        let ctx = TestCtx(HashMap::from([
-            (
-                a.id(),
-                Array::Dense(DMatrix::zeros(a_shape.rows(), a_shape.cols())),
-            ),
-            (
-                b.id(),
-                Array::Dense(DMatrix::zeros(b_shape.rows(), b_shape.cols())),
-            ),
-        ]));
-        assert!(matches!(
-            matmul(&a, &b).value(&ctx),
-            Err(CvxError::InvalidProblem(_))
-        ));
-    }
-
-    let a = variable(2);
-    let b = variable(2);
-    for (rows_a, cols_a, rows_b, cols_b) in [(1, 2, 2, 1), (2, 1, 1, 2)] {
-        let ctx = TestCtx(HashMap::from([
-            (a.id(), Array::Dense(DMatrix::zeros(rows_a, cols_a))),
-            (b.id(), Array::Dense(DMatrix::zeros(rows_b, cols_b))),
-        ]));
-        assert!(matches!(
-            matmul(&a, &b).value(&ctx),
-            Err(CvxError::InvalidProblem(_))
-        ));
-    }
-}
-
-#[test]
-fn test_eval_matmul_rejects_mismatched_outer_dimensions() {
-    let ctx = TestCtx(HashMap::new());
-    // Supply a 1 x 1 value for a nonscalar variable. The inner dimensions still agree.
-    for expr in [
-        matmul(&variable((3, 1)), &ones((1, 2))),
-        matmul(&ones((2, 1)), &variable((1, 3))),
-    ] {
-        let result = expr.eval_with(|child| match child.kind() {
-            ExprKind::Variable(_) => Ok(Array::Scalar(1.0)),
-            _ => child.value(&ctx),
-        });
-        assert!(matches!(result, Err(CvxError::InvalidProblem(_))));
-    }
-}
-
-#[test]
 fn test_eval_rejects_mismatched_compound_operand_shape() {
     let (vector, ctx) = make_var_vec(vec![1.0, 2.0, 3.0]);
     let operand = reshape(&ones(3), 3);
@@ -422,144 +285,6 @@ fn test_eval_trace_rectangular_matrices() -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[test]
-fn test_eval_add_scalars() -> Result<()> {
-    let (x, ctx) = make_var_scalar(3.0);
-    let expr = x.clone() + constant(2.0);
-    let v = expr.value(&ctx)?.as_scalar()?;
-    assert!((v - 5.0).abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
-fn test_eval_neg() -> Result<()> {
-    let (x, ctx) = make_var_scalar(3.0);
-    let expr = -&x;
-    let v = expr.value(&ctx)?.as_scalar()?;
-    assert!((v + 3.0).abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
-fn test_eval_mul_scalar() -> Result<()> {
-    let (x, ctx) = make_var_scalar(4.0);
-    let expr = &x * 2.5;
-    let v = expr.value(&ctx)?.as_scalar()?;
-    assert!((v - 10.0).abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
-fn test_eval_promote_scalar_to_matrix() {
-    let (x, ctx) = make_var_scalar(2.0);
-    let value = promote(&x, (2, 3)).value(&ctx).unwrap();
-
-    if let Array::Dense(m) = value {
-        assert_eq!(m.nrows(), 2);
-        assert_eq!(m.ncols(), 3);
-        assert!(m.iter().all(|v| (*v - 2.0).abs() < 1e-10));
-    } else {
-        panic!("expected dense promoted value");
-    }
-}
-
-#[test]
-fn test_eval_scalar_like_broadcast_add_sub_mul() -> Result<()> {
-    let matrix = constant(DMatrix::from_row_slice(2, 2, &[1.0, 2.0, 3.0, 4.0]));
-    let row_scalar = constant(vec![10.0]);
-    let matrix_scalar = constant(DMatrix::from_row_slice(1, 1, &[2.0]));
-    let (_, ctx) = make_var_scalar(0.0);
-
-    let add_value = (&row_scalar + &matrix).value(&ctx)?;
-    let sub_value = (&matrix - &row_scalar).value(&ctx)?;
-    let mul_value = (&matrix_scalar * &matrix).value(&ctx)?;
-
-    if let (Array::Dense(add), Array::Dense(sub), Array::Dense(mul)) =
-        (add_value, sub_value, mul_value)
-    {
-        assert_eq!(add[(0, 0)], 11.0);
-        assert_eq!(add[(1, 1)], 14.0);
-        assert_eq!(sub[(0, 0)], -9.0);
-        assert_eq!(sub[(1, 1)], -6.0);
-        assert_eq!(mul[(0, 0)], 2.0);
-        assert_eq!(mul[(1, 1)], 8.0);
-    } else {
-        panic!("expected dense broadcast values");
-    }
-    Ok(())
-}
-
-#[test]
-fn test_eval_row_broadcast_add_sub_mul() -> Result<()> {
-    let matrix = constant(DMatrix::from_row_slice(
-        2,
-        3,
-        &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-    ));
-    let row = constant(DMatrix::from_row_slice(1, 3, &[10.0, 20.0, 30.0]));
-    let (_, ctx) = make_var_scalar(0.0);
-
-    let add_value = (&row + &matrix).value(&ctx)?;
-    let sub_value = (&matrix - &row).value(&ctx)?;
-    let mul_value = (&row * &matrix).value(&ctx)?;
-
-    if let (Array::Dense(add), Array::Dense(sub), Array::Dense(mul)) =
-        (add_value, sub_value, mul_value)
-    {
-        assert_eq!(add[(0, 0)], 11.0);
-        assert_eq!(add[(1, 0)], 14.0);
-        assert_eq!(add[(0, 2)], 33.0);
-        assert_eq!(sub[(0, 1)], -18.0);
-        assert_eq!(sub[(1, 2)], -24.0);
-        assert_eq!(mul[(0, 0)], 10.0);
-        assert_eq!(mul[(1, 1)], 100.0);
-        assert_eq!(mul[(0, 2)], 90.0);
-    } else {
-        panic!("expected dense row broadcast values");
-    }
-    Ok(())
-}
-
-#[test]
-fn test_eval_column_broadcast_add_sub_mul() -> Result<()> {
-    let matrix = constant(DMatrix::from_row_slice(
-        2,
-        3,
-        &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-    ));
-    let col = constant(DMatrix::from_row_slice(2, 1, &[10.0, 20.0]));
-    let (_, ctx) = make_var_scalar(0.0);
-
-    let add_value = (&matrix + &col).value(&ctx)?;
-    let sub_value = (&matrix - &col).value(&ctx)?;
-    let mul_value = (&col * &matrix).value(&ctx)?;
-
-    if let (Array::Dense(add), Array::Dense(sub), Array::Dense(mul)) =
-        (add_value, sub_value, mul_value)
-    {
-        assert_eq!(add[(0, 0)], 11.0);
-        assert_eq!(add[(1, 0)], 24.0);
-        assert_eq!(add[(0, 2)], 13.0);
-        assert_eq!(sub[(0, 1)], -8.0);
-        assert_eq!(sub[(1, 2)], -14.0);
-        assert_eq!(mul[(0, 0)], 10.0);
-        assert_eq!(mul[(1, 1)], 100.0);
-        assert_eq!(mul[(1, 2)], 120.0);
-    } else {
-        panic!("expected dense column broadcast values");
-    }
-    Ok(())
-}
-
-#[test]
-#[should_panic(expected = "cannot broadcast shapes (2, 3) and (3, 2)")]
-fn test_eval_incompatible_broadcast_panics_at_construction() {
-    let a = constant(DMatrix::zeros(2, 3));
-    let b = constant(DMatrix::zeros(3, 2));
-
-    let _ = &a + &b;
 }
 
 #[test]

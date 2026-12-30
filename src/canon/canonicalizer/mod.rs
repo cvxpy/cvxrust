@@ -16,7 +16,6 @@ use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
 use super::lin_expr::{LinExpr, QuadExpr};
-use crate::atoms::broadcast::broadcast_exprs;
 
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
 use crate::expr::{Expr, ExprId, ExprKind, Shape};
@@ -252,15 +251,6 @@ impl<'a> CanonContext<'a> {
             }
 
             // Affine operations
-            ExprKind::Add(a, b) => {
-                let (a, b) = broadcast_exprs(a.clone(), b.clone());
-                self.canonicalize_expr(&a, for_objective)
-                    .add(self.canonicalize_expr(&b, for_objective))
-            }
-            ExprKind::Neg(a) => self.canonicalize_expr(a, for_objective).neg(),
-            ExprKind::Mul(a, b) => self.canonicalize_mul(a, b, for_objective),
-            ExprKind::Promote(a, shape) => self.canonicalize_promote(a, shape),
-            ExprKind::MatMul(a, b) => self.canonicalize_matmul(a, b),
             ExprKind::Sum(a, axis) => self.canonicalize_sum(a, *axis),
             ExprKind::Reshape(a, shape) => self.canonicalize_reshape(a, shape),
             ExprKind::Index(a, spec) => self.canonicalize_index(a, spec),

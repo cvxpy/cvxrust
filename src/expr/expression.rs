@@ -111,16 +111,6 @@ pub(crate) enum ExprKind {
     Constant(ConstantData),
 
     // Affine atoms
-    /// Elementwise addition with broadcasting: `a + b`.
-    Add(Expr, Expr),
-    /// Elementwise negation: `-a`.
-    Neg(Expr),
-    /// Elementwise multiplication with broadcasting: `a * b`.
-    ///
-    /// DCP requires a constant operand. Use [`ExprKind::MatMul`] for matrix multiplication.
-    Mul(Expr, Expr),
-    /// Promote a scalar-like expression to a larger shape.
-    Promote(Expr, Shape),
     /// Summation with optional axis.
     Sum(Expr, Option<usize>),
     /// Reshape to new shape.
@@ -135,8 +125,6 @@ pub(crate) enum ExprKind {
     Transpose(Expr),
     /// Matrix trace.
     Trace(Expr),
-    /// Matrix-vector or matrix-matrix multiplication.
-    MatMul(Expr, Expr),
 
     // Nonlinear atoms
 
@@ -160,10 +148,6 @@ impl fmt::Debug for Expr {
         match self.kind() {
             Variable(v) => node.field("variable", v),
             Constant(c) => node.field("constant", c),
-            Add(a, b) => node.field("add", &(a.id(), b.id())),
-            Neg(a) => node.field("neg", &a.id()),
-            Mul(a, b) => node.field("mul", &(a.id(), b.id())),
-            Promote(a, shape) => node.field("promote", &(a.id(), shape)),
             Sum(a, axis) => node.field("sum", &(a.id(), axis)),
             Reshape(a, shape) => node.field("reshape", &(a.id(), shape)),
             Index(a, spec) => node.field("index", &(a.id(), spec)),
@@ -171,7 +155,6 @@ impl fmt::Debug for Expr {
             HStack(args) => node.field("hstack", &ids(args)),
             Transpose(a) => node.field("transpose", &a.id()),
             Trace(a) => node.field("trace", &a.id()),
-            MatMul(a, b) => node.field("matmul", &(a.id(), b.id())),
             Atom(atom) => node.field(atom.name(), &ids(atom.args())),
             Cumsum(a, axis) => node.field("cumsum", &(a.id(), axis)),
             Diag(a) => node.field("diag", &a.id()),
@@ -258,7 +241,7 @@ impl Expr {
 
     // Validate nested products before allocating either operand. Inspecting
     // dimensions and constructing constraints do not require dense storage.
-    pub(super) fn try_evaluation_shape(&self) -> crate::Result<Shape> {
+    pub(crate) fn try_evaluation_shape(&self) -> crate::Result<Shape> {
         self.infer_shape(Shape::try_dense_matmul)
     }
 
@@ -293,10 +276,6 @@ impl Expr {
                     ExprKind::Atom(atom) => atom.shape(),
                     ExprKind::Variable(v) => ShapeRule::Fixed(&v.shape),
                     ExprKind::Constant(c) => ShapeRule::Fixed(&c.shape),
-                    ExprKind::Add(a, b) | ExprKind::Mul(a, b) => ShapeRule::Broadcast(a, b),
-                    ExprKind::Neg(x) => ShapeRule::Same(x),
-                    ExprKind::MatMul(a, b) => ShapeRule::MatMul(a, b),
-                    ExprKind::Promote(_, s) => ShapeRule::Fixed(s),
                     ExprKind::Sum(_, None) | ExprKind::Trace(_) => ShapeRule::Scalar,
                     ExprKind::Sum(x, Some(axis)) => ShapeRule::Sum(x, *axis),
                     ExprKind::Cumsum(x, _) => ShapeRule::Same(x),

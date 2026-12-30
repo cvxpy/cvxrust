@@ -71,14 +71,12 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
                 validate_variable_shape(&v.shape, shapes.insert(node.id(), v.shape.clone()))?;
             }
             ExprKind::Constant(c) => c.shape.validate_storage()?,
-            ExprKind::MatMul(a, b) => validate_matmul(a, b)?,
+
             ExprKind::Atom(atom) => {
                 atom.validate()?;
                 node.validate_result_storage()?;
             }
-            ExprKind::Promote(_, shape) | ExprKind::Reshape(_, shape) => {
-                shape.validate_storage()?
-            }
+            ExprKind::Reshape(_, shape) => shape.validate_storage()?,
             ExprKind::Index(source, spec) => spec.validate_for(&source.try_shape()?)?,
             _ => node.validate_result_storage()?,
         }
@@ -115,7 +113,7 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
 }
 
 // Check the product before DCP analysis can fold its operands or their domains.
-fn validate_matmul(a: &Expr, b: &Expr) -> Result<()> {
+pub(crate) fn validate_matmul(a: &Expr, b: &Expr) -> Result<()> {
     let left = a.try_shape()?;
     let right = b.try_shape()?;
     let shape = left.matmul(&right).ok_or_else(|| {

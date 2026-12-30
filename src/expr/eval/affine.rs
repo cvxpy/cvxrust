@@ -3,114 +3,11 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Array arithmetic, reductions, and matrix multiplication.
+//! Sums, cumulative sums, and traces.
 
 use nalgebra::DMatrix;
 
-use super::Array;
-use super::broadcast::broadcast_pair;
-use crate::expr::Shape;
-
-/// Convert Array to DMatrix (always 2D column-major).
-pub(crate) fn arr_to_dense(a: Array) -> DMatrix<f64> {
-    match a {
-        Array::Dense(m) => m,
-        Array::Scalar(v) => DMatrix::from_element(1, 1, v),
-        Array::Sparse(m) => {
-            let mut dense = DMatrix::zeros(m.nrows(), m.ncols());
-            for (row, col, val) in m.triplet_iter() {
-                dense[(row, col)] = *val;
-            }
-            dense
-        }
-    }
-}
-
-pub(super) fn eval_add(
-    a: Array,
-    a_shape: &Shape,
-    b: Array,
-    b_shape: &Shape,
-) -> crate::Result<Array> {
-    let (a, b) = broadcast_pair(a, a_shape, b, b_shape)?;
-    match (a, b) {
-        (Array::Scalar(x), Array::Scalar(y)) => Ok(Array::Scalar(x + y)),
-        (Array::Scalar(s), b) => Ok(Array::Dense(arr_to_dense(b).map(|x| x + s))),
-        (a, Array::Scalar(s)) => Ok(Array::Dense(arr_to_dense(a).map(|x| x + s))),
-        (a, b) => {
-            let am = arr_to_dense(a);
-            let bm = arr_to_dense(b);
-            if am.nrows() != bm.nrows() || am.ncols() != bm.ncols() {
-                return Err(crate::CvxError::InvalidProblem(
-                    "Shape mismatch in addition".into(),
-                ));
-            }
-            Ok(Array::Dense(am + bm))
-        }
-    }
-}
-
-pub(super) fn eval_neg(a: Array) -> Array {
-    match a {
-        Array::Scalar(v) => Array::Scalar(-v),
-        Array::Dense(m) => Array::Dense(-m),
-        a @ Array::Sparse(_) => Array::Dense(-arr_to_dense(a)),
-    }
-}
-
-pub(super) fn eval_mul(
-    a: Array,
-    a_shape: &Shape,
-    b: Array,
-    b_shape: &Shape,
-) -> crate::Result<Array> {
-    let (a, b) = broadcast_pair(a, a_shape, b, b_shape)?;
-    match (a, b) {
-        (Array::Scalar(x), Array::Scalar(y)) => Ok(Array::Scalar(x * y)),
-        (Array::Scalar(s), b) => Ok(Array::Dense(arr_to_dense(b) * s)),
-        (a, Array::Scalar(s)) => Ok(Array::Dense(arr_to_dense(a) * s)),
-        (a, b) => {
-            let am = arr_to_dense(a);
-            let bm = arr_to_dense(b);
-            if am.nrows() != bm.nrows() || am.ncols() != bm.ncols() {
-                return Err(crate::CvxError::InvalidProblem(
-                    "Shape mismatch in element-wise multiply".into(),
-                ));
-            }
-            Ok(Array::Dense(am.component_mul(&bm)))
-        }
-    }
-}
-
-pub(super) fn eval_matmul(
-    a: Array,
-    a_shape: &Shape,
-    b: Array,
-    b_shape: &Shape,
-) -> crate::Result<Array> {
-    let shape = a_shape.try_dense_matmul(b_shape)?;
-    super::check_shape(&a, a_shape)?;
-    super::check_shape(&b, b_shape)?;
-    let mut am = arr_to_dense(a);
-    let bm = arr_to_dense(b);
-    if a_shape.is_vector() {
-        am = am.transpose();
-    }
-    if am.ncols() != bm.nrows() {
-        return Err(crate::CvxError::InvalidProblem(
-            "Shape mismatch in matrix multiply".into(),
-        ));
-    }
-    let result = am * bm;
-    if shape.is_scalar() {
-        Ok(Array::Scalar(result[(0, 0)]))
-    } else {
-        Ok(Array::Dense(result.reshape_generic(
-            nalgebra::Dyn(shape.rows()),
-            nalgebra::Dyn(shape.cols()),
-        )))
-    }
-}
+use super::{Array, arr_to_dense};
 
 pub(super) fn eval_sum(a: Array, axis: Option<usize>) -> crate::Result<Array> {
     match axis {
