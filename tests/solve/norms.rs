@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::f64::consts::{FRAC_1_SQRT_2, SQRT_2};
 
-use approx::assert_abs_diff_eq;
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use cvxrust::prelude::*;
 
 use super::{TOL, assert_infeasible};
@@ -175,10 +175,12 @@ fn matrix_norms_of_exponentials_agree_in_objectives_and_epigraphs() -> Result<()
             let solution = problem.compile()?.solve()?;
             assert_eq!(solution.status, SolveStatus::Optimal, "{expr:?}");
             assert_abs_diff_eq!(solution.value.unwrap(), expected, epsilon = TOL);
-            assert_abs_diff_eq!(
+            // The norm can accumulate solver error across several entries.
+            assert_relative_eq!(
                 expr.value(&solution)?.as_scalar()?,
                 expected,
-                epsilon = VALUE_TOL
+                epsilon = VALUE_TOL,
+                max_relative = 1e-7
             );
 
             let values = flat.value(&solution)?;
