@@ -253,8 +253,8 @@ impl Expr {
         (!self.has_variables() && !self.is_constant()).then_some(&self.0.constant_uses)
     }
 
-    pub(super) fn is_shared_constant_operand(&self) -> bool {
-        self.0.constant_uses.load(Ordering::Relaxed) > 1
+    pub(super) fn constant_operand_count(&self) -> usize {
+        self.0.constant_uses.load(Ordering::Relaxed)
     }
 
     pub(super) fn has_variables(&self) -> bool {

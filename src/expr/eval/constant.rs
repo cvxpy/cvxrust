@@ -94,7 +94,6 @@ fn fold_constant(
 
     // Keep pending operations on the heap. Fold in operand order so domain
     // errors and nonfinite intermediate results retain their usual meaning.
-    let root = expr.id();
     let mut pending = vec![Visit(expr, allow_nonfinite)];
     let mut results = Vec::new();
     while let Some(step) = pending.pop() {
@@ -119,11 +118,11 @@ fn fold_constant(
                     return None;
                 }
                 if let Entry::Occupied(mut entry) = evaluator.shared.entry((expr.id(), allow)) {
-                    // Caller handles can keep a whole chain alive. Only retain
-                    // intermediate arrays used by multiple operand edges.
-                    if expr.id() != root
-                        && matches!(result, Value(Array::Dense(_) | Array::Sparse(_)))
-                        && !expr.is_shared_constant_operand()
+                    // A fold root can itself be a single-use operand, such as a
+                    // promoted bound in x <= b. A shared standalone root has no
+                    // parent edges and can be requested directly by its clones.
+                    if matches!(result, Value(Array::Dense(_) | Array::Sparse(_)))
+                        && expr.constant_operand_count() == 1
                     {
                         entry.remove();
                     } else {
@@ -464,6 +463,21 @@ mod tests {
         let mut evaluator = ConstantEvaluator::default();
         assert!(evaluator.evaluate_constant(chain.last().unwrap()).is_some());
         assert!(evaluator.shared.is_empty());
+    }
+
+    #[test]
+    fn retained_bounds_do_not_keep_single_use_fold_roots_in_the_cache() {
+        let x = crate::variable(128);
+        let bounds: Vec<_> = (1..=16)
+            .map(|i| promote(&constant(f64::from(i)), 128))
+            .collect();
+        let constraints: Vec<_> = bounds.iter().map(|b| x.le(b)).collect();
+        let mut evaluator = ConstantEvaluator::default();
+        for bound in &bounds {
+            assert!(evaluator.evaluate_for_canonicalization(bound).is_some());
+        }
+        assert!(evaluator.shared.is_empty());
+        drop(constraints);
     }
 
     #[test]
