@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-use crate::atoms::broadcast::broadcast_exprs;
+use crate::atoms::arithmetic::{add_exprs, mul_exprs, sub_exprs};
 
 use super::{Array, Evaluable, Expr, ExprId, ExprKind, constant};
 
@@ -227,21 +227,6 @@ impl Div<&Expr> for f64 {
     fn div(self, rhs: &Expr) -> Expr {
         div_exprs(constant(self), rhs.clone())
     }
-}
-
-fn add_exprs(lhs: Expr, rhs: Expr) -> Expr {
-    let (lhs, rhs) = broadcast_exprs(lhs, rhs);
-    Expr::new(ExprKind::Add(lhs, rhs))
-}
-
-fn sub_exprs(lhs: Expr, rhs: Expr) -> Expr {
-    let (lhs, rhs) = broadcast_exprs(lhs, rhs);
-    Expr::new(ExprKind::Add(lhs, -rhs))
-}
-
-fn mul_exprs(lhs: Expr, rhs: Expr) -> Expr {
-    let (lhs, rhs) = broadcast_exprs(lhs, rhs);
-    Expr::new(ExprKind::Mul(lhs, rhs))
 }
 
 fn div_exprs(lhs: Expr, rhs: Expr) -> Expr {

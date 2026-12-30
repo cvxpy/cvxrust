@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 //! Local atom rules. Selecting a rule never visits children, scans a
 //! constant, or factors a matrix. Each query follows only its own inputs.
 
+use super::arithmetic;
 use super::exponential;
 use super::norms;
 use super::piecewise;
@@ -84,27 +85,11 @@ impl ExprKind {
             QuadForm(x, p) => quadratic::quad_form_properties(x, p),
             QuadOverLin(..) => quadratic::ratio_properties(),
             SumSquares(_) => quadratic::sum_squares_properties(),
-            Add(a, b) => Properties {
-                shape: ShapeRule::Broadcast(a, b),
-                sign: OutputSign::Operands(SignRule::Add),
-                curvature: Request::Operands(CurvatureRule::Add),
-            },
-            Neg(x) => Properties {
-                shape: ShapeRule::Same(x),
-                sign: OutputSign::Operands(SignRule::Negate),
-                curvature: Request::Operands(CurvatureRule::Negate),
-            },
-            Mul(a, b) => Properties {
-                shape: ShapeRule::Broadcast(a, b),
-                sign: OutputSign::Operands(SignRule::Multiply),
-                curvature: Request::Operands(CurvatureRule::Multiply(a, b)),
-            },
-            MatMul(a, b) => Properties {
-                shape: ShapeRule::MatMul(a, b),
-                sign: OutputSign::Operands(SignRule::Multiply),
-                curvature: Request::Operands(CurvatureRule::Multiply(a, b)),
-            },
-            Promote(_, shape) => Properties::preserving(ShapeRule::Fixed(shape)),
+            Add(a, b) => arithmetic::add_properties(a, b),
+            Neg(x) => arithmetic::neg_properties(x),
+            Mul(a, b) => arithmetic::mul_properties(a, b),
+            MatMul(a, b) => arithmetic::matmul_properties(a, b),
+            Promote(_, shape) => arithmetic::promote_properties(shape),
             Sum(_, None) | Trace(_) => Properties::preserving(ShapeRule::Scalar),
             Sum(x, Some(axis)) => Properties::preserving(ShapeRule::Sum(x, *axis)),
             Cumsum(x, _) => Properties::preserving(ShapeRule::Same(x)),

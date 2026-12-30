@@ -53,7 +53,7 @@ pub(super) fn broadcast_array(
     )))
 }
 
-pub(super) fn broadcast_pair(
+pub(crate) fn broadcast_pair(
     a: Array,
     a_shape: &Shape,
     b: Array,

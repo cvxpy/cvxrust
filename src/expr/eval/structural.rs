@@ -10,18 +10,6 @@ use nalgebra::DMatrix;
 use super::{Array, arr_to_dense};
 use crate::expr::{IndexSpec, Shape};
 
-pub(super) fn eval_promote(a: Array, shape: &Shape) -> crate::Result<Array> {
-    shape.validate_storage()?;
-    let scalar = a.scalar_entry().ok_or_else(|| {
-        crate::CvxError::InvalidProblem("Only scalar expressions can be promoted".into())
-    })?;
-    Ok(Array::Dense(DMatrix::from_element(
-        shape.rows(),
-        shape.cols(),
-        scalar,
-    )))
-}
-
 pub(super) fn eval_reshape(a: Array, shape: &Shape) -> crate::Result<Array> {
     shape.validate_storage()?;
     let flat: Vec<f64> = match a {

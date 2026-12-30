@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Internal broadcasting helpers for atom construction and canonicalization.
 
-use crate::atoms::affine::{matmul, promote};
+use crate::atoms::arithmetic::{matmul, promote};
 use crate::expr::{Expr, Shape, ones};
 
 pub(crate) fn broadcast_exprs(lhs: Expr, rhs: Expr) -> (Expr, Expr) {

@@ -178,7 +178,7 @@ impl<'a> CurvatureRule<'a> {
                 .iter()
                 .copied()
                 .fold(Curvature::Constant, add_curvature),
-            Self::Multiply(a, b) => mul_curvature(a, b, inputs, sign),
+            Self::Multiply(a, b) => crate::atoms::arithmetic::mul_curvature(a, b, inputs, sign),
             Self::Compose(outer, direction) => outer.apply(inputs.iter().map(|&c| (c, direction))),
             Self::SignedConvex(x) => signed_convex(inputs[0], || sign(x)),
             Self::AffineInput(result) if inputs[0].is_affine() => result,
@@ -194,31 +194,6 @@ impl<'a> CurvatureRule<'a> {
             }
             _ => Curvature::Unknown,
         }
-    }
-}
-
-fn mul_curvature(
-    a: &Expr,
-    b: &Expr,
-    inputs: &[Curvature],
-    sign: impl FnOnce(&Expr) -> Sign,
-) -> Curvature {
-    // A zero coefficient cannot make an invalid operand DCP.
-    if inputs.contains(&Curvature::Unknown) {
-        return Curvature::Unknown;
-    }
-    let (coefficient, other) = match (inputs[0], inputs[1]) {
-        (Curvature::Constant, Curvature::Constant) => return Curvature::Constant,
-        (Curvature::Constant, other) => (a, other),
-        (other, Curvature::Constant) => (b, other),
-        _ => return Curvature::Unknown,
-    };
-    match sign(coefficient) {
-        Sign::Zero => Curvature::Constant,
-        Sign::Nonnegative => other,
-        Sign::Nonpositive => other.negate(),
-        Sign::Unknown if other.is_affine() => Curvature::Affine,
-        Sign::Unknown => Curvature::Unknown,
     }
 }
 

@@ -24,23 +24,6 @@ pub fn sum_axis(expr: &Expr, axis: usize) -> Expr {
     Expr::new(ExprKind::Sum(expr.clone(), Some(axis)))
 }
 
-/// Promote a scalar-like expression to a target shape.
-pub fn promote(expr: &Expr, shape: impl Into<Shape>) -> Expr {
-    let target_shape = shape.into();
-    let expr_shape = expr.shape();
-
-    if expr_shape == target_shape {
-        return expr.clone();
-    }
-
-    assert!(
-        expr_shape.is_scalar_like(),
-        "only scalar expressions can be promoted"
-    );
-
-    Expr::new(ExprKind::Promote(expr.clone(), target_shape))
-}
-
 /// Reshape an expression to a new shape.
 pub fn reshape(expr: &Expr, shape: impl Into<Shape>) -> Expr {
     let shape = shape.into();
@@ -98,22 +81,6 @@ pub fn hstack(exprs: Vec<Expr>) -> Expr {
         }
     }
     Expr::new(ExprKind::HStack(exprs))
-}
-
-/// Matrix-vector or matrix-matrix multiplication.
-pub fn matmul(a: &Expr, b: &Expr) -> Expr {
-    Expr::new(ExprKind::MatMul(a.clone(), b.clone()))
-}
-
-/// Inner product of two vectors, returning a scalar.
-///
-/// With matrix operands, compute `a^T b` using the shape rules of [`matmul`].
-pub fn dot(a: &Expr, b: &Expr) -> Expr {
-    if a.try_shape().is_ok_and(|s| s.is_vector()) && b.try_shape().is_ok_and(|s| s.is_vector()) {
-        matmul(a, b)
-    } else {
-        matmul(&transpose(a), b)
-    }
 }
 
 /// Index into an expression.
@@ -266,7 +233,7 @@ pub fn diag(expr: &Expr) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expr::{VariableBuilder, constant, variable};
+    use crate::expr::{VariableBuilder, variable};
 
     #[test]
     fn test_sum() {
@@ -325,32 +292,6 @@ mod tests {
     }
 
     #[test]
-    fn test_promote_shape_and_metadata() {
-        let x = VariableBuilder::new(()).nonneg().build();
-        let p = promote(&x, (2, 3));
-
-        assert_eq!(p.shape(), Shape::matrix(2, 3));
-        assert_eq!(p.variables(), x.variables());
-        assert!(p.curvature().is_affine());
-        assert!(p.sign().is_nonneg());
-    }
-
-    #[test]
-    fn test_promote_accepts_scalar_like_shapes() {
-        let row_scalar = constant(vec![2.0]);
-        let matrix_scalar = constant(nalgebra::DMatrix::from_vec(1, 1, vec![3.0]));
-
-        assert_eq!(promote(&row_scalar, (2, 2)).shape(), Shape::matrix(2, 2));
-        assert_eq!(promote(&matrix_scalar, (2, 2)).shape(), Shape::matrix(2, 2));
-    }
-
-    #[test]
-    fn test_promote_same_shape_is_noop() {
-        let x = variable(3);
-        assert_eq!(promote(&x, 3).shape(), Shape::vector(3));
-    }
-
-    #[test]
     #[should_panic(expected = "cannot reshape size 3 into shape (2, 2)")]
     fn test_reshape_size_mismatch_panics() {
         let x = variable(3);
@@ -358,33 +299,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "only scalar expressions can be promoted")]
-    fn test_promote_rejects_non_scalar_like_shape() {
-        let x = variable(2);
-        let _ = promote(&x, (2, 2));
-    }
-
-    #[test]
     fn test_transpose() {
         let x = variable((3, 4));
         let t = transpose(&x);
         assert_eq!(t.shape(), Shape::matrix(4, 3));
-    }
-
-    #[test]
-    fn test_matmul() {
-        let a = variable((3, 4));
-        let x = variable(4);
-        let b = matmul(&a, &x);
-        assert_eq!(b.shape(), Shape::vector(3));
-    }
-
-    #[test]
-    #[should_panic(expected = "cannot matrix-multiply shapes (3, 4) and (3,)")]
-    fn test_invalid_matmul_shape_panics() {
-        let a = variable((3, 4));
-        let x = variable(3);
-        let _ = matmul(&a, &x).shape();
     }
 
     #[test]
@@ -488,24 +406,5 @@ mod tests {
         let x = variable((2, 3));
         let y = variable((3, 3));
         let _ = hstack(vec![x, y]);
-    }
-
-    #[test]
-    fn test_affine_is_affine() {
-        let x = variable(5);
-        let y = variable(5);
-        let _c = constant(2.0);
-
-        // x + y is affine
-        let z = &x + &y;
-        assert!(z.is_affine());
-
-        // 2*x is affine
-        let z = 2.0 * &x;
-        assert!(z.is_affine());
-
-        // sum(x) is affine
-        let s = sum(&x);
-        assert!(s.is_affine());
     }
 }

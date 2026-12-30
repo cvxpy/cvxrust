@@ -11,6 +11,7 @@ SPDX-License-Identifier: Apache-2.0
 //! - **Nonlinear atoms**: Operations with specific curvature (norms, quadratic forms, etc.)
 
 pub mod affine;
+pub(crate) mod arithmetic;
 pub(crate) mod broadcast;
 pub(crate) mod exponential;
 pub(crate) mod norms;
@@ -21,9 +22,10 @@ pub(crate) mod quadratic;
 
 // Re-export affine operations
 pub use affine::{
-    cumsum, cumsum_axis, diag, dot, flatten, hstack, index, index_col, matmul, promote, reshape,
-    select, slice, slice_cols, sum, sum_axis, trace, transpose, vstack,
+    cumsum, cumsum_axis, diag, flatten, hstack, index, index_col, reshape, select, slice,
+    slice_cols, sum, sum_axis, trace, transpose, vstack,
 };
+pub use arithmetic::{dot, matmul, promote};
 
 // Re-export nonlinear atoms
 pub use exponential::{entropy, exp, log};

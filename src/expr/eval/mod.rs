@@ -6,8 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 //! Evaluate expressions with [`Expr::value`] using a [`crate::Solution`] or a
 //! custom [`Evaluable`] context.
 
+use nalgebra::DMatrix;
+
 use super::{Array, Expr, ExprId, ExprKind, Shape};
-use crate::atoms::{exponential, norms, piecewise, power, quadratic};
 
 mod affine;
 mod broadcast;
@@ -18,13 +19,12 @@ mod structural;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use affine::arr_to_dense;
-use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
-pub(crate) use broadcast::broadcast_arrays;
+use crate::atoms::arithmetic::{eval_add, eval_matmul, eval_mul, eval_neg, eval_promote};
+use crate::atoms::{exponential, norms, piecewise, power, quadratic};
+use affine::{eval_cumsum, eval_sum, eval_trace};
+pub(crate) use broadcast::{broadcast_arrays, broadcast_pair};
 pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
-use structural::{
-    eval_diag, eval_hstack, eval_index, eval_promote, eval_reshape, eval_transpose, eval_vstack,
-};
+use structural::{eval_diag, eval_hstack, eval_index, eval_reshape, eval_transpose, eval_vstack};
 
 /// Evaluate a constant outside a shared analysis.
 pub(crate) fn evaluate_constant(expr: &Expr) -> Option<ConstantEvaluation> {
@@ -45,8 +45,17 @@ pub trait Evaluable {
     fn primal(&self, id: ExprId) -> Option<&Array>;
 }
 
+/// Convert an array to a dense column-major matrix.
+pub(crate) fn arr_to_dense(a: Array) -> DMatrix<f64> {
+    match a {
+        Array::Dense(m) => m,
+        Array::Scalar(v) => DMatrix::from_element(1, 1, v),
+        Array::Sparse(m) => crate::sparse::csc_to_dense(&m),
+    }
+}
+
 // A vector of length n and an n x 1 matrix have the same storage dimensions.
-fn check_shape(array: &Array, expected: &Shape) -> crate::Result<()> {
+pub(crate) fn check_shape(array: &Array, expected: &Shape) -> crate::Result<()> {
     expected.validate_rank()?;
     let dimensions = match array {
         Array::Scalar(_) => (1, 1),
