@@ -21,7 +21,7 @@ env:
 jobs:
   check:
     name: Full checks (Linux, stable)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       RUSTDOCFLAGS: -Dwarnings
@@ -56,7 +56,7 @@ jobs:
           - os: windows-latest
             platform: Windows
             rust: stable
-          - os: ubuntu-24.04
+          - os: ubuntu-latest
             platform: Linux
             rust: beta
     steps:
@@ -70,7 +70,7 @@ jobs:
 
   msrv:
     name: Check MSRV (Linux, 1.87)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
