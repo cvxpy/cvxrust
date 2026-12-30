@@ -35,6 +35,11 @@ fn model(name: &str) -> (Expr, Expr) {
 
     let x = variable(());
     let objective = match name {
+        "nested_exp" => exp(&exp(&x)),
+        "squares_exp" => sum_squares(&exp(&x)),
+        "squares_neg_exp" => sum_squares(&(-exp(&x))),
+        "ratio_exp" => quad_over_lin(&exp(&x), &constant(1.0)),
+        "ratio_neg_exp" => quad_over_lin(&(-exp(&x)), &constant(1.0)),
         "maximum" => maximum([&x + constant(1.0), -&x]),
         "power" => power(&(&x + constant(1.0)), 2.0),
         "ratio" => quad_over_lin(&(&x + constant(1.0)), &constant(2.0)),

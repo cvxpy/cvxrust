@@ -72,11 +72,12 @@ SPDX-License-Identifier: Apache-2.0
 //!
 //! ### Convex
 //! - Norms: `norm`, `norm1`, `norm2`, `norm_inf`, `norm_fro`
-//! - Element-wise: `abs`, `pos`, `neg_part`
+//! - Element-wise: `abs`, `pos`, `neg_part`, `exp`
 //! - Aggregation: `maximum`, `sum_squares`
 //! - Quadratic: `quad_form` (with PSD matrix), `quad_over_lin`
 //!
 //! ### Concave
+//! - Element-wise: `log`, `sqrt`, `entropy`
 //! - Aggregation: `minimum`
 //! - Quadratic: `quad_form` (with NSD matrix)
 //!

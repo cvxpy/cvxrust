@@ -203,6 +203,9 @@ pub fn neg_part(x: &Expr) -> Expr {
 
 /// Elementwise maximum of expressions, with broadcasting.
 ///
+/// Convex for convex arguments. The result is nonnegative if any argument
+/// is nonnegative and nonpositive if all arguments are nonpositive.
+///
 /// # Panics
 ///
 /// Panics on an empty input or incompatible shapes.
@@ -211,6 +214,9 @@ pub fn maximum(exprs: impl IntoIterator<Item = Expr>) -> Expr {
 }
 
 /// Elementwise minimum of expressions, with broadcasting.
+///
+/// Concave for concave arguments. The result is nonpositive if any argument
+/// is nonpositive and nonnegative if all arguments are nonnegative.
 ///
 /// # Panics
 ///

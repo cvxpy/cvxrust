@@ -41,6 +41,11 @@ induced_inf/-exp NONNEGATIVE CONVEX optimal 3.0000000
 induced_inf/shift NONNEGATIVE UNKNOWN rejected
 induced_inf/sqrt NONNEGATIVE UNKNOWN rejected
 induced_inf/-sqrt NONNEGATIVE UNKNOWN rejected
+nested_exp NONNEGATIVE CONVEX optimal 2.7182818 2.71827
+squares_exp NONNEGATIVE CONVEX optimal 1.0000000 2.00000
+squares_neg_exp NONNEGATIVE CONVEX optimal 1.0000000 1.99998
+ratio_exp NONNEGATIVE CONVEX optimal 1.0000000 2.00000
+ratio_neg_exp NONNEGATIVE CONVEX optimal 1.0000000 1.99998
 maximum UNKNOWN CONVEX optimal 1.0000000 1.00000
 power NONNEGATIVE CONVEX optimal 1.0000000 2.00000
 ratio NONNEGATIVE CONVEX optimal 0.5000000 1.00000

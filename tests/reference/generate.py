@@ -57,6 +57,11 @@ def cases():
             yield solve(f"{name}/{arg}", x, outer(inner), unique_dual=smooth)
 
     x = cp.Variable()
+    yield solve("nested_exp", x, cp.exp(cp.exp(x)))
+    yield solve("squares_exp", x, cp.sum_squares(cp.exp(x)))
+    yield solve("squares_neg_exp", x, cp.sum_squares(-cp.exp(x)))
+    yield solve("ratio_exp", x, cp.quad_over_lin(cp.exp(x), 1))
+    yield solve("ratio_neg_exp", x, cp.quad_over_lin(-cp.exp(x), 1))
     yield solve("maximum", x, cp.maximum(x + 1, -x))
     yield solve("power", x, cp.power(x + 1, 2))
     yield solve("ratio", x, cp.quad_over_lin(x + 1, 2))

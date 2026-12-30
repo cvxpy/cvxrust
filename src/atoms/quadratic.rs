@@ -212,6 +212,16 @@ pub fn sum_squares(x: &Expr) -> Expr {
 /// This function is jointly convex and nonincreasing in `y`. The numerator
 /// follows the rules for [`sum_squares`]. The denominator must be concave
 /// or affine, with domain `y > 0`.
+///
+/// ```
+/// use cvxrust::prelude::*;
+///
+/// let x = variable(2);
+/// let y = variable(());
+/// let loss = quad_over_lin(&exp(&x), &y);
+/// let problem = Problem::minimize(loss).subject_to([x.ge(0.0), y.le(2.0)]);
+/// assert!(problem.is_dcp());
+/// ```
 pub fn quad_over_lin(x: &Expr, y: &Expr) -> Expr {
     Expr::atom(QuadOverLin([x.clone(), y.clone()]))
 }

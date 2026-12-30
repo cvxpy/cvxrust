@@ -234,10 +234,15 @@ cvxrust enforces [Disciplined Convex Programming](https://dcp.stanford.edu/) rul
 - `concave >= convex`
 - `affine == affine`
 
-Absolute value, supported norms, and positive even powers are convex for
-affine, nonnegative convex, or nonpositive concave arguments. For example,
-`norm2(&exp(&x))` is convex. A bound such as `x.ge(0.0)` does not change
-the sign inferred for `x` during DCP analysis.
+The exponential is increasing and convex, so `exp(&exp(&x))` is convex.
+Absolute value, supported norms, positive even integer powers, and
+`sum_squares` accept affine, nonnegative convex, or nonpositive concave
+arguments. For example, both `norm2(&exp(&x))` and `sum_squares(&(-exp(&x)))`
+are convex. The same rule applies to the first argument of `quad_over_lin`.
+Its scalar denominator must be positive and concave or affine.
+
+DCP analysis uses variable sign declarations. Adding a separate constraint
+such as `x.ge(0.0)` leaves the inferred sign of `x` unchanged.
 
 Problems that violate DCP rules return `CvxError::NotDcp`.
 
