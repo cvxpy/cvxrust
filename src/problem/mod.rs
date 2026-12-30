@@ -13,6 +13,7 @@ pub(crate) mod tests;
 use std::collections::HashMap;
 
 use crate::constraints::{Constraint, ConstraintId, ConstraintKind};
+use crate::dcp::Analysis;
 use crate::error::{CvxError, Result};
 use crate::expr::eval::{evaluate_constant, sparse_reduction_input};
 use crate::expr::{Expr, ExprId, ExprKind, Shape};
@@ -196,14 +197,19 @@ impl Problem {
     ///
     /// Minimization requires a convex objective and maximization requires a
     /// concave objective. All constraints must satisfy the DCP rules.
+    /// The objective and constraints share analysis results for this call.
     /// Use [`Self::compile`] to also check shapes and the resulting numerical data.
     pub fn is_dcp(&self) -> bool {
+        self.is_dcp_with(&mut Analysis::default())
+    }
+
+    fn is_dcp_with(&self, analysis: &mut Analysis) -> bool {
         let obj_valid = match &self.objective {
-            Objective::Minimize(e) => e.is_convex(),
-            Objective::Maximize(e) => e.is_concave(),
+            Objective::Minimize(e) => analysis.curvature(e).is_convex(),
+            Objective::Maximize(e) => analysis.curvature(e).is_concave(),
         };
 
-        obj_valid && self.constraints.iter().all(|c| c.is_dcp())
+        obj_valid && self.constraints.iter().all(|c| c.is_dcp_with(analysis))
     }
 
     /// Get all variable IDs in this problem.
@@ -247,8 +253,9 @@ impl Problem {
                 check_and_collect_shapes(expr, &mut shapes)?;
             }
         }
-        if !self.is_dcp() {
-            return Err(CvxError::NotDcp(self.dcp_violation_message()));
+        let mut analysis = Analysis::default();
+        if !self.is_dcp_with(&mut analysis) {
+            return Err(CvxError::NotDcp(self.dcp_violation_message(&mut analysis)));
         }
         Ok(sorted_variables(shapes))
     }
@@ -305,28 +312,26 @@ impl Problem {
         self.compile()?.solve_with(settings)
     }
 
-    /// Get a message describing why the problem is not DCP.
-    fn dcp_violation_message(&self) -> String {
+    // Report all violations, reusing the work performed before the first failure.
+    fn dcp_violation_message(&self, analysis: &mut Analysis) -> String {
         let mut violations = Vec::new();
-
+        let curvature = analysis.curvature(self.objective.expr());
         match &self.objective {
-            Objective::Minimize(e) if !e.is_convex() => {
+            Objective::Minimize(_) if !curvature.is_convex() => {
                 violations.push(format!(
-                    "Objective has curvature {:?} but must be convex for minimization",
-                    e.curvature()
+                    "Objective has curvature {curvature:?} but must be convex for minimization"
                 ));
             }
-            Objective::Maximize(e) if !e.is_concave() => {
+            Objective::Maximize(_) if !curvature.is_concave() => {
                 violations.push(format!(
-                    "Objective has curvature {:?} but must be concave for maximization",
-                    e.curvature()
+                    "Objective has curvature {curvature:?} but must be concave for maximization"
                 ));
             }
             _ => {}
         }
 
         for (i, c) in self.constraints.iter().enumerate() {
-            if !c.is_dcp() {
+            if !c.is_dcp_with(analysis) {
                 violations.push(format!("Constraint {} is not DCP", i));
             }
         }

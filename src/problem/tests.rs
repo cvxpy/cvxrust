@@ -4,6 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 
 use super::finish_solution;
+use crate::dcp::Analysis;
 use crate::expr::ExprKind;
 use crate::prelude::*;
 use approx::assert_abs_diff_eq;
@@ -340,6 +341,70 @@ fn test_compile_rejects_non_scalar_cone_arguments() {
             ));
             assert!(matches!(problem.solve(), Err(CvxError::InvalidProblem(_))));
         }
+    }
+}
+
+#[test]
+fn problem_reuses_curvature_and_constants_within_each_check() {
+    let x = variable(2);
+    let r = norm2(&exp(&x));
+    let shared = constant(1.0) + constant(1.0);
+    let problem = Problem::minimize(r.clone()).subject_to([
+        x.ge(0.0),
+        r.le(&shared + constant(1.0)),
+        r.le(&shared + constant(2.0)),
+    ]);
+
+    for _ in 0..2 {
+        let mut analysis = Analysis::default();
+        assert!(problem.is_dcp_with(&mut analysis));
+        assert_eq!(analysis.curvature_count(r.id()), 1);
+        assert_eq!(analysis.fold_count(shared.id()), 1);
+    }
+}
+
+#[test]
+fn explicit_bounds_do_not_change_sign_inference_in_either_order() {
+    let x = variable(2);
+    let lower = x.ge(0.0);
+    let shifted = norm2(&(exp(&x) - constant(1.0))).le(3.0);
+    for constraints in [[lower.clone(), shifted.clone()], [shifted, lower]] {
+        let problem = Problem::minimize(constant(0.0)).subject_to(constraints);
+        assert!(!problem.is_dcp());
+        assert!(matches!(problem.compile(), Err(CvxError::NotDcp(_))));
+    }
+
+    let lower = x.ge(0.0);
+    let unshifted = norm2(&exp(&x)).le(3.0);
+    for constraints in [[lower.clone(), unshifted.clone()], [unshifted, lower]] {
+        let problem = Problem::minimize(constant(0.0)).subject_to(constraints);
+        assert!(problem.is_dcp());
+        problem.compile().unwrap();
+    }
+}
+
+#[test]
+fn boolean_checks_stop_early_but_diagnostics_visit_all_constraints() {
+    let x = variable(2);
+    let r = norm2(&x);
+    let first = r.ge(1.0);
+    let last = r.eq(2.0);
+    let first_id = first.expressions()[0].id();
+    let last_id = last.expressions()[0].id();
+    for objective in [r.clone(), constant(0.0)] {
+        let invalid_objective = objective.id() == r.id();
+        let problem = Problem::maximize(objective).subject_to([first.clone(), last.clone()]);
+        let mut analysis = Analysis::default();
+        assert!(!problem.is_dcp_with(&mut analysis));
+        assert_eq!(
+            analysis.curvature_count(first_id),
+            usize::from(!invalid_objective)
+        );
+        assert_eq!(analysis.curvature_count(last_id), 0);
+        problem.dcp_violation_message(&mut analysis);
+        assert_eq!(analysis.curvature_count(first_id), 1);
+        assert_eq!(analysis.curvature_count(last_id), 1);
+        assert_eq!(analysis.curvature_count(r.id()), 1);
     }
 }
 
