@@ -66,7 +66,7 @@ pub(super) fn broadcast_pair(
     ))
 }
 
-pub(super) fn broadcast_arrays(arrays: Vec<(Array, Shape)>) -> crate::Result<Vec<Array>> {
+pub(crate) fn broadcast_arrays(arrays: Vec<(Array, Shape)>) -> crate::Result<Vec<Array>> {
     let Some((_, first_shape)) = arrays.first() else {
         return Ok(Vec::new());
     };

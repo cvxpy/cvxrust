@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 //! custom [`Evaluable`] context.
 
 use super::{Array, Expr, ExprId, ExprKind, Shape};
-use crate::atoms::norms;
+use crate::atoms::{norms, piecewise};
 
 mod affine;
 mod broadcast;
@@ -21,8 +21,9 @@ pub(crate) mod tests;
 
 pub(crate) use affine::arr_to_dense;
 use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
+pub(crate) use broadcast::broadcast_arrays;
 pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
-use nonlinear::{eval_maximum, eval_minimum, eval_quad_form, eval_quad_over_lin, eval_sum_squares};
+use nonlinear::{eval_quad_form, eval_quad_over_lin, eval_sum_squares};
 use numeric::eval_elementwise;
 use structural::{
     eval_diag, eval_hstack, eval_index, eval_promote, eval_reshape, eval_transpose, eval_vstack,
@@ -257,21 +258,21 @@ impl Expr {
                 evaluate(a).map(|v| Array::Scalar(norms::eval_induced_norm(&v, *order)))
             }
             ExprKind::Abs(a) => evaluate(a).map(norms::eval_abs),
-            ExprKind::Pos(a) => evaluate(a).map(|v| eval_elementwise(v, |x| x.max(0.0))),
-            ExprKind::NegPart(a) => evaluate(a).map(|v| eval_elementwise(v, |x| (-x).max(0.0))),
+            ExprKind::Pos(a) => evaluate(a).map(piecewise::eval_pos),
+            ExprKind::NegPart(a) => evaluate(a).map(piecewise::eval_neg_part),
             ExprKind::Maximum(exprs) => {
                 let arrs: crate::Result<Vec<_>> = exprs
                     .iter()
                     .map(|e| Ok((evaluate(e)?, e.try_shape()?)))
                     .collect();
-                arrs.and_then(eval_maximum)
+                arrs.and_then(piecewise::eval_maximum)
             }
             ExprKind::Minimum(exprs) => {
                 let arrs: crate::Result<Vec<_>> = exprs
                     .iter()
                     .map(|e| Ok((evaluate(e)?, e.try_shape()?)))
                     .collect();
-                arrs.and_then(eval_minimum)
+                arrs.and_then(piecewise::eval_minimum)
             }
             ExprKind::QuadForm(x, p) => eval_quad_form(evaluate(x)?, evaluate(p)?),
             ExprKind::SumSquares(a) => evaluate(a).map(|v| Array::Scalar(eval_sum_squares(&v))),

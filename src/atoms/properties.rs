@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 //! constant, or factors a matrix. Each query follows only its own inputs.
 
 use super::norms;
+use super::piecewise;
 use crate::dcp::{
     Curvature, Request, Sign, composition::Composition, curvature::CurvatureRule,
     monotonicity::Monotonicity, sign::SignRule,
@@ -72,38 +73,10 @@ impl ExprKind {
             },
             Norm1(x) | Norm2(x) | NormInf(x) | InducedNorm(x, _) => norms::norm_properties(x),
             Abs(x) => norms::abs_properties(x),
-            Pos(x) => Properties {
-                shape: ShapeRule::Same(x),
-                sign: OutputSign::Known(Sign::Nonnegative),
-                curvature: Request::Operands(CurvatureRule::Compose(
-                    Composition::Convex,
-                    Monotonicity::INCREASING,
-                )),
-            },
-            NegPart(x) => Properties {
-                shape: ShapeRule::Same(x),
-                sign: OutputSign::Known(Sign::Nonnegative),
-                curvature: Request::Operands(CurvatureRule::Compose(
-                    Composition::Convex,
-                    Monotonicity::DECREASING,
-                )),
-            },
-            Maximum(xs) => Properties {
-                shape: ShapeRule::Elementwise(xs),
-                sign: OutputSign::Operands(SignRule::Maximum),
-                curvature: Request::Operands(CurvatureRule::Compose(
-                    Composition::Convex,
-                    Monotonicity::INCREASING,
-                )),
-            },
-            Minimum(xs) => Properties {
-                shape: ShapeRule::Elementwise(xs),
-                sign: OutputSign::Operands(SignRule::Minimum),
-                curvature: Request::Operands(CurvatureRule::Compose(
-                    Composition::Concave,
-                    Monotonicity::INCREASING,
-                )),
-            },
+            Pos(x) => piecewise::pos_properties(x),
+            NegPart(x) => piecewise::neg_part_properties(x),
+            Maximum(xs) => piecewise::maximum_properties(xs),
+            Minimum(xs) => piecewise::minimum_properties(xs),
             Exp(x) => Properties {
                 shape: ShapeRule::Same(x),
                 sign: OutputSign::Known(Sign::Nonnegative),
