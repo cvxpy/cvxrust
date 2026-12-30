@@ -3,10 +3,7 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Comprehensive solve tests for all atoms.
-//!
-//! Pattern inspired by CVXPY's test_constant_atoms.py:
-//! Define test cases as data, then run them programmatically.
+//! Optimal values, infeasibility and unboundedness for atom models.
 
 use super::TOL;
 use cvxrust::prelude::*;
@@ -266,9 +263,8 @@ fn unbounded_test_cases() -> Vec<(&'static str, Problem)> {
     ]
 }
 
-#[test]
-fn test_minimize_atoms() {
-    for case in minimize_test_cases() {
+fn check_optima(cases: Vec<TestCase>) {
+    for case in cases {
         let (prob, expected) = (case.build)();
 
         assert!(prob.is_dcp(), "Problem '{}' should be DCP", case.name);
@@ -304,40 +300,13 @@ fn test_minimize_atoms() {
 }
 
 #[test]
+fn test_minimize_atoms() {
+    check_optima(minimize_test_cases());
+}
+
+#[test]
 fn test_maximize_atoms() {
-    for case in maximize_test_cases() {
-        let (prob, expected) = (case.build)();
-
-        assert!(prob.is_dcp(), "Problem '{}' should be DCP", case.name);
-
-        let result = prob.solve();
-        assert!(
-            result.is_ok(),
-            "Problem '{}' should solve: {:?}",
-            case.name,
-            result.err()
-        );
-
-        let solution = result.unwrap();
-        assert_eq!(
-            solution.status,
-            SolveStatus::Optimal,
-            "Problem '{}' should be optimal, got {:?}",
-            case.name,
-            solution.status
-        );
-
-        let value = solution.value.expect("should have value");
-        let rel_err = (value - expected).abs() / (1.0 + expected.abs());
-        assert!(
-            rel_err < TOL,
-            "Problem '{}': expected {}, got {} (rel_err={})",
-            case.name,
-            expected,
-            value,
-            rel_err
-        );
-    }
+    check_optima(maximize_test_cases());
 }
 
 #[test]

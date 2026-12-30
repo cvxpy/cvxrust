@@ -3,17 +3,24 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Convex compositions with an exponential argument.
+//! Convex compositions, their domains and bound multipliers.
 
-use approx::assert_abs_diff_eq;
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use cvxrust::Cone;
 use cvxrust::prelude::*;
 
-use super::assert_infeasible;
+use super::{TOL, assert_infeasible};
+
+fn assert_convex_scalar(f: &Expr, sign: Sign) {
+    assert_eq!(f.shape(), Shape::scalar());
+    assert_eq!(f.sign(), sign);
+    assert_eq!(f.curvature(), Curvature::Convex);
+}
 
 // For each f, the minimum over x >= 0 occurs at 0. The lower bound dual is
 // f'(0), and the dual of the epigraph constraint is 1.
 fn check_minimum(x: &Expr, f: &Expr, value: f64, slope: f64) -> Result<()> {
+    assert_convex_scalar(f, Sign::Nonnegative);
     let t = variable(());
     let lower = x.ge(0.0);
     let direct = Problem::minimize(f.clone()).subject_to([lower.clone()]);
@@ -35,7 +42,7 @@ fn check_minimum(x: &Expr, f: &Expr, value: f64, slope: f64) -> Result<()> {
             assert_eq!(rows.len(), 1);
             assert_abs_diff_eq!(dual, rows[0]);
             let expected = if i == 0 { slope } else { 1.0 };
-            assert_abs_diff_eq!(dual, expected, epsilon = 5e-4);
+            assert_relative_eq!(dual, expected, epsilon = TOL, max_relative = TOL);
         }
     }
 
@@ -43,6 +50,48 @@ fn check_minimum(x: &Expr, f: &Expr, value: f64, slope: f64) -> Result<()> {
     assert!(!reversed.is_dcp());
     assert!(matches!(reversed.compile(), Err(CvxError::NotDcp(_))));
     Ok(())
+}
+
+#[test]
+fn shifted_objectives_have_bound_duals_equal_to_their_slopes() -> Result<()> {
+    let x = variable(());
+    let shifted = &x + constant(1.0);
+    let lower = x.ge(0.0);
+    // Each function is increasing on its feasible interval, starting at x = 0.
+    for (f, sign, minimum, slope) in [
+        (maximum([shifted.clone(), -&x]), Sign::Unknown, 1.0, 1.0),
+        (power(&shifted, 2.0), Sign::Nonnegative, 1.0, 2.0),
+        (
+            quad_over_lin(&shifted, &constant(2.0)),
+            Sign::Nonnegative,
+            0.5,
+            1.0,
+        ),
+        (-log(&(constant(1.0) - &x)), Sign::Unknown, 0.0, 1.0),
+    ] {
+        assert_convex_scalar(&f, sign);
+        let problem = Problem::minimize(f.clone()).subject_to([lower.clone()]);
+        assert!(problem.is_dcp());
+        let solution = problem.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), minimum, epsilon = 1e-6);
+        assert_abs_diff_eq!(f.value(&solution)?.as_scalar()?, minimum, epsilon = 1e-6);
+        assert_relative_eq!(
+            lower.dual_value(&solution)?.as_scalar()?,
+            slope,
+            epsilon = TOL,
+            max_relative = TOL
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_convex_objective_can_have_an_infeasible_log_domain() {
+    let x = variable(());
+    let f = -log(&(constant(-1.0) - &x));
+    assert_convex_scalar(&f, Sign::Unknown);
+    assert_infeasible(Problem::minimize(f).subject_to([x.ge(0.0)]));
 }
 
 #[test]

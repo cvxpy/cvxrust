@@ -14,12 +14,29 @@ use super::{TOL, assert_infeasible};
 
 const VALUE_TOL: f64 = 1e-6;
 
-fn check_compositions(x: &Expr, outer: fn(&Expr) -> Expr, at_ones: f64) -> Result<()> {
+fn check_compositions(
+    x: &Expr,
+    outer: fn(&Expr) -> Expr,
+    at_ones: f64,
+    exp_dual: Option<f64>,
+) -> Result<()> {
+    let lower = x.ge(0.0);
+    let compose = |input: &Expr| {
+        let expr = outer(input);
+        assert_eq!(expr.shape(), Shape::scalar());
+        assert_eq!(expr.sign(), Sign::Nonnegative);
+        expr
+    };
+
     // At x = 0 the affine case attains zero and both exponentials have magnitude one.
-    for (input, expected) in [(x.clone(), 0.0), (exp(x), at_ones), (-exp(x), at_ones)] {
-        let expr = outer(&input);
+    for (input, expected, multiplier) in [
+        (x.clone(), 0.0, None),
+        (exp(x), at_ones, exp_dual),
+        (-exp(x), at_ones, exp_dual),
+    ] {
+        let expr = compose(&input);
         assert_eq!(expr.curvature(), Curvature::Convex, "{expr:?} on {input:?}");
-        let problem = Problem::minimize(expr.clone()).subject_to([x.ge(0.0)]);
+        let problem = Problem::minimize(expr.clone()).subject_to([lower.clone()]);
         assert!(problem.is_dcp());
         let solution = problem.compile()?.solve()?;
         assert_eq!(
@@ -33,35 +50,52 @@ fn check_compositions(x: &Expr, outer: fn(&Expr) -> Expr, at_ones: f64) -> Resul
             expected,
             epsilon = VALUE_TOL
         );
+        if let Some(expected_dual) = multiplier {
+            let dual = lower.dual_value(&solution)?;
+            let shape = x.shape();
+            assert_eq!(dual.size(), shape.size());
+            for col in 0..shape.cols() {
+                for row in 0..shape.rows() {
+                    assert_abs_diff_eq!(dual[(row, col)], expected_dual, epsilon = TOL);
+                }
+            }
+        }
     }
 
     for input in [exp(x) - constant(1.0), sqrt(x), -sqrt(x)] {
-        let expr = outer(&input);
+        let expr = compose(&input);
         assert_eq!(
             expr.curvature(),
             Curvature::Unknown,
             "{expr:?} on {input:?}"
         );
-        let problem = Problem::minimize(expr);
-        assert!(!problem.is_dcp());
-        assert!(matches!(problem.compile(), Err(CvxError::NotDcp(_))));
+        for problem in [
+            Problem::minimize(expr.clone()),
+            Problem::minimize(expr).subject_to([lower.clone()]),
+        ] {
+            assert!(!problem.is_dcp());
+            assert!(matches!(problem.compile(), Err(CvxError::NotDcp(_))));
+        }
     }
     Ok(())
 }
 
 #[test]
 fn absolute_value_and_norms_use_the_argument_sign() -> Result<()> {
-    check_compositions(&variable(()), abs, 1.0)?;
+    // At a smooth minimum the lower bound dual is the gradient at zero.
+    // Ties in a maximum can give several valid multipliers.
+    check_compositions(&variable(()), abs, 1.0, Some(1.0))?;
 
     let x = variable(2);
-    check_compositions(&x, norm1, 2.0)?;
-    check_compositions(&x, norm2, SQRT_2)?;
-    check_compositions(&x, norm_inf, 1.0)?;
+    check_compositions(&x, norm1, 2.0, Some(1.0))?;
+    check_compositions(&x, norm2, SQRT_2, Some(FRAC_1_SQRT_2))?;
+    check_compositions(&x, norm_inf, 1.0, None)?;
 
     let matrix = variable((2, 3));
-    check_compositions(&matrix, norm_fro, 6.0_f64.sqrt())?;
-    check_compositions(&matrix, |m| norm(m, 1.0), 2.0)?;
-    check_compositions(&matrix, |m| norm(m, f64::INFINITY), 3.0)
+    let fro = 6.0_f64.sqrt();
+    check_compositions(&matrix, norm_fro, fro, Some(1.0 / fro))?;
+    check_compositions(&matrix, |m| norm(m, 1.0), 2.0, None)?;
+    check_compositions(&matrix, |m| norm(m, f64::INFINITY), 3.0, None)
 }
 
 #[test]
