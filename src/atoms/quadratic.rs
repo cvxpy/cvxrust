@@ -92,10 +92,6 @@ impl Atom for SumSquares {
         Some(&self.0)
     }
 
-    fn requires_affine(&self, _: usize) -> bool {
-        true
-    }
-
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         Ok(Array::Scalar(eval_sum_squares(&value(&self.0)?.value)).into())
     }
@@ -134,14 +130,6 @@ impl Atom for QuadOverLin {
 
     fn sparse_input(&self) -> Option<&Expr> {
         Some(&self.0[0])
-    }
-
-    fn decisive(&self, input: Curvature) -> bool {
-        !input.is_affine()
-    }
-
-    fn requires_affine(&self, index: usize) -> bool {
-        index == 0
     }
 
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
@@ -212,26 +200,18 @@ pub fn quad_form(x: &Expr, p: &Expr) -> Expr {
 
 /// Sum of squares of all entries.
 ///
-/// For vectors, this is `x^T x = ||x||_2^2`; for matrices, it is `||x||_F^2`.
-///
-/// Properties:
-/// - Curvature: Convex
-/// - Sign: Non-negative
-/// - Monotonicity: Increasing for `x >= 0`, decreasing for `x <= 0`
-///
-/// For affine vectors, this is equivalent to `quad_form(x, I)` with identity `I`.
+/// For vectors this is `x^T x = ||x||_2^2`. For matrices it is `||x||_F^2`.
+/// The result is nonnegative and convex when `x` is affine, nonnegative
+/// and convex, or nonpositive and concave.
 pub fn sum_squares(x: &Expr) -> Expr {
     Expr::atom(SumSquares(x.clone()))
 }
 
-/// Sum of squares of all entries of `x`, divided by scalar `y`.
+/// Sum of squares of all entries of `x`, divided by a positive scalar `y`.
 ///
-/// Properties:
-/// - Curvature: Convex (when x is affine and y is concave and positive)
-/// - Sign: Non-negative
-/// - Domain: `y > 0`
-///
-/// This is a perspective function and is jointly convex in (x, y).
+/// This function is jointly convex and nonincreasing in `y`. The numerator
+/// follows the rules for [`sum_squares`]. The denominator must be concave
+/// or affine, with domain `y > 0`.
 pub fn quad_over_lin(x: &Expr, y: &Expr) -> Expr {
     Expr::atom(QuadOverLin([x.clone(), y.clone()]))
 }

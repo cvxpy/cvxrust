@@ -321,7 +321,11 @@ fn composition_respects_each_argument_direction() {
         maximum([x.clone(), convex.clone()]),
         norm_inf(&convex),
         norm_inf(&(-&convex)),
+        sum_squares(&convex),
+        sum_squares(&(-&convex)),
         quad_over_lin(&x, &concave),
+        quad_over_lin(&convex, &concave),
+        quad_over_lin(&(-&convex), &concave),
     ] {
         assert_eq!(expr.curvature(), Curvature::Convex, "{expr:?}");
     }
@@ -337,22 +341,26 @@ fn composition_respects_each_argument_direction() {
         log(&convex),
         norm_inf(&concave),
         norm_inf(&(&convex - constant(1.0))),
+        entropy(&convex),
         quad_over_lin(&x, &convex),
+        quad_over_lin(&convex, &convex),
     ] {
         assert_eq!(expr.curvature(), Curvature::Unknown, "{expr:?}");
     }
 }
 
 #[test]
-fn affine_input_requirements_survive_signed_composition() {
+fn squares_reject_unknown_signs_and_wrong_curvatures() {
     let x = variable(());
-    let positive = exp(&x);
-    for expr in [
-        sum_squares(&positive),
-        quad_over_lin(&positive, &constant(1.0)),
-        entropy(&positive),
-    ] {
-        assert_eq!(expr.curvature(), Curvature::Unknown, "{expr:?}");
+    let shifted = exp(&x) - constant(1.0);
+    for input in [&shifted, &(-&shifted), &sqrt(&x), &(-sqrt(&x))] {
+        for expr in [sum_squares(input), quad_over_lin(input, &constant(1.0))] {
+            assert_eq!(expr.curvature(), Curvature::Unknown, "{expr:?}");
+            assert!(matches!(
+                Problem::minimize(expr).compile(),
+                Err(CvxError::NotDcp(_))
+            ));
+        }
     }
 }
 

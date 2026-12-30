@@ -58,3 +58,48 @@ fn exponential_preserves_inner_domain() {
     let x = variable(());
     assert_infeasible(Problem::minimize(exp(&power(&x, -1.0))).subject_to([x.eq(-1.0)]));
 }
+
+#[test]
+fn squares_and_ratios_accept_both_exponential_signs() -> Result<()> {
+    let x = variable(());
+    for input in [exp(&x), -exp(&x)] {
+        check_minimum(&x, &sum_squares(&input), 1.0, 2.0)?;
+        check_minimum(&x, &quad_over_lin(&input, &constant(1.0)), 1.0, 2.0)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn vector_square_epigraphs_use_second_order_cones() -> Result<()> {
+    let x = variable(2);
+    let t = variable(());
+    let input = -exp(&x);
+    for (f, expected) in [
+        (sum_squares(&input), 2.0),
+        (quad_over_lin(&input, &constant(4.0)), 0.5),
+    ] {
+        let compiled = Problem::minimize(t.clone())
+            .subject_to([x.ge(0.0), f.le(&t)])
+            .compile()?;
+        assert!(compiled.cones().contains(&Cone::SecondOrder(4)));
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(t.value(&solution)?.as_scalar()?, expected, epsilon = 1e-6);
+    }
+    Ok(())
+}
+
+#[test]
+fn quadratic_ratio_enforces_a_positive_concave_denominator() -> Result<()> {
+    let x = variable(());
+    let numerator = exp(&x);
+    let denominator = constant(2.0) - power(&x, 2.0);
+    // exp(2 x) / (2 - x^2) is increasing on 0 <= x < sqrt(2).
+    check_minimum(&x, &quad_over_lin(&numerator, &denominator), 0.5, 1.0)?;
+
+    for bound in [0.0, -1.0] {
+        let ratio = quad_over_lin(&numerator, &constant(bound));
+        assert_infeasible(Problem::minimize(ratio).subject_to([x.ge(0.0)]));
+    }
+    Ok(())
+}

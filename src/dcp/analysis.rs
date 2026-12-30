@@ -237,7 +237,7 @@ mod tests {
         let later = exp(&x);
         for expr in [
             maximum([log(&x), later.clone()]),
-            quad_over_lin(&abs(&x), &later),
+            quad_over_lin(&(&x * &x), &later),
         ] {
             let mut analysis = Analysis::default();
             assert_eq!(analysis.curvature(&expr), Curvature::Unknown);

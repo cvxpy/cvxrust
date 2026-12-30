@@ -88,15 +88,17 @@ impl Canonicalize for atoms::QuadForm {
 
 impl Canonicalize for atoms::SumSquares {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
+        // Test the original input before a nonlinear atom is replaced by
+        // its affine bound. Only affine inputs give native QP objectives.
+        let use_quadratic = for_objective && self.0.is_affine();
         let cx = ctx.canonicalize_expr(&self.0, false).as_linear().flatten();
-        ctx.canonicalize_sum_squares_lin(&cx, for_objective)
+        ctx.canonicalize_sum_squares_lin(&cx, use_quadratic)
     }
 }
 
 impl Canonicalize for atoms::QuadOverLin {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
         let [x, y] = &self.0;
-        // ||x||_2^2 / y: introduce t with ||[2 x; t - y]||_2 <= t + y.
         let cx = ctx.canonicalize_expr(x, false).as_linear().flatten();
         let cy = ctx.canonicalize_expr(y, false).as_linear().clone();
         // The closed cone admits x = 0 at y = 0, even when y can never be positive.
@@ -110,20 +112,13 @@ impl Canonicalize for atoms::QuadOverLin {
                 a: LinExpr::scalar(1.0),
             });
         }
-        let (_, t) = ctx.new_nonneg_aux_var(Shape::scalar());
-
-        let soc_t = t.add(&cy);
-        let soc_x = t.add(&cy.neg()).vstack(&cx.scale(2.0));
-        ctx.constraints
-            .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
-
-        CanonExpr::Linear(t)
+        ctx.squared_norm_epigraph(&cx, &cy)
     }
 }
 
 impl CanonContext<'_> {
-    fn canonicalize_sum_squares_lin(&mut self, x: &LinExpr, for_objective: bool) -> CanonExpr {
-        if for_objective {
+    fn canonicalize_sum_squares_lin(&mut self, x: &LinExpr, use_quadratic: bool) -> CanonExpr {
+        if use_quadratic {
             // ||A x + c||_2^2 = x^T A^T A x + 2 c^T A x + ||c||_2^2.
             let vars = x.variables();
             let c = &x.constant;
@@ -156,10 +151,16 @@ impl CanonContext<'_> {
             });
         }
 
+        self.squared_norm_epigraph(x, &LinExpr::scalar(1.0))
+    }
+
+    // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2. An upper
+    // bound on a nonnegative convex input or a lower bound on a
+    // nonpositive concave input can only increase the squared norm.
+    fn squared_norm_epigraph(&mut self, x: &LinExpr, y: &LinExpr) -> CanonExpr {
         let (_, t) = self.new_nonneg_aux_var(Shape::scalar());
-        let one = LinExpr::scalar(1.0);
-        let soc_t = t.add(&one);
-        let soc_x = t.add(&one.neg()).vstack(&x.scale(2.0));
+        let soc_t = t.add(y);
+        let soc_x = t.add(&y.neg()).vstack(&x.scale(2.0));
         self.constraints
             .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
 
@@ -176,6 +177,18 @@ mod tests {
     use crate::sparse::{csc_to_dense, dense_to_csc};
     use approx::assert_abs_diff_eq;
     use nalgebra::{DMatrix, DVector};
+
+    #[test]
+    fn signed_nonlinear_square_objectives_use_a_cone() {
+        let x = variable(2);
+        for input in [exp(&x), -exp(&x)] {
+            let result = canonicalize(&sum_squares(&input), true, &mut VariableDomains::default());
+            assert!(matches!(result.expr, super::CanonExpr::Linear(_)));
+            assert!(result.constraints.iter().any(
+                |cone| matches!(cone, ConeConstraint::SecondOrder { x, .. } if x.size() == 3)
+            ));
+        }
+    }
 
     fn diagonal(values: &[f64]) -> DMatrix<f64> {
         DMatrix::from_diagonal(&DVector::from_column_slice(values))
