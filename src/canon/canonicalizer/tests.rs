@@ -675,7 +675,7 @@ fn test_canonicalize_hstack_mismatched_rows_direct_expr_panics() {
 #[should_panic(expected = "maximum requires at least one expression")]
 fn test_canonicalize_maximum_empty_direct_expr_panics() {
     let _ = canonicalize(
-        &Expr::new(ExprKind::Maximum(Vec::new())),
+        &Expr::atom(crate::atoms::Maximum(Vec::new())),
         false,
         &mut VariableDomains::default(),
     );
@@ -685,7 +685,7 @@ fn test_canonicalize_maximum_empty_direct_expr_panics() {
 fn test_canonicalize_maximum_direct_expr_broadcasts_scalar_to_vector() {
     let x = variable(3);
     let y = variable(());
-    let expr = Expr::new(ExprKind::Maximum(vec![x, y]));
+    let expr = Expr::atom(crate::atoms::Maximum(vec![x, y]));
     let result = canonicalize(&expr, false, &mut VariableDomains::default());
 
     assert_eq!(result.expr.as_linear().shape, Shape::vector(3));
@@ -696,7 +696,7 @@ fn test_canonicalize_maximum_direct_expr_broadcasts_scalar_to_vector() {
 fn test_canonicalize_maximum_direct_expr_incompatible_shapes_panics() {
     let x = variable(2);
     let y = variable(3);
-    let expr = Expr::new(ExprKind::Maximum(vec![x, y]));
+    let expr = Expr::atom(crate::atoms::Maximum(vec![x, y]));
     let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 
@@ -704,7 +704,7 @@ fn test_canonicalize_maximum_direct_expr_incompatible_shapes_panics() {
 #[should_panic(expected = "minimum requires at least one expression")]
 fn test_canonicalize_minimum_empty_direct_expr_panics() {
     let _ = canonicalize(
-        &Expr::new(ExprKind::Minimum(Vec::new())),
+        &Expr::atom(crate::atoms::Minimum(Vec::new())),
         false,
         &mut VariableDomains::default(),
     );
@@ -714,7 +714,7 @@ fn test_canonicalize_minimum_empty_direct_expr_panics() {
 fn test_canonicalize_minimum_direct_expr_broadcasts_scalar_to_vector() {
     let x = variable(3);
     let y = variable(());
-    let expr = Expr::new(ExprKind::Minimum(vec![x, y]));
+    let expr = Expr::atom(crate::atoms::Minimum(vec![x, y]));
     let result = canonicalize(&expr, false, &mut VariableDomains::default());
 
     assert_eq!(result.expr.as_linear().shape, Shape::vector(3));
@@ -725,7 +725,7 @@ fn test_canonicalize_minimum_direct_expr_broadcasts_scalar_to_vector() {
 fn test_canonicalize_minimum_direct_expr_incompatible_shapes_panics() {
     let x = variable(2);
     let y = variable(3);
-    let expr = Expr::new(ExprKind::Minimum(vec![x, y]));
+    let expr = Expr::atom(crate::atoms::Minimum(vec![x, y]));
     let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 

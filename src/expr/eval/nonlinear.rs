@@ -5,54 +5,12 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Numerical evaluation of nonlinear atoms.
 
-use super::broadcast::broadcast_arrays;
 use super::numeric::{ScaledSquares, scaled_squares};
 use super::{Array, arr_to_dense};
-use crate::expr::Shape;
 
 pub(super) fn eval_sum_squares(a: &Array) -> f64 {
     let squares = scaled_squares(a);
     squares.sum * squares.scale * squares.scale
-}
-
-pub(super) fn eval_maximum(arrays: Vec<(Array, Shape)>) -> crate::Result<Array> {
-    if arrays.is_empty() {
-        return Err(crate::CvxError::InvalidProblem(
-            "maximum of empty list".into(),
-        ));
-    }
-    let mut iter = broadcast_arrays(arrays)?.into_iter();
-    let first = arr_to_dense(iter.next().unwrap());
-    let result = iter.try_fold(first, |acc, a| {
-        let m = arr_to_dense(a);
-        if acc.nrows() != m.nrows() || acc.ncols() != m.ncols() {
-            return Err(crate::CvxError::InvalidProblem(
-                "Shape mismatch in maximum".into(),
-            ));
-        }
-        Ok(acc.zip_map(&m, f64::max))
-    })?;
-    Ok(Array::Dense(result))
-}
-
-pub(super) fn eval_minimum(arrays: Vec<(Array, Shape)>) -> crate::Result<Array> {
-    if arrays.is_empty() {
-        return Err(crate::CvxError::InvalidProblem(
-            "minimum of empty list".into(),
-        ));
-    }
-    let mut iter = broadcast_arrays(arrays)?.into_iter();
-    let first = arr_to_dense(iter.next().unwrap());
-    let result = iter.try_fold(first, |acc, a| {
-        let m = arr_to_dense(a);
-        if acc.nrows() != m.nrows() || acc.ncols() != m.ncols() {
-            return Err(crate::CvxError::InvalidProblem(
-                "Shape mismatch in minimum".into(),
-            ));
-        }
-        Ok(acc.zip_map(&m, f64::min))
-    })?;
-    Ok(Array::Dense(result))
 }
 
 pub(super) fn eval_quad_form(x: Array, p: Array) -> crate::Result<Array> {

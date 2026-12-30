@@ -41,8 +41,8 @@ fn direct_elementwise(a: &Expr, b: &Expr) -> [Expr; 4] {
     [
         Expr::new(ExprKind::Add(a.clone(), b.clone())),
         Expr::new(ExprKind::Mul(a.clone(), b.clone())),
-        Expr::new(ExprKind::Maximum(vec![a.clone(), b.clone()])),
-        Expr::new(ExprKind::Minimum(vec![a, b])),
+        Expr::atom(crate::atoms::Maximum(vec![a.clone(), b.clone()])),
+        Expr::atom(crate::atoms::Minimum(vec![a, b])),
     ]
 }
 
@@ -105,40 +105,6 @@ fn test_eval_direct_elementwise_matrix_broadcasts() {
     ] {
         assert_direct_elementwise_values(a, b, expanded_a, expanded_b, &ctx);
         assert_direct_elementwise_values(b, a, expanded_b, expanded_a, &ctx);
-    }
-}
-
-#[test]
-fn test_eval_direct_extrema_broadcast_multiple_and_nested_arguments() {
-    let ctx = TestCtx(HashMap::new());
-    let scalar = constant(3.0);
-    let row = constant(nalgebra::DMatrix::from_vec(1, 3, vec![1.0, 3.0, 5.0]));
-    let col = constant(nalgebra::DMatrix::from_vec(2, 1, vec![2.0, 4.0]));
-    let args = vec![scalar.clone(), row.clone(), col.clone()];
-    for (direct, nested, expected) in [
-        (
-            Expr::new(ExprKind::Maximum(args.clone())),
-            Expr::new(ExprKind::Maximum(vec![
-                Expr::new(ExprKind::Maximum(vec![scalar.clone(), row.clone()])),
-                col.clone(),
-            ])),
-            vec![3.0, 4.0, 3.0, 4.0, 5.0, 5.0],
-        ),
-        (
-            Expr::new(ExprKind::Minimum(args)),
-            Expr::new(ExprKind::Minimum(vec![
-                Expr::new(ExprKind::Minimum(vec![scalar, row])),
-                col,
-            ])),
-            vec![1.0, 1.0, 2.0, 3.0, 2.0, 3.0],
-        ),
-    ] {
-        let expected = DMatrix::from_vec(2, 3, expected);
-        for expression in [direct, nested] {
-            let actual = arr_to_dense(expression.value(&ctx).unwrap());
-            assert_eq!(actual.shape(), expected.shape());
-            assert!((actual - &expected).norm() < 1e-12);
-        }
     }
 }
 

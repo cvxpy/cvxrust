@@ -42,3 +42,27 @@ impl Canonicalize for atoms::Abs {
         ctx.canonicalize_abs(&self.0)
     }
 }
+
+impl Canonicalize for atoms::Pos {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_pos(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::NegPart {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_neg_part(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::Maximum {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_maximum(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::Minimum {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_minimum(&self.0)
+    }
+}

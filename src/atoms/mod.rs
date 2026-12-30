@@ -15,6 +15,7 @@ mod atom;
 pub(crate) mod broadcast;
 pub mod nonlinear;
 pub(crate) mod norms;
+pub(crate) mod piecewise;
 pub(crate) use atom::{Atom, ShapeRule};
 
 // Re-export affine operations
@@ -24,10 +25,10 @@ pub use affine::{
 };
 
 // Re-export nonlinear atoms
-pub use nonlinear::{
-    entropy, exp, log, maximum, minimum, neg_part, pos, power, quad_form, quad_over_lin, sqrt,
-    sum_squares,
-};
+pub use nonlinear::{entropy, exp, log, power, quad_form, quad_over_lin, sqrt, sum_squares};
 pub use norms::{abs, norm, norm_fro, norm_inf, norm1, norm2};
+pub use piecewise::{maximum, minimum, neg_part, pos};
 
 pub(crate) use norms::{Abs, MatrixNorm, Norm1, Norm2, NormInf};
+
+pub(crate) use piecewise::{Maximum, Minimum, NegPart, Pos};

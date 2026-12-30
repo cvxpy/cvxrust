@@ -143,10 +143,7 @@ impl Analysis {
                         });
                         match expr.kind() {
                             ExprKind::Atom(atom) => pending.push(atom.args()),
-                            ExprKind::VStack(args)
-                            | ExprKind::HStack(args)
-                            | ExprKind::Maximum(args)
-                            | ExprKind::Minimum(args) => pending.push(args),
+                            ExprKind::VStack(args) | ExprKind::HStack(args) => pending.push(args),
                             kind => kind
                                 .for_each_child_rev(|child| pending.push(slice::from_ref(child))),
                         }

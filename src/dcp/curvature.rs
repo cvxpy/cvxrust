@@ -170,9 +170,7 @@ impl<'a> CurvatureRule<'a> {
             Atom(atom) => Self::Atom(atom.as_ref()),
             Exp(_) | SumSquares(_) => Self::AffineInput(Curvature::Convex),
             Entropy(_) => Self::AffineInput(Curvature::Concave),
-            Pos(_) | Maximum(_) => Self::Compose(Composition::Convex, Monotonicity::INCREASING),
-            NegPart(_) => Self::Compose(Composition::Convex, Monotonicity::DECREASING),
-            Log(_) | Minimum(_) => Self::Compose(Composition::Concave, Monotonicity::INCREASING),
+            Log(_) => Self::Compose(Composition::Concave, Monotonicity::INCREASING),
             QuadForm(x, p) => Self::QuadForm(x, p),
             QuadOverLin(..) => Self::QuadOverLin,
             Power(x, p) => match PowerKind::classify(*p) {

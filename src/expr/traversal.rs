@@ -43,8 +43,6 @@ impl ExprKind {
             | ExprKind::Index(a, _)
             | ExprKind::Transpose(a)
             | ExprKind::Trace(a)
-            | ExprKind::Pos(a)
-            | ExprKind::NegPart(a)
             | ExprKind::SumSquares(a)
             | ExprKind::Exp(a)
             | ExprKind::Log(a)
@@ -54,10 +52,7 @@ impl ExprKind {
             | ExprKind::Diag(a) => {
                 visit(a);
             }
-            ExprKind::VStack(exprs)
-            | ExprKind::HStack(exprs)
-            | ExprKind::Maximum(exprs)
-            | ExprKind::Minimum(exprs) => {
+            ExprKind::VStack(exprs) | ExprKind::HStack(exprs) => {
                 for e in exprs.iter().rev() {
                     visit(e);
                 }
@@ -95,7 +90,7 @@ mod tests {
         let x_id = x.id();
         let y_id = y.id();
         let shared = &y + &x;
-        let expr = Expr::new(ExprKind::Maximum(vec![
+        let expr = Expr::atom(crate::atoms::Maximum(vec![
             shared.clone(),
             -x.with_variable_data(|v| v.nonneg = true),
             constant(0.0),

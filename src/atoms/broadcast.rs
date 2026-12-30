@@ -124,8 +124,8 @@ mod tests {
         ] {
             for args in [vec![x.clone(), scalar.clone()], vec![scalar, x.clone()]] {
                 for (expr, minimize, expected) in [
-                    (Expr::new(ExprKind::Maximum(args.clone())), true, 4.0),
-                    (Expr::new(ExprKind::Minimum(args)), false, -1.0),
+                    (Expr::atom(crate::atoms::Maximum(args.clone())), true, 4.0),
+                    (Expr::atom(crate::atoms::Minimum(args)), false, -1.0),
                 ] {
                     assert_eq!(expr.shape(), Shape::vector(2));
                     let problem = if minimize {
@@ -158,11 +158,11 @@ mod tests {
         ];
         for (problem, expected) in [
             (
-                Problem::minimize(sum(&Expr::new(ExprKind::Maximum(args.clone())))),
+                Problem::minimize(sum(&Expr::atom(crate::atoms::Maximum(args.clone())))),
                 10.0,
             ),
             (
-                Problem::maximize(sum(&Expr::new(ExprKind::Minimum(args)))),
+                Problem::maximize(sum(&Expr::atom(crate::atoms::Minimum(args)))),
                 -7.0,
             ),
         ] {

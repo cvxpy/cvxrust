@@ -139,14 +139,6 @@ pub(crate) enum ExprKind {
     MatMul(Expr, Expr),
 
     // Nonlinear atoms
-    /// Positive part: `max(x, 0)` (elementwise).
-    Pos(Expr),
-    /// Negative part: `max(-x, 0)` (elementwise).
-    NegPart(Expr),
-    /// Maximum of expressions.
-    Maximum(Vec<Expr>),
-    /// Minimum of expressions.
-    Minimum(Vec<Expr>),
     /// Quadratic form: `x^T P x`.
     QuadForm(Expr, Expr),
     /// Sum of squares of all entries.
@@ -195,10 +187,6 @@ impl fmt::Debug for Expr {
             Trace(a) => node.field("trace", &a.id()),
             MatMul(a, b) => node.field("matmul", &(a.id(), b.id())),
             Atom(atom) => node.field(atom.name(), &ids(atom.args())),
-            Pos(a) => node.field("pos", &a.id()),
-            NegPart(a) => node.field("neg_part", &a.id()),
-            Maximum(args) => node.field("maximum", &ids(args)),
-            Minimum(args) => node.field("minimum", &ids(args)),
             QuadForm(x, p) => node.field("quad_form", &(x.id(), p.id())),
             SumSquares(a) => node.field("sum_squares", &a.id()),
             QuadOverLin(x, y) => node.field("quad_over_lin", &(x.id(), y.id())),
@@ -345,12 +333,10 @@ impl Expr {
                     }),
                     ExprKind::VStack(xs) => ShapeRule::Stack(xs, Shape::try_vstack),
                     ExprKind::HStack(xs) => ShapeRule::Stack(xs, Shape::try_hstack),
-                    ExprKind::Pos(x) | ExprKind::NegPart(x) => ShapeRule::Same(x),
                     ExprKind::Exp(x) | ExprKind::Log(x) | ExprKind::Entropy(x) => {
                         ShapeRule::Same(x)
                     }
                     ExprKind::Power(x, _) => ShapeRule::Same(x),
-                    ExprKind::Maximum(xs) | ExprKind::Minimum(xs) => ShapeRule::Elementwise(xs),
                     ExprKind::QuadForm(..)
                     | ExprKind::QuadOverLin(..)
                     | ExprKind::SumSquares(_) => ShapeRule::Scalar,

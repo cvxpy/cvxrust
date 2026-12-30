@@ -20,8 +20,9 @@ pub(crate) mod tests;
 
 pub(crate) use affine::arr_to_dense;
 use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
+pub(crate) use broadcast::broadcast_arrays;
 pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
-use nonlinear::{eval_maximum, eval_minimum, eval_quad_form, eval_quad_over_lin, eval_sum_squares};
+use nonlinear::{eval_quad_form, eval_quad_over_lin, eval_sum_squares};
 use numeric::eval_elementwise;
 use structural::{
     eval_diag, eval_hstack, eval_index, eval_promote, eval_reshape, eval_transpose, eval_vstack,
@@ -250,22 +251,6 @@ impl Expr {
             ExprKind::Transpose(a) => evaluate(a).map(eval_transpose),
             ExprKind::Trace(a) => evaluate(a).map(eval_trace),
             ExprKind::MatMul(a, b) => eval_binary(a, b, evaluate, eval_matmul),
-            ExprKind::Pos(a) => evaluate(a).map(|v| eval_elementwise(v, |x| x.max(0.0))),
-            ExprKind::NegPart(a) => evaluate(a).map(|v| eval_elementwise(v, |x| (-x).max(0.0))),
-            ExprKind::Maximum(exprs) => {
-                let arrs: crate::Result<Vec<_>> = exprs
-                    .iter()
-                    .map(|e| Ok((evaluate(e)?, e.try_shape()?)))
-                    .collect();
-                arrs.and_then(eval_maximum)
-            }
-            ExprKind::Minimum(exprs) => {
-                let arrs: crate::Result<Vec<_>> = exprs
-                    .iter()
-                    .map(|e| Ok((evaluate(e)?, e.try_shape()?)))
-                    .collect();
-                arrs.and_then(eval_minimum)
-            }
             ExprKind::QuadForm(x, p) => eval_quad_form(evaluate(x)?, evaluate(p)?),
             ExprKind::SumSquares(a) => evaluate(a).map(|v| Array::Scalar(eval_sum_squares(&v))),
             ExprKind::QuadOverLin(x, y) => eval_quad_over_lin(evaluate(x)?, evaluate(y)?),

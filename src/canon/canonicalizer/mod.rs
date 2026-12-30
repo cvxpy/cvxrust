@@ -271,10 +271,6 @@ impl<'a> CanonContext<'a> {
 
             // Nonlinear atoms - introduce auxiliary variables and cone constraints
             ExprKind::Atom(atom) => atom.canonicalize(self, for_objective),
-            ExprKind::Pos(x) => self.canonicalize_pos(x),
-            ExprKind::NegPart(x) => self.canonicalize_neg_part(x),
-            ExprKind::Maximum(exprs) => self.canonicalize_maximum(exprs),
-            ExprKind::Minimum(exprs) => self.canonicalize_minimum(exprs),
             ExprKind::QuadForm(x, p) => self.canonicalize_quad_form(x, p, for_objective),
             ExprKind::SumSquares(x) => self.canonicalize_sum_squares(x, for_objective),
             ExprKind::QuadOverLin(x, y) => self.canonicalize_quad_over_lin(x, y),
