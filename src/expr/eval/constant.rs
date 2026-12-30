@@ -94,6 +94,7 @@ fn fold_constant(
 
     // Keep pending operations on the heap. Fold in operand order so domain
     // errors and nonfinite intermediate results retain their usual meaning.
+    let root = expr.id();
     let mut pending = vec![Visit(expr, allow_nonfinite)];
     let mut results = Vec::new();
     while let Some(step) = pending.pop() {
@@ -117,8 +118,17 @@ fn fold_constant(
                 {
                     return None;
                 }
-                if let Some(slot) = evaluator.shared.get_mut(&(expr.id(), allow)) {
-                    *slot = Some(result.clone());
+                if let Entry::Occupied(mut entry) = evaluator.shared.entry((expr.id(), allow)) {
+                    // Caller handles can keep a whole chain alive. Only retain
+                    // intermediate arrays used by multiple operand edges.
+                    if expr.id() != root
+                        && matches!(result, Value(Array::Dense(_) | Array::Sparse(_)))
+                        && !expr.is_shared_constant_operand()
+                    {
+                        entry.remove();
+                    } else {
+                        entry.insert(Some(result.clone()));
+                    }
                 }
                 results.push(result);
                 continue;
@@ -244,8 +254,8 @@ fn all_entries(array: &Array, predicate: impl Fn(f64) -> bool) -> bool {
 mod tests {
     use super::{ConstantEvaluation, ConstantEvaluator};
     use crate::atoms::{
-        entropy, exp, hstack, index, log, matmul, power, quad_form, quad_over_lin, reshape, select,
-        slice, sum_squares, vstack,
+        entropy, exp, hstack, index, log, matmul, power, promote, quad_form, quad_over_lin,
+        reshape, select, slice, sum_squares, vstack,
     };
     use crate::dcp::{Curvature, Sign};
     use crate::expr::eval::evaluate_constant;
@@ -440,6 +450,42 @@ mod tests {
         let mut evaluator = ConstantEvaluator::default();
         assert!(evaluator.evaluate_constant(&expr).is_some());
         assert!(evaluator.shared.is_empty());
+    }
+
+    #[test]
+    fn retained_handles_do_not_keep_single_use_arrays_in_the_cache() {
+        let mut chain = vec![promote(&constant(1.0), 128)];
+        for _ in 0..64 {
+            let last = chain.last().unwrap();
+            // Dropped parents no longer use this operand.
+            drop(last + last);
+            chain.push(-last);
+        }
+        let mut evaluator = ConstantEvaluator::default();
+        assert!(evaluator.evaluate_constant(chain.last().unwrap()).is_some());
+        assert!(evaluator.shared.is_empty());
+    }
+
+    #[test]
+    fn shared_arrays_fold_once_across_doublings_and_separate_roots() {
+        let first = promote(&constant(1.0), 8);
+        let shared = (0..32).fold(first.clone(), |x, _| &x + &x);
+        let a = &shared + constant(1.0);
+        let b = &shared + constant(2.0);
+        let repeated_a = a.clone();
+        let mut evaluator = ConstantEvaluator::default();
+        for (root, offset) in [(&a, 1.0), (&b, 2.0), (&repeated_a, 1.0)] {
+            let Some(ConstantEvaluation::Value(Array::Dense(value))) =
+                evaluator.evaluate_constant(root)
+            else {
+                panic!("expected a finite array");
+            };
+            let expected = 2f64.powi(32) + offset;
+            assert!(value.iter().all(|v| (v - expected).abs() < 1e-12));
+        }
+        assert_eq!(evaluator.fold_count(first.id()), 1);
+        assert_eq!(evaluator.fold_count(shared.id()), 1);
+        assert!(evaluator.folds.values().all(|&count| count == 1));
     }
 
     #[test]

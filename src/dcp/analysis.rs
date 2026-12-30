@@ -5,12 +5,14 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Demand-driven analysis of shared expressions.
 
+use std::slice;
+
 use rustc_hash::FxHashMap;
 
 use super::curvature::{Curvature, CurvatureRule};
 use super::sign::{Sign, SignRule, array_sign};
 use crate::expr::eval::{ConstantEvaluation, ConstantEvaluator};
-use crate::expr::{Expr, ExprId};
+use crate::expr::{Expr, ExprId, ExprKind};
 
 /// Results live for one query. A variable declaration belongs to its
 /// occurrence, so two variable leaves with the same ID can differ in sign.
@@ -97,7 +99,9 @@ impl Analysis {
         decisive: impl Fn(&Rule, T) -> bool,
         apply: impl Fn(&mut Self, Rule, &[T]) -> T,
     ) -> T {
-        let mut pending = vec![root];
+        // Each pending slice is an unvisited suffix. A wide maximum or
+        // minimum can stop after its first argument without queuing the rest.
+        let mut pending = vec![slice::from_ref(root)];
         let mut parents = Vec::<Frame<Rule>>::new();
         let mut results = Vec::new();
 
@@ -115,9 +119,15 @@ impl Analysis {
                 results.truncate(frame.results_start);
                 (frame.expr, value)
             } else {
-                let Some(expr) = pending.pop() else {
+                let Some(operands) = pending.pop() else {
                     return results[0];
                 };
+                let Some((expr, rest)) = operands.split_first() else {
+                    continue;
+                };
+                if !rest.is_empty() {
+                    pending.push(rest);
+                }
                 if let Some(&value) = cache(self).get(&expr.id()) {
                     results.push(value);
                     continue;
@@ -131,7 +141,14 @@ impl Analysis {
                             pending_start: pending.len(),
                             results_start: results.len(),
                         });
-                        expr.kind().for_each_child_rev(|child| pending.push(child));
+                        match expr.kind() {
+                            ExprKind::VStack(args)
+                            | ExprKind::HStack(args)
+                            | ExprKind::Maximum(args)
+                            | ExprKind::Minimum(args) => pending.push(args),
+                            kind => kind
+                                .for_each_child_rev(|child| pending.push(slice::from_ref(child))),
+                        }
                         continue;
                     }
                 }
@@ -233,6 +250,24 @@ mod tests {
         let mut analysis = Analysis::default();
         assert_eq!(analysis.sign(&expr), Sign::Nonnegative);
         assert_eq!(analysis.sign_visits, [expr.id(), positive.id()]);
+    }
+
+    #[test]
+    fn pruning_a_wide_minimum_resumes_its_parent_at_the_next_operand() {
+        let x = variable(());
+        let positive = exp(&x);
+        let negative = -&positive;
+        let skipped = log(&x);
+        let inner = minimum(
+            std::iter::once(negative.clone()).chain(std::iter::repeat_n(skipped.clone(), 4096)),
+        );
+        let outer = maximum([inner.clone(), positive.clone(), skipped]);
+        let mut analysis = Analysis::default();
+        assert_eq!(analysis.sign(&outer), Sign::Nonnegative);
+        assert_eq!(
+            analysis.sign_visits,
+            [outer.id(), inner.id(), negative.id(), positive.id()]
+        );
     }
 
     #[test]
