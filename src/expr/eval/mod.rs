@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 //! custom [`Evaluable`] context.
 
 use super::{Array, Expr, ExprId, ExprKind, Shape};
-use crate::atoms::{exponential, norms, piecewise};
+use crate::atoms::{exponential, norms, piecewise, power};
 
 mod affine;
 mod broadcast;
@@ -24,7 +24,6 @@ use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, e
 pub(crate) use broadcast::broadcast_arrays;
 pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
 use nonlinear::{eval_quad_form, eval_quad_over_lin, eval_sum_squares};
-use numeric::eval_elementwise;
 use structural::{
     eval_diag, eval_hstack, eval_index, eval_promote, eval_reshape, eval_transpose, eval_vstack,
 };
@@ -280,7 +279,7 @@ impl Expr {
             ExprKind::Exp(a) => evaluate(a).map(exponential::eval_exp),
             ExprKind::Log(a) => evaluate(a).map(exponential::eval_log),
             ExprKind::Entropy(a) => evaluate(a).map(exponential::eval_entropy),
-            ExprKind::Power(a, p) => evaluate(a).map(|v| eval_elementwise(v, |x| x.powf(*p))),
+            ExprKind::Power(a, p) => evaluate(a).map(|v| power::eval_power(v, *p)),
             ExprKind::Cumsum(a, axis) => evaluate(a).and_then(|v| eval_cumsum(v, *axis)),
             ExprKind::Diag(a) => evaluate(a).and_then(|v| eval_diag(v, &a.try_shape()?)),
         }

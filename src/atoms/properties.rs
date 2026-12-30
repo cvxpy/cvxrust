@@ -9,11 +9,9 @@ SPDX-License-Identifier: Apache-2.0
 use super::exponential;
 use super::norms;
 use super::piecewise;
-use crate::dcp::{
-    Curvature, Request, Sign, composition::Composition, curvature::CurvatureRule,
-    monotonicity::Monotonicity, sign::SignRule,
-};
-use crate::expr::{Array, Expr, ExprKind, IndexSpec, Shape, power::PowerKind};
+use super::power;
+use crate::dcp::{Curvature, Request, Sign, curvature::CurvatureRule, sign::SignRule};
+use crate::expr::{Array, Expr, ExprKind, IndexSpec, Shape};
 
 pub(crate) struct Properties<'a> {
     pub shape: ShapeRule<'a>,
@@ -81,32 +79,7 @@ impl ExprKind {
             Exp(x) => exponential::exp_properties(x),
             Log(x) => exponential::log_properties(x),
             Entropy(x) => exponential::entropy_properties(x),
-            Power(x, p) => {
-                let kind = PowerKind::classify(*p);
-                Properties {
-                    shape: ShapeRule::Same(x),
-                    sign: match kind {
-                        Some(PowerKind::Identity) => OutputSign::Operands(SignRule::Preserve),
-                        Some(_) => OutputSign::Known(Sign::Nonnegative),
-                        None => OutputSign::Known(Sign::Unknown),
-                    },
-                    curvature: match kind {
-                        Some(PowerKind::Zero) => Request::Operands(CurvatureRule::ZeroPower),
-                        Some(PowerKind::Identity) => Request::Operands(CurvatureRule::Preserve),
-                        Some(PowerKind::Even) => Request::Operands(CurvatureRule::SignedConvex(x)),
-                        Some(PowerKind::Convex) => Request::Operands(CurvatureRule::ConvexPower(x)),
-                        Some(PowerKind::Concave) => Request::Operands(CurvatureRule::Compose(
-                            Composition::Concave,
-                            Monotonicity::INCREASING,
-                        )),
-                        Some(PowerKind::Negative) => Request::Operands(CurvatureRule::Compose(
-                            Composition::Convex,
-                            Monotonicity::DECREASING,
-                        )),
-                        None => Request::Known(Curvature::Unknown),
-                    },
-                }
-            }
+            Power(x, p) => power::properties(x, *p),
             QuadForm(x, p) => Properties {
                 shape: ShapeRule::Scalar,
                 sign: OutputSign::QuadForm(p),

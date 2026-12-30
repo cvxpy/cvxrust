@@ -186,11 +186,8 @@ impl<'a> CurvatureRule<'a> {
                 Composition::Convex.apply([(inputs[1], Monotonicity::DECREASING)])
             }
             Self::ZeroPower if inputs[0] != Curvature::Unknown => Curvature::Constant,
-            // An epigraph cannot impose a lower bound on a nonlinear input.
-            Self::ConvexPower(x)
-                if inputs[0].is_affine() || (inputs[0].is_convex() && sign(x).is_nonneg()) =>
-            {
-                Curvature::Convex
+            Self::ConvexPower(x) => {
+                crate::atoms::power::convex_power_curvature(inputs[0], || sign(x))
             }
             _ => Curvature::Unknown,
         }

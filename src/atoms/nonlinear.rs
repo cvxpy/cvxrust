@@ -55,35 +55,6 @@ pub fn quad_over_lin(x: &Expr, y: &Expr) -> Expr {
     Expr::new(ExprKind::QuadOverLin(x.clone(), y.clone()))
 }
 
-/// Power function (elementwise): `x^p`.
-///
-/// Requires finite `p`. Uses native power cones and enforces domains elementwise.
-///
-/// - `p = 0`: Elementwise ones for a DCP input; child domains are retained.
-/// - `p = 1`: Identity, preserving child curvature and domains.
-/// - Positive even integer: Convex for affine, nonnegative convex, or nonpositive
-///   concave `x`; negative inputs are allowed.
-/// - Other `p > 1`: Convex for affine or nonnegative convex `x`, with `x >= 0`.
-/// - `0 < p < 1`: Concave for concave `x`, with `x >= 0`.
-/// - `p < 0`: Convex for concave `x`, with `x > 0`.
-///
-/// ```
-/// use cvxrust::prelude::*;
-/// let x = variable(());
-/// assert_eq!(power(&abs(&x), 3.0).curvature(), Curvature::Convex);
-/// assert_eq!(sqrt(&log(&x)).curvature(), Curvature::Concave);
-/// ```
-pub fn power(x: &Expr, p: f64) -> Expr {
-    Expr::new(ExprKind::Power(x.clone(), p))
-}
-
-/// Square root: `sqrt(x) = x^(0.5)`.
-///
-/// Concave for concave `x`, with domain `x >= 0`; see [`power`].
-pub fn sqrt(x: &Expr) -> Expr {
-    power(x, 0.5)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
