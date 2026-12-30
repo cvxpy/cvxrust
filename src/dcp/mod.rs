@@ -10,6 +10,7 @@ SPDX-License-Identifier: Apache-2.0
 //! - Sign tracking (non-negative, non-positive, unknown)
 //! - DCP composition rules
 
+mod analysis;
 pub(crate) mod composition;
 pub mod curvature;
 pub(crate) mod monotonicity;
