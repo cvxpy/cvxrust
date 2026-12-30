@@ -309,6 +309,52 @@ fn test_dual_values_shadow_price() -> Result<()> {
 // DCP Verification Tests
 
 #[test]
+fn composition_respects_each_argument_direction() {
+    let x = variable(());
+    let convex = exp(&x);
+    let concave = sqrt(&x);
+    for expr in [
+        pos(&convex),
+        neg_part(&concave),
+        maximum([x.clone(), convex.clone()]),
+        norm_inf(&convex),
+        norm_inf(&(-&convex)),
+        quad_over_lin(&x, &concave),
+    ] {
+        assert_eq!(expr.curvature(), Curvature::Convex, "{expr:?}");
+    }
+    for expr in [minimum([x.clone(), concave.clone()]), log(&concave)] {
+        assert_eq!(expr.curvature(), Curvature::Concave, "{expr:?}");
+    }
+    for expr in [
+        pos(&concave),
+        neg_part(&convex),
+        maximum([x.clone(), convex.clone(), concave.clone()]),
+        minimum([x.clone(), concave.clone(), convex.clone()]),
+        log(&convex),
+        norm_inf(&concave),
+        norm_inf(&(&convex - constant(1.0))),
+        quad_over_lin(&x, &convex),
+    ] {
+        assert_eq!(expr.curvature(), Curvature::Unknown, "{expr:?}");
+    }
+}
+
+#[test]
+fn affine_input_requirements_survive_signed_composition() {
+    let x = variable(());
+    let positive = exp(&x);
+    for expr in [
+        exp(&positive),
+        sum_squares(&positive),
+        quad_over_lin(&positive, &constant(1.0)),
+        entropy(&positive),
+    ] {
+        assert_eq!(expr.curvature(), Curvature::Unknown, "{expr:?}");
+    }
+}
+
+#[test]
 fn test_exp_dcp_rules() {
     let x = variable(());
     let e = exp(&x);
