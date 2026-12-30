@@ -232,6 +232,10 @@ impl Expr {
         }))
     }
 
+    pub(crate) fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+
     pub(super) fn has_variables(&self) -> bool {
         self.0.has_variables
     }
@@ -303,7 +307,7 @@ impl Expr {
             let mut shape = if let Some(shape) = shared.get(&expr.id()) {
                 shape.clone()
             } else {
-                if Arc::strong_count(&expr.0) > 1 && !expr.is_variable() && !expr.is_constant() {
+                if expr.is_shared() && !expr.is_variable() && !expr.is_constant() {
                     pending.push(Pending::Remember(expr.id()));
                 }
                 match expr.kind() {
