@@ -472,16 +472,17 @@ fn test_maximize_convex_not_dcp() {
     assert!(!prob.is_dcp(), "maximize(convex) should not be DCP");
 }
 
-/// Test that `norm(convex)` is not DCP (composition rule violation).
 #[test]
-fn test_composition_violation() {
-    let x = variable(3);
-    // norm(norm(x)) - norm is not monotone, so norm(convex) is unknown
+fn nested_norm_requires_a_known_sign() -> Result<()> {
+    let x = variable(2);
     let inner = norm2(&x);
-    let outer = norm2(&inner);
-    let prob = Problem::minimize(outer);
-    // This should be unknown curvature, hence not DCP
-    assert!(!prob.is_dcp(), "norm(norm(x)) should not be DCP");
+    let solution = Problem::minimize(norm2(&inner))
+        .subject_to([x.eq(vec![3.0, 4.0])])
+        .solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert!((solution.value.unwrap() - 5.0).abs() < TOL);
+    assert!(!Problem::minimize(norm2(&(inner - constant(1.0)))).is_dcp());
+    Ok(())
 }
 
 /// Test that an `affine <= convex` constraint is not DCP.
