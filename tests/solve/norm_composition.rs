@@ -5,13 +5,34 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Sign-dependent composition of absolute value and norms.
 
+use std::f64::consts::{FRAC_1_SQRT_2, SQRT_2};
+
+use approx::assert_abs_diff_eq;
 use cvxrust::prelude::*;
 
-fn check_compositions(x: &Expr, outer: fn(&Expr) -> Expr) {
-    for input in [x.clone(), exp(x), -exp(x)] {
+use super::{TOL, assert_infeasible};
+
+const VALUE_TOL: f64 = 1e-6;
+
+fn check_compositions(x: &Expr, outer: fn(&Expr) -> Expr, at_ones: f64) -> Result<()> {
+    // At x = 0 the affine case attains zero and both exponentials have magnitude one.
+    for (input, expected) in [(x.clone(), 0.0), (exp(x), at_ones), (-exp(x), at_ones)] {
         let expr = outer(&input);
         assert_eq!(expr.curvature(), Curvature::Convex, "{expr:?} on {input:?}");
-        assert!(Problem::minimize(expr).is_dcp());
+        let problem = Problem::minimize(expr.clone()).subject_to([x.ge(0.0)]);
+        assert!(problem.is_dcp());
+        let solution = problem.compile()?.solve()?;
+        assert_eq!(
+            solution.status,
+            SolveStatus::Optimal,
+            "{expr:?} on {input:?}"
+        );
+        assert_abs_diff_eq!(solution.value.unwrap(), expected, epsilon = VALUE_TOL);
+        assert_abs_diff_eq!(
+            expr.value(&solution)?.as_scalar()?,
+            expected,
+            epsilon = VALUE_TOL
+        );
     }
 
     for input in [exp(x) - constant(1.0), sqrt(x), -sqrt(x)] {
@@ -25,21 +46,22 @@ fn check_compositions(x: &Expr, outer: fn(&Expr) -> Expr) {
         assert!(!problem.is_dcp());
         assert!(matches!(problem.compile(), Err(CvxError::NotDcp(_))));
     }
+    Ok(())
 }
 
 #[test]
-fn absolute_value_and_norms_use_the_argument_sign() {
-    check_compositions(&variable(()), abs);
+fn absolute_value_and_norms_use_the_argument_sign() -> Result<()> {
+    check_compositions(&variable(()), abs, 1.0)?;
 
     let x = variable(2);
-    check_compositions(&x, norm1);
-    check_compositions(&x, norm2);
-    check_compositions(&x, norm_inf);
+    check_compositions(&x, norm1, 2.0)?;
+    check_compositions(&x, norm2, SQRT_2)?;
+    check_compositions(&x, norm_inf, 1.0)?;
 
     let matrix = variable((2, 3));
-    check_compositions(&matrix, norm_fro);
-    check_compositions(&matrix, |m| norm(m, 1.0));
-    check_compositions(&matrix, |m| norm(m, f64::INFINITY));
+    check_compositions(&matrix, norm_fro, 6.0_f64.sqrt())?;
+    check_compositions(&matrix, |m| norm(m, 1.0), 2.0)?;
+    check_compositions(&matrix, |m| norm(m, f64::INFINITY), 3.0)
 }
 
 #[test]
@@ -48,4 +70,80 @@ fn absolute_value_of_negative_square_and_logarithms() {
     assert_eq!(abs(&(-power(&x, 2.0))).curvature(), Curvature::Convex);
     assert_eq!(abs(&log(&x)).curvature(), Curvature::Unknown);
     assert_eq!(abs(&(-log(&x))).curvature(), Curvature::Unknown);
+}
+
+#[test]
+fn norm_epigraph_accepts_only_the_convex_inequality_direction() -> Result<()> {
+    let x = variable(2);
+    let t = variable(());
+    let r = norm2(&(-exp(&x)));
+    let solution = Problem::minimize(t.clone())
+        .subject_to([x.ge(0.0), r.le(&t)])
+        .solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert_abs_diff_eq!(
+        t.value(&solution)?.as_scalar()?,
+        SQRT_2,
+        epsilon = VALUE_TOL
+    );
+    assert_abs_diff_eq!(
+        r.value(&solution)?.as_scalar()?,
+        SQRT_2,
+        epsilon = VALUE_TOL
+    );
+
+    let reversed = Problem::minimize(t.clone()).subject_to([x.ge(0.0), r.ge(t)]);
+    assert!(!reversed.is_dcp());
+    assert!(matches!(reversed.compile(), Err(CvxError::NotDcp(_))));
+    Ok(())
+}
+
+#[test]
+fn norm_preserves_inner_domain() {
+    let x = variable(());
+    assert_infeasible(Problem::minimize(norm2(&power(&x, -1.0))).subject_to([x.eq(-1.0)]));
+}
+
+#[test]
+fn norm_auxiliaries_preserve_explicit_bound_duals() -> Result<()> {
+    let x = variable(2);
+    let r = norm2(&exp(&x));
+    let lower = x.ge(0.0);
+    let upper = r.le(3.0);
+    for capped in [false, true] {
+        let mut problem = Problem::minimize(r.clone()).subject_to([lower.clone()]);
+        if capped {
+            problem = problem.subject_to([upper.clone()]);
+        }
+        let compiled = problem.compile()?;
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        let value = r.value(&solution)?.as_scalar()?;
+        assert_abs_diff_eq!(value, SQRT_2, epsilon = VALUE_TOL);
+
+        // At x = 0, the gradient of norm2(exp(x)) gives both lower multipliers.
+        let raw = compiled.raw_duals(&solution)?;
+        let rows = &raw[compiled.constraint_rows(0).unwrap()];
+        assert_eq!(rows.len(), 2);
+        let slack = x.value(&solution)?;
+        let dual = lower.dual_value(&solution)?;
+        for (i, &raw_dual) in rows.iter().enumerate() {
+            let xi = slack[(i, 0)];
+            let lambda = dual[(i, 0)];
+            assert_abs_diff_eq!(xi, 0.0, epsilon = VALUE_TOL);
+            assert_abs_diff_eq!(lambda, FRAC_1_SQRT_2, epsilon = TOL);
+            assert_abs_diff_eq!(lambda, raw_dual);
+            assert_abs_diff_eq!(xi * lambda, 0.0, epsilon = VALUE_TOL);
+        }
+        if capped {
+            let mu = upper.dual_value(&solution)?.as_scalar()?;
+            let rows = &raw[compiled.constraint_rows(1).unwrap()];
+            assert_eq!(rows.len(), 1);
+            assert_abs_diff_eq!(mu, rows[0]);
+            assert!(mu >= -VALUE_TOL);
+            assert_abs_diff_eq!(mu, 0.0, epsilon = VALUE_TOL);
+            assert_abs_diff_eq!((3.0 - value) * mu, 0.0, epsilon = VALUE_TOL);
+        }
+    }
+    Ok(())
 }
