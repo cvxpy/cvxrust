@@ -314,6 +314,8 @@ fn composition_respects_each_argument_direction() {
     let convex = exp(&x);
     let concave = sqrt(&x);
     for expr in [
+        exp(&convex),
+        exp(&(&convex - constant(1.0))),
         pos(&convex),
         neg_part(&concave),
         maximum([x.clone(), convex.clone()]),
@@ -327,6 +329,7 @@ fn composition_respects_each_argument_direction() {
         assert_eq!(expr.curvature(), Curvature::Concave, "{expr:?}");
     }
     for expr in [
+        exp(&concave),
         pos(&concave),
         neg_part(&convex),
         maximum([x.clone(), convex.clone(), concave.clone()]),
@@ -345,7 +348,6 @@ fn affine_input_requirements_survive_signed_composition() {
     let x = variable(());
     let positive = exp(&x);
     for expr in [
-        exp(&positive),
         sum_squares(&positive),
         quad_over_lin(&positive, &constant(1.0)),
         entropy(&positive),
