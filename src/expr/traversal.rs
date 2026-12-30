@@ -44,9 +44,6 @@ impl ExprKind {
             | ExprKind::Transpose(a)
             | ExprKind::Trace(a)
             | ExprKind::SumSquares(a)
-            | ExprKind::Exp(a)
-            | ExprKind::Log(a)
-            | ExprKind::Entropy(a)
             | ExprKind::Power(a, _)
             | ExprKind::Cumsum(a, _)
             | ExprKind::Diag(a) => {

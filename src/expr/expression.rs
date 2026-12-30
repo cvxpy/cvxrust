@@ -145,12 +145,6 @@ pub(crate) enum ExprKind {
     SumSquares(Expr),
     /// `sum_squares(x) / y` for scalar `y`.
     QuadOverLin(Expr, Expr),
-    /// Exponential: `exp(x)` (elementwise).
-    Exp(Expr),
-    /// Natural logarithm: `log(x)` (elementwise).
-    Log(Expr),
-    /// Entropy: `-x * log(x)` (elementwise).
-    Entropy(Expr),
     /// Power: `x^p` (elementwise).
     Power(Expr, f64),
 
@@ -190,9 +184,6 @@ impl fmt::Debug for Expr {
             QuadForm(x, p) => node.field("quad_form", &(x.id(), p.id())),
             SumSquares(a) => node.field("sum_squares", &a.id()),
             QuadOverLin(x, y) => node.field("quad_over_lin", &(x.id(), y.id())),
-            Exp(a) => node.field("exp", &a.id()),
-            Log(a) => node.field("log", &a.id()),
-            Entropy(a) => node.field("entropy", &a.id()),
             Power(a, p) => node.field("power", &(a.id(), p)),
             Cumsum(a, axis) => node.field("cumsum", &(a.id(), axis)),
             Diag(a) => node.field("diag", &a.id()),
@@ -333,9 +324,6 @@ impl Expr {
                     }),
                     ExprKind::VStack(xs) => ShapeRule::Stack(xs, Shape::try_vstack),
                     ExprKind::HStack(xs) => ShapeRule::Stack(xs, Shape::try_hstack),
-                    ExprKind::Exp(x) | ExprKind::Log(x) | ExprKind::Entropy(x) => {
-                        ShapeRule::Same(x)
-                    }
                     ExprKind::Power(x, _) => ShapeRule::Same(x),
                     ExprKind::QuadForm(..)
                     | ExprKind::QuadOverLin(..)

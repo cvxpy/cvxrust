@@ -214,8 +214,6 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
 
     let in_domain = match expr.kind() {
         ExprKind::Atom(atom) => atom.in_domain(&values)?,
-        ExprKind::Log(_) => all_entries(&values[0], |x| x > 0.0),
-        ExprKind::Entropy(_) => all_entries(&values[0], |x| x >= 0.0),
         ExprKind::QuadOverLin(_, _) => values[1].scalar_entry()? > 0.0,
         ExprKind::Power(_, p) => {
             let kind = PowerKind::classify(*p)?;
@@ -234,7 +232,7 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
     Some(Value(value))
 }
 
-fn all_entries(array: &Array, predicate: impl Fn(f64) -> bool) -> bool {
+pub(crate) fn all_entries(array: &Array, predicate: impl Fn(f64) -> bool) -> bool {
     match array {
         Array::Scalar(v) => predicate(*v),
         Array::Dense(m) => m.iter().all(|&v| predicate(v)),

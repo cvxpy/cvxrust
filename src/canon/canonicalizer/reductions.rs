@@ -66,3 +66,21 @@ impl Canonicalize for atoms::Minimum {
         ctx.canonicalize_minimum(&self.0)
     }
 }
+
+impl Canonicalize for atoms::Exp {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_exp(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::Log {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_log(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::Entropy {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_entropy(&self.0)
+    }
+}

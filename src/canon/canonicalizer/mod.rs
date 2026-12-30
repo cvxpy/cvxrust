@@ -276,9 +276,6 @@ impl<'a> CanonContext<'a> {
             ExprKind::QuadOverLin(x, y) => self.canonicalize_quad_over_lin(x, y),
 
             // Exponential cone atoms
-            ExprKind::Exp(x) => self.canonicalize_exp(x),
-            ExprKind::Log(x) => self.canonicalize_log(x),
-            ExprKind::Entropy(x) => self.canonicalize_entropy(x),
             // Power cone atoms
             ExprKind::Power(x, p) => self.canonicalize_power(x, *p, for_objective),
 

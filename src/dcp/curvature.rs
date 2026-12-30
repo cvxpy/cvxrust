@@ -168,9 +168,7 @@ impl<'a> CurvatureRule<'a> {
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
             | Cumsum(..) | Diag(_) => Self::Preserve,
             Atom(atom) => Self::Atom(atom.as_ref()),
-            Exp(_) | SumSquares(_) => Self::AffineInput(Curvature::Convex),
-            Entropy(_) => Self::AffineInput(Curvature::Concave),
-            Log(_) => Self::Compose(Composition::Concave, Monotonicity::INCREASING),
+            SumSquares(_) => Self::AffineInput(Curvature::Convex),
             QuadForm(x, p) => Self::QuadForm(x, p),
             QuadOverLin(..) => Self::QuadOverLin,
             Power(x, p) => match PowerKind::classify(*p) {

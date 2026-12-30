@@ -140,7 +140,7 @@ impl SignRule {
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
             | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
             Atom(atom) => atom.sign(),
-            SumSquares(_) | QuadOverLin(..) | Exp(_) => Known(Sign::Nonnegative),
+            SumSquares(_) | QuadOverLin(..) => Known(Sign::Nonnegative),
             QuadForm(_, p) => Known(
                 match p
                     .constant_value()
@@ -153,7 +153,6 @@ impl SignRule {
                     _ => Sign::Unknown,
                 },
             ),
-            Log(_) | Entropy(_) => Known(Sign::Unknown),
             Power(_, p) => match PowerKind::classify(*p) {
                 Some(PowerKind::Identity) => Operands(Self::Preserve),
                 Some(_) => Known(Sign::Nonnegative),

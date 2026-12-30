@@ -21,7 +21,9 @@ pub(crate) mod tests;
 pub(crate) use affine::arr_to_dense;
 use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
 pub(crate) use broadcast::broadcast_arrays;
-pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
+pub(crate) use constant::{
+    ConstantEvaluation, ConstantEvaluator, all_entries, sparse_reduction_input,
+};
 use nonlinear::{eval_quad_form, eval_quad_over_lin, eval_sum_squares};
 use numeric::eval_elementwise;
 use structural::{
@@ -254,10 +256,6 @@ impl Expr {
             ExprKind::QuadForm(x, p) => eval_quad_form(evaluate(x)?, evaluate(p)?),
             ExprKind::SumSquares(a) => evaluate(a).map(|v| Array::Scalar(eval_sum_squares(&v))),
             ExprKind::QuadOverLin(x, y) => eval_quad_over_lin(evaluate(x)?, evaluate(y)?),
-            ExprKind::Exp(a) => evaluate(a).map(|v| eval_elementwise(v, f64::exp)),
-            ExprKind::Log(a) => evaluate(a).map(|v| eval_elementwise(v, f64::ln)),
-            ExprKind::Entropy(a) => evaluate(a)
-                .map(|v| eval_elementwise(v, |x| if x <= 0.0 { 0.0 } else { -x * x.ln() })),
             ExprKind::Power(a, p) => evaluate(a).map(|v| eval_elementwise(v, |x| x.powf(*p))),
             ExprKind::Cumsum(a, axis) => evaluate(a).and_then(|v| eval_cumsum(v, *axis)),
             ExprKind::Diag(a) => evaluate(a).and_then(|v| eval_diag(v, &a.try_shape()?)),

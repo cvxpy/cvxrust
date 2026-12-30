@@ -13,6 +13,7 @@ SPDX-License-Identifier: Apache-2.0
 pub mod affine;
 mod atom;
 pub(crate) mod broadcast;
+pub(crate) mod exponential;
 pub mod nonlinear;
 pub(crate) mod norms;
 pub(crate) mod piecewise;
@@ -25,10 +26,13 @@ pub use affine::{
 };
 
 // Re-export nonlinear atoms
-pub use nonlinear::{entropy, exp, log, power, quad_form, quad_over_lin, sqrt, sum_squares};
+pub use exponential::{entropy, exp, log};
+pub use nonlinear::{power, quad_form, quad_over_lin, sqrt, sum_squares};
 pub use norms::{abs, norm, norm_fro, norm_inf, norm1, norm2};
 pub use piecewise::{maximum, minimum, neg_part, pos};
 
 pub(crate) use norms::{Abs, MatrixNorm, Norm1, Norm2, NormInf};
 
 pub(crate) use piecewise::{Maximum, Minimum, NegPart, Pos};
+
+pub(crate) use exponential::{Entropy, Exp, Log};

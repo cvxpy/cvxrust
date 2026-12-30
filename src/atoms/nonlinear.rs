@@ -55,28 +55,6 @@ pub fn quad_over_lin(x: &Expr, y: &Expr) -> Expr {
     Expr::new(ExprKind::QuadOverLin(x.clone(), y.clone()))
 }
 
-/// Exponential function (elementwise): `exp(x)`.
-///
-/// Convex when x is affine.
-pub fn exp(x: &Expr) -> Expr {
-    Expr::new(ExprKind::Exp(x.clone()))
-}
-
-/// Natural logarithm (elementwise): `log(x)`.
-///
-/// Concave when x is concave (and positive).
-pub fn log(x: &Expr) -> Expr {
-    Expr::new(ExprKind::Log(x.clone()))
-}
-
-/// Entropy (elementwise): `-x * log(x)`.
-///
-/// Concave when x is affine (and positive).
-/// Note: v1.0 implementation is simplified for scalar/small vectors.
-pub fn entropy(x: &Expr) -> Expr {
-    Expr::new(ExprKind::Entropy(x.clone()))
-}
-
 /// Power function (elementwise): `x^p`.
 ///
 /// Requires finite `p`. Uses native power cones and enforces domains elementwise.

@@ -27,6 +27,10 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
 
     fn monotonicity(&self, index: usize, sign: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity;
 
+    fn requires_affine(&self, _: usize) -> bool {
+        false
+    }
+
     /// A decisive input allows the analysis to skip the remaining arguments.
     fn decisive(&self, input: Curvature) -> bool {
         input == Curvature::Unknown
@@ -43,7 +47,10 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
             if input.is_affine() {
                 continue;
             }
-            if input == Curvature::Unknown || !rule.accepts(input, self.monotonicity(i, sign)) {
+            if input == Curvature::Unknown
+                || self.requires_affine(i)
+                || !rule.accepts(input, self.monotonicity(i, sign))
+            {
                 return Curvature::Unknown;
             }
         }
