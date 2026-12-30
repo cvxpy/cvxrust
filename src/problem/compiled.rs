@@ -63,6 +63,8 @@ impl CompiledProblem {
             variables.extend(canonical.aux_vars);
         }
 
+        domains.check_denominators(&mut cones);
+
         // Clarabel requires a nonempty primal vector. A fixed scalar lets
         // constant models use the same solve path as other problems.
         if variables.iter().all(|(_, shape)| shape.size() == 0) {

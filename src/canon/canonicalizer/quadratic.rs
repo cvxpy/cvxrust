@@ -111,6 +111,8 @@ impl Canonicalize for atoms::QuadOverLin {
             ctx.constraints.push(ConeConstraint::Zero {
                 a: LinExpr::scalar(1.0),
             });
+        } else if y.is_variable() {
+            ctx.domains.positive_denominators.insert(y.id());
         }
         ctx.squared_norm_epigraph(&cx, &cy)
     }

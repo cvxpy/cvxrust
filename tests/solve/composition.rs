@@ -103,3 +103,29 @@ fn quadratic_ratio_enforces_a_positive_concave_denominator() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_zero_numerator_does_not_remove_the_positive_denominator_domain() -> Result<()> {
+    let x = variable(());
+    let y = variable(());
+    let ratio = quad_over_lin(&abs(&x), &y);
+    for bound in [
+        y.eq(0.0),
+        constant(0.0).eq(&y),
+        y.le(0.0),
+        (2.0 * &y).le(-1.0),
+    ] {
+        assert_infeasible(Problem::minimize(ratio.clone()).subject_to([x.eq(0.0), bound.clone()]));
+        for constraints in [[bound.clone(), ratio.le(1.0)], [ratio.le(1.0), bound]] {
+            assert_infeasible(Problem::minimize(constant(0.0)).subject_to(constraints));
+        }
+    }
+
+    // A lower bound of zero allows positive values. An arbitrarily small
+    // positive upper bound must also remain admissible.
+    for bound in [y.ge(0.0), y.eq(1e-8), (-&y).ge(-1e-8)] {
+        let problem = Problem::minimize(ratio.clone()).subject_to([x.eq(0.0), bound]);
+        assert_eq!(problem.solve()?.status, SolveStatus::Optimal);
+    }
+    Ok(())
+}
