@@ -9,7 +9,7 @@ use nalgebra::DMatrix;
 
 use super::broadcast::broadcast_exprs;
 use super::properties::{OutputSign, Properties, ShapeRule};
-use super::transpose;
+use super::structural::transpose;
 use crate::dcp::{Curvature, Request, Sign, curvature::CurvatureRule, sign::SignRule};
 use crate::expr::eval::{arr_to_dense, broadcast_pair, check_shape};
 use crate::expr::{Array, Expr, ExprKind, Shape};

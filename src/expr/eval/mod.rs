@@ -13,17 +13,15 @@ use super::{Array, Expr, ExprId, ExprKind, Shape};
 mod broadcast;
 mod constant;
 pub(crate) mod numeric;
-mod structural;
 
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::atoms::arithmetic::{eval_add, eval_matmul, eval_mul, eval_neg, eval_promote};
-use crate::atoms::reductions::{eval_cumsum, eval_sum, eval_trace};
-use crate::atoms::{exponential, norms, piecewise, power, quadratic};
+use crate::atoms::{
+    arithmetic, exponential, norms, piecewise, power, quadratic, reductions, structural,
+};
 pub(crate) use broadcast::{broadcast_arrays, broadcast_pair};
 pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
-use structural::{eval_diag, eval_hstack, eval_index, eval_reshape, eval_transpose, eval_vstack};
 
 /// Evaluate a constant outside a shared analysis.
 pub(crate) fn evaluate_constant(expr: &Expr) -> Option<ConstantEvaluation> {
@@ -125,9 +123,9 @@ fn eval_expression<E: Evaluable>(expr: &Expr, ctx: &E) -> crate::Result<Array> {
                         let left_shape = left.shape.map_or_else(|| a.try_shape(), Ok)?;
                         let right_shape = right.shape.map_or_else(|| b.try_shape(), Ok)?;
                         let op = if matches!(expr.kind(), ExprKind::Add(..)) {
-                            eval_add
+                            arithmetic::eval_add
                         } else {
-                            eval_mul
+                            arithmetic::eval_mul
                         };
                         Operand {
                             value: op(left.value, &left_shape, right.value, &right_shape)?,
@@ -137,7 +135,7 @@ fn eval_expression<E: Evaluable>(expr: &Expr, ctx: &E) -> crate::Result<Array> {
                     ExprKind::Neg(_) => {
                         let child = next();
                         Operand {
-                            value: eval_neg(child.value),
+                            value: arithmetic::eval_neg(child.value),
                             shape: child.shape,
                         }
                     }
@@ -236,26 +234,30 @@ impl Expr {
             ExprKind::Variable(_) => evaluate(self),
             ExprKind::Constant(c) => Ok(c.value.clone()),
 
-            ExprKind::Add(a, b) => eval_binary(a, b, evaluate, eval_add),
-            ExprKind::Neg(a) => evaluate(a).map(eval_neg),
-            ExprKind::Mul(a, b) => eval_binary(a, b, evaluate, eval_mul),
-            ExprKind::Promote(a, shape) => evaluate(a).and_then(|v| eval_promote(v, shape)),
-            ExprKind::Sum(a, axis) => evaluate(a).and_then(|v| eval_sum(v, *axis)),
-            ExprKind::Reshape(a, shape) => evaluate(a).and_then(|v| eval_reshape(v, shape)),
+            ExprKind::Add(a, b) => eval_binary(a, b, evaluate, arithmetic::eval_add),
+            ExprKind::Neg(a) => evaluate(a).map(arithmetic::eval_neg),
+            ExprKind::Mul(a, b) => eval_binary(a, b, evaluate, arithmetic::eval_mul),
+            ExprKind::Promote(a, shape) => {
+                evaluate(a).and_then(|v| arithmetic::eval_promote(v, shape))
+            }
+            ExprKind::Sum(a, axis) => evaluate(a).and_then(|v| reductions::eval_sum(v, *axis)),
+            ExprKind::Reshape(a, shape) => {
+                evaluate(a).and_then(|v| structural::eval_reshape(v, shape))
+            }
             ExprKind::Index(a, spec) => {
-                evaluate(a).and_then(|v| eval_index(v, &a.try_shape()?, spec))
+                evaluate(a).and_then(|v| structural::eval_index(v, &a.try_shape()?, spec))
             }
             ExprKind::VStack(exprs) => {
                 let arrs: crate::Result<Vec<_>> = exprs.iter().map(&mut evaluate).collect();
-                arrs.and_then(eval_vstack)
+                arrs.and_then(structural::eval_vstack)
             }
             ExprKind::HStack(exprs) => {
                 let arrs: crate::Result<Vec<_>> = exprs.iter().map(&mut evaluate).collect();
-                arrs.and_then(eval_hstack)
+                arrs.and_then(structural::eval_hstack)
             }
-            ExprKind::Transpose(a) => evaluate(a).map(eval_transpose),
-            ExprKind::Trace(a) => evaluate(a).map(eval_trace),
-            ExprKind::MatMul(a, b) => eval_binary(a, b, evaluate, eval_matmul),
+            ExprKind::Transpose(a) => evaluate(a).map(structural::eval_transpose),
+            ExprKind::Trace(a) => evaluate(a).map(reductions::eval_trace),
+            ExprKind::MatMul(a, b) => eval_binary(a, b, evaluate, arithmetic::eval_matmul),
             ExprKind::Norm1(a) => evaluate(a).map(|v| Array::Scalar(norms::eval_norm1(&v))),
             ExprKind::Norm2(a) => evaluate(a).map(|v| Array::Scalar(norms::eval_norm2(&v))),
             ExprKind::NormInf(a) => evaluate(a).map(|v| Array::Scalar(norms::eval_norm_inf(&v))),
@@ -290,8 +292,12 @@ impl Expr {
             ExprKind::Log(a) => evaluate(a).map(exponential::eval_log),
             ExprKind::Entropy(a) => evaluate(a).map(exponential::eval_entropy),
             ExprKind::Power(a, p) => evaluate(a).map(|v| power::eval_power(v, *p)),
-            ExprKind::Cumsum(a, axis) => evaluate(a).and_then(|v| eval_cumsum(v, *axis)),
-            ExprKind::Diag(a) => evaluate(a).and_then(|v| eval_diag(v, &a.try_shape()?)),
+            ExprKind::Cumsum(a, axis) => {
+                evaluate(a).and_then(|v| reductions::eval_cumsum(v, *axis))
+            }
+            ExprKind::Diag(a) => {
+                evaluate(a).and_then(|v| structural::eval_diag(v, &a.try_shape()?))
+            }
         }
     }
 }

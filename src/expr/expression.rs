@@ -316,8 +316,7 @@ impl Expr {
             Combine(Shape, Combine),
             Sum(usize),
             Index(&'a IndexSpec),
-            Transpose,
-            Diag,
+            Transform(fn(&Shape) -> Shape),
             Matrix,
         }
 
@@ -361,13 +360,8 @@ impl Expr {
                         expr = a;
                         continue;
                     }
-                    ShapeRule::Transpose(a) => {
-                        pending.push(Pending::Transpose);
-                        expr = a;
-                        continue;
-                    }
-                    ShapeRule::Diag(a) => {
-                        pending.push(Pending::Diag);
+                    ShapeRule::Transform(a, transform) => {
+                        pending.push(Pending::Transform(transform));
                         expr = a;
                         continue;
                     }
@@ -402,9 +396,7 @@ impl Expr {
                     Pending::Combine(left, combine) => combine(&left, &shape)?,
                     Pending::Sum(axis) => shape.try_sum_axis(axis)?,
                     Pending::Index(spec) => spec.try_output_shape(&shape)?,
-                    Pending::Transpose => shape.transpose(),
-                    Pending::Diag if shape.is_vector() => Shape::matrix(shape.rows(), shape.rows()),
-                    Pending::Diag => Shape::vector(shape.rows().min(shape.cols())),
+                    Pending::Transform(transform) => transform(&shape),
                     Pending::Matrix => Shape::matrix(shape.rows(), shape.cols()),
                 };
             }

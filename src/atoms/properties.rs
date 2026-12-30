@@ -6,13 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 //! Local atom rules. Selecting a rule never visits children, scans a
 //! constant, or factors a matrix. Each query follows only its own inputs.
 
-use super::arithmetic;
-use super::exponential;
-use super::norms;
-use super::piecewise;
-use super::power;
-use super::quadratic;
-use super::reductions;
+use super::{arithmetic, exponential, norms, piecewise, power, quadratic, reductions, structural};
 use crate::dcp::{Curvature, Request, Sign, curvature::CurvatureRule, sign::SignRule};
 use crate::expr::{Array, Expr, ExprKind, IndexSpec, Shape};
 
@@ -37,8 +31,7 @@ pub(crate) enum ShapeRule<'a> {
     MatMul(&'a Expr, &'a Expr),
     Sum(&'a Expr, usize),
     Index(&'a Expr, &'a IndexSpec),
-    Transpose(&'a Expr),
-    Diag(&'a Expr),
+    Transform(&'a Expr, fn(&Shape) -> Shape),
     Elementwise(&'a [Expr]),
     Stack(&'a [Expr], fn(&Shape, &Shape) -> crate::Result<Shape>),
 }
@@ -94,20 +87,12 @@ impl ExprKind {
             Sum(_, None) | Trace(_) => reductions::scalar_properties(),
             Sum(x, Some(axis)) => reductions::sum_axis_properties(x, *axis),
             Cumsum(x, _) => reductions::cumsum_properties(x),
-            Reshape(_, shape) => Properties::preserving(ShapeRule::Fixed(shape)),
-            Index(x, spec) => Properties::preserving(ShapeRule::Index(x, spec)),
-            Transpose(x) => Properties::preserving(ShapeRule::Transpose(x)),
-            Diag(x) => Properties::preserving(ShapeRule::Diag(x)),
-            VStack(xs) => Properties {
-                shape: ShapeRule::Stack(xs, Shape::try_vstack),
-                sign: OutputSign::Operands(SignRule::Add),
-                curvature: Request::Operands(CurvatureRule::Add),
-            },
-            HStack(xs) => Properties {
-                shape: ShapeRule::Stack(xs, Shape::try_hstack),
-                sign: OutputSign::Operands(SignRule::Add),
-                curvature: Request::Operands(CurvatureRule::Add),
-            },
+            Reshape(_, shape) => structural::reshape_properties(shape),
+            Index(x, spec) => structural::index_properties(x, spec),
+            Transpose(x) => structural::transpose_properties(x),
+            Diag(x) => structural::diag_properties(x),
+            VStack(xs) => structural::vstack_properties(xs),
+            HStack(xs) => structural::hstack_properties(xs),
         }
     }
 }
