@@ -90,3 +90,21 @@ impl Canonicalize for atoms::Power {
         ctx.canonicalize_power(&self.0, self.1, objective)
     }
 }
+
+impl Canonicalize for atoms::QuadForm {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, objective: bool) -> CanonExpr {
+        ctx.canonicalize_quad_form(&self.0[0], &self.0[1], objective)
+    }
+}
+
+impl Canonicalize for atoms::SumSquares {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, objective: bool) -> CanonExpr {
+        ctx.canonicalize_sum_squares(&self.0, objective)
+    }
+}
+
+impl Canonicalize for atoms::QuadOverLin {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_quad_over_lin(&self.0[0], &self.0[1])
+    }
+}

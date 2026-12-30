@@ -28,11 +28,7 @@ impl ExprKind {
             ExprKind::Variable(_) | ExprKind::Constant(_) => {}
             ExprKind::Atom(atom) => atom.args().iter().rev().for_each(visit),
 
-            ExprKind::Add(a, b)
-            | ExprKind::Mul(a, b)
-            | ExprKind::MatMul(a, b)
-            | ExprKind::QuadForm(a, b)
-            | ExprKind::QuadOverLin(a, b) => {
+            ExprKind::Add(a, b) | ExprKind::Mul(a, b) | ExprKind::MatMul(a, b) => {
                 visit(b);
                 visit(a);
             }
@@ -43,7 +39,6 @@ impl ExprKind {
             | ExprKind::Index(a, _)
             | ExprKind::Transpose(a)
             | ExprKind::Trace(a)
-            | ExprKind::SumSquares(a)
             | ExprKind::Cumsum(a, _)
             | ExprKind::Diag(a) => {
                 visit(a);

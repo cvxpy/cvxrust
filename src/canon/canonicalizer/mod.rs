@@ -271,10 +271,6 @@ impl<'a> CanonContext<'a> {
 
             // Nonlinear atoms - introduce auxiliary variables and cone constraints
             ExprKind::Atom(atom) => atom.canonicalize(self, for_objective),
-            ExprKind::QuadForm(x, p) => self.canonicalize_quad_form(x, p, for_objective),
-            ExprKind::SumSquares(x) => self.canonicalize_sum_squares(x, for_objective),
-            ExprKind::QuadOverLin(x, y) => self.canonicalize_quad_over_lin(x, y),
-
             // Exponential cone atoms
             // Power cone atoms
             // Additional affine atoms

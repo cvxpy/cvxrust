@@ -9,12 +9,12 @@ SPDX-License-Identifier: Apache-2.0
 //! expression is convex, concave, affine, or unknown.
 
 use super::analysis::{Analysis, Request};
-use super::composition::Composition;
-use super::monotonicity::Monotonicity;
+
 use super::sign::Sign;
 #[cfg(test)]
 use crate::expr::Array;
 
+#[cfg(test)]
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
 
@@ -142,9 +142,6 @@ pub(super) enum CurvatureRule<'a> {
     Negate,
     Add,
     Multiply(&'a Expr, &'a Expr),
-    AffineInput(Curvature),
-    QuadForm(&'a Expr, &'a Expr),
-    QuadOverLin,
 }
 
 impl<'a> CurvatureRule<'a> {
@@ -164,9 +161,6 @@ impl<'a> CurvatureRule<'a> {
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
             | Cumsum(..) | Diag(_) => Self::Preserve,
             Atom(atom) => Self::Atom(atom.as_ref()),
-            SumSquares(_) => Self::AffineInput(Curvature::Convex),
-            QuadForm(x, p) => Self::QuadForm(x, p),
-            QuadOverLin(..) => Self::QuadOverLin,
         };
         Operands(rule)
     }
@@ -174,9 +168,6 @@ impl<'a> CurvatureRule<'a> {
     pub(super) fn decisive(&self, input: Curvature) -> bool {
         match self {
             Self::Atom(atom) => atom.decisive(input),
-            // The matrix must be a literal. Its curvature is irrelevant.
-            Self::QuadForm(..) => true,
-            Self::QuadOverLin => !input.is_affine(),
             Self::Add | Self::Multiply(..) => input == Curvature::Unknown,
             _ => false,
         }
@@ -196,12 +187,6 @@ impl<'a> CurvatureRule<'a> {
                 .copied()
                 .fold(Curvature::Constant, add_curvature),
             Self::Multiply(a, b) => mul_curvature(a, b, inputs, sign),
-            Self::AffineInput(result) if inputs[0].is_affine() => result,
-            Self::QuadForm(x, p) if inputs[0].is_affine() => quad_form_curvature(x, p),
-            Self::QuadOverLin if inputs[0].is_affine() => {
-                Composition::Convex.apply([(inputs[1], Monotonicity::DECREASING)])
-            }
-            _ => Curvature::Unknown,
         }
     }
 }
@@ -228,29 +213,6 @@ fn mul_curvature(
         Sign::Nonpositive => other.negate(),
         Sign::Unknown if other.is_affine() => Curvature::Affine,
         Sign::Unknown => Curvature::Unknown,
-    }
-}
-
-fn quad_form_curvature(x: &Expr, p: &Expr) -> Curvature {
-    let Some(p) = p.constant_value() else {
-        return Curvature::Unknown;
-    };
-    let Ok(x_shape) = x.try_shape() else {
-        return Curvature::Unknown;
-    };
-    let p_shape = p.shape();
-    if x_shape.ndim() > 2
-        || x_shape.cols() != 1
-        || x_shape.rows() != p_shape.rows()
-        || p_shape.rows() != p_shape.cols()
-    {
-        return Curvature::Unknown;
-    }
-    match semidefinite::analyze(p).map(|a| a.kind) {
-        Some(Definiteness::Zero) => Curvature::Constant,
-        Some(Definiteness::Psd) => Curvature::Convex,
-        Some(Definiteness::Nsd) => Curvature::Concave,
-        _ => Curvature::Unknown,
     }
 }
 

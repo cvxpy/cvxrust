@@ -26,6 +26,7 @@ impl Composition {
             || (direction.nonincreasing && input == decreasing)
     }
 
+    #[cfg(test)]
     pub fn apply(self, inputs: impl IntoIterator<Item = (Curvature, Monotonicity)>) -> Curvature {
         if !inputs.into_iter().all(|(c, m)| self.accepts(c, m)) {
             return Curvature::Unknown;

@@ -12,8 +12,6 @@ use rustc_hash::FxHashMap;
 use super::{Array, Expr, ExprId};
 use crate::expr::ExprKind;
 
-use crate::expr::semidefinite::{self, Definiteness};
-
 #[derive(Clone)]
 pub(crate) enum ConstantEvaluation {
     Value(Array),
@@ -24,7 +22,7 @@ pub(crate) enum ConstantEvaluation {
 pub(super) fn reduction_input(expr: &Expr) -> Option<&Expr> {
     match expr.kind() {
         ExprKind::Atom(atom) => atom.sparse_input(),
-        ExprKind::Sum(x, None) | ExprKind::SumSquares(x) | ExprKind::QuadOverLin(x, _) => Some(x),
+        ExprKind::Sum(x, None) => Some(x),
         _ => None,
     }
 }
@@ -153,8 +151,10 @@ fn fold_constant(
         if allow_nonfinite {
             if let Some(value) = reduction_input(expr).and_then(Expr::constant_value) {
                 results.push(Value(value.clone()));
-                if let ExprKind::QuadOverLin(_, y) = expr.kind() {
-                    pending.push(Visit(y, false));
+                if let ExprKind::Atom(atom) = expr.kind() {
+                    for arg in atom.args()[1..].iter().rev() {
+                        pending.push(Visit(arg, false));
+                    }
                 }
                 continue;
             }
@@ -188,33 +188,17 @@ fn fold_constant(
 fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<ConstantEvaluation> {
     use ConstantEvaluation::{InvalidDomain, Value};
 
-    let corrected_matrix = if let ExprKind::QuadForm(x, p) = expr.kind() {
-        let p = p.constant_value()?;
-        let analysis = semidefinite::analyze(p)?;
-        let shape = x.try_shape().ok()?;
-        if analysis.kind == Definiteness::Indefinite
-            || shape.cols() != 1
-            || shape.rows() != analysis.matrix.nrows()
-        {
-            return None;
-        }
-        Some(analysis.matrix)
-    } else {
-        None
-    };
+    if let ExprKind::Atom(atom) = expr.kind() {
+        atom.prepare_fold(&mut values)?;
+    }
     if invalid {
         // A domain violation can only represent infeasibility for a well-shaped expression.
         expr.try_shape().ok()?;
         return Some(InvalidDomain);
     }
-    if let Some(matrix) = corrected_matrix {
-        // Use the same semidefinite correction as quadratic canonicalization.
-        values[1] = Array::Dense(matrix);
-    }
-
     let in_domain = match expr.kind() {
         ExprKind::Atom(atom) => atom.in_domain(&values)?,
-        ExprKind::QuadOverLin(_, _) => values[1].scalar_entry()? > 0.0,
+
         _ => true,
     };
     if !in_domain {

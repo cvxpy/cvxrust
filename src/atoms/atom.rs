@@ -38,7 +38,11 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
 
     fn compose(&self, inputs: &[Curvature], sign: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
         let outer = self.curvature();
-        if inputs.contains(&Curvature::Unknown) {
+        if inputs
+            .iter()
+            .enumerate()
+            .any(|(i, c)| *c == Curvature::Unknown || (self.requires_affine(i) && !c.is_affine()))
+        {
             return Curvature::Unknown;
         }
         let rule = match outer {
@@ -51,7 +55,7 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
             if input.is_affine() {
                 continue;
             }
-            if self.requires_affine(i) || !rule.accepts(input, self.monotonicity(i, sign)) {
+            if !rule.accepts(input, self.monotonicity(i, sign)) {
                 return Curvature::Unknown;
             }
         }
@@ -60,6 +64,15 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
 
     fn valid_parameters(&self) -> bool {
         true
+    }
+
+    fn validate(&self) -> crate::Result<()> {
+        Ok(())
+    }
+
+    /// Apply any correction needed to use the same data as the solver.
+    fn prepare_fold(&self, _values: &mut [Array]) -> Option<()> {
+        Some(())
     }
 
     /// Check constant operands before applying the numerical kernel.

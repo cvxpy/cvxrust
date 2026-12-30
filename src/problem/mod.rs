@@ -72,7 +72,10 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
             }
             ExprKind::Constant(c) => c.shape.validate_storage()?,
             ExprKind::MatMul(a, b) => validate_matmul(a, b)?,
-            ExprKind::QuadOverLin(_, y) => validate_scalar(y, "quad_over_lin denominator")?,
+            ExprKind::Atom(atom) => {
+                atom.validate()?;
+                node.validate_result_storage()?;
+            }
             ExprKind::Promote(_, shape) | ExprKind::Reshape(_, shape) => {
                 shape.validate_storage()?
             }
@@ -84,15 +87,17 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
         // needs a visit, and only an oversized numerator requires proof that
         // the ratio can be folded without building a dense cone.
         if let Some(input) = sparse_reduction_input(node) {
-            if let ExprKind::QuadOverLin(_, y) = node.kind() {
-                let mut fold = inside_fold;
-                if !inside_fold {
-                    if let Err(error) = input.shape().validate_storage() {
-                        required_folds.push((y, error));
-                        fold = true;
+            if let ExprKind::Atom(atom) = node.kind() {
+                for y in atom.args()[1..].iter().rev() {
+                    let mut fold = inside_fold;
+                    if !inside_fold {
+                        if let Err(error) = input.shape().validate_storage() {
+                            required_folds.push((y, error));
+                            fold = true;
+                        }
                     }
+                    pending.push((y, fold));
                 }
-                pending.push((y, fold));
             }
         } else {
             node.kind()
@@ -119,7 +124,7 @@ fn validate_matmul(a: &Expr, b: &Expr) -> Result<()> {
     shape.validate_storage()
 }
 
-fn validate_scalar(expr: &Expr, name: &str) -> Result<()> {
+pub(crate) fn validate_scalar(expr: &Expr, name: &str) -> Result<()> {
     if expr.try_shape()?.is_scalar_like() {
         Ok(())
     } else {

@@ -139,12 +139,6 @@ pub(crate) enum ExprKind {
     MatMul(Expr, Expr),
 
     // Nonlinear atoms
-    /// Quadratic form: `x^T P x`.
-    QuadForm(Expr, Expr),
-    /// Sum of squares of all entries.
-    SumSquares(Expr),
-    /// `sum_squares(x) / y` for scalar `y`.
-    QuadOverLin(Expr, Expr),
 
     // Additional affine atoms
     /// Cumulative sum preserving shape: `None` or `Some(0)` accumulates down
@@ -179,9 +173,6 @@ impl fmt::Debug for Expr {
             Trace(a) => node.field("trace", &a.id()),
             MatMul(a, b) => node.field("matmul", &(a.id(), b.id())),
             Atom(atom) => node.field(atom.name(), &ids(atom.args())),
-            QuadForm(x, p) => node.field("quad_form", &(x.id(), p.id())),
-            SumSquares(a) => node.field("sum_squares", &a.id()),
-            QuadOverLin(x, y) => node.field("quad_over_lin", &(x.id(), y.id())),
             Cumsum(a, axis) => node.field("cumsum", &(a.id(), axis)),
             Diag(a) => node.field("diag", &a.id()),
         }
@@ -321,9 +312,6 @@ impl Expr {
                     }),
                     ExprKind::VStack(xs) => ShapeRule::Stack(xs, Shape::try_vstack),
                     ExprKind::HStack(xs) => ShapeRule::Stack(xs, Shape::try_hstack),
-                    ExprKind::QuadForm(..)
-                    | ExprKind::QuadOverLin(..)
-                    | ExprKind::SumSquares(_) => ShapeRule::Scalar,
                 };
                 match rule {
                     ShapeRule::Fixed(shape) => shape.clone(),

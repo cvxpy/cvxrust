@@ -146,7 +146,7 @@ fn test_canonicalize_norm2() {
 #[test]
 fn test_canonicalize_sum_squares_objective() {
     let x = variable(5);
-    let s = Expr::new(ExprKind::SumSquares(x));
+    let s = Expr::atom(crate::atoms::SumSquares(x));
     let result = canonicalize(&s, true, &mut VariableDomains::default());
     assert!(matches!(result.expr, CanonExpr::Quadratic(_)));
     assert!(result.constraints.is_empty());

@@ -10,7 +10,6 @@ SPDX-License-Identifier: Apache-2.0
 
 use super::analysis::{Analysis, Request};
 
-use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
 
 /// Sign of an expression.
@@ -140,19 +139,6 @@ impl SignRule {
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
             | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
             Atom(atom) => atom.sign(),
-            SumSquares(_) | QuadOverLin(..) => Known(Sign::Nonnegative),
-            QuadForm(_, p) => Known(
-                match p
-                    .constant_value()
-                    .and_then(semidefinite::analyze)
-                    .map(|a| a.kind)
-                {
-                    Some(Definiteness::Zero) => Sign::Zero,
-                    Some(Definiteness::Psd) => Sign::Nonnegative,
-                    Some(Definiteness::Nsd) => Sign::Nonpositive,
-                    _ => Sign::Unknown,
-                },
-            ),
         }
     }
 

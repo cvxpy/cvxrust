@@ -14,11 +14,11 @@ pub mod affine;
 mod atom;
 pub(crate) mod broadcast;
 pub(crate) mod exponential;
-pub mod nonlinear;
 pub(crate) mod norms;
 pub(crate) mod piecewise;
 pub(crate) mod power;
 pub(crate) use atom::{Atom, ShapeRule};
+pub(crate) mod quadratic;
 
 // Re-export affine operations
 pub use affine::{
@@ -28,10 +28,10 @@ pub use affine::{
 
 // Re-export nonlinear atoms
 pub use exponential::{entropy, exp, log};
-pub use nonlinear::{quad_form, quad_over_lin, sum_squares};
 pub use norms::{abs, norm, norm_fro, norm_inf, norm1, norm2};
 pub use piecewise::{maximum, minimum, neg_part, pos};
 pub use power::{power, sqrt};
+pub use quadratic::{quad_form, quad_over_lin, sum_squares};
 
 pub(crate) use norms::{Abs, MatrixNorm, Norm1, Norm2, NormInf};
 
@@ -40,3 +40,5 @@ pub(crate) use piecewise::{Maximum, Minimum, NegPart, Pos};
 pub(crate) use exponential::{Entropy, Exp, Log};
 
 pub(crate) use power::Power;
+
+pub(crate) use quadratic::{QuadForm, QuadOverLin, SumSquares};
