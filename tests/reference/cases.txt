@@ -1,0 +1,49 @@
+case sign curvature status [value [bound_duals...]]
+abs/x NONNEGATIVE CONVEX optimal 0.0000000
+abs/exp NONNEGATIVE CONVEX optimal 1.0000000 0.99997
+abs/-exp NONNEGATIVE CONVEX optimal 1.0000000 0.99997
+abs/shift NONNEGATIVE UNKNOWN rejected
+abs/sqrt NONNEGATIVE UNKNOWN rejected
+abs/-sqrt NONNEGATIVE UNKNOWN rejected
+norm1/x NONNEGATIVE CONVEX optimal 0.0000000
+norm1/exp NONNEGATIVE CONVEX optimal 2.0000000 0.99993 0.99993
+norm1/-exp NONNEGATIVE CONVEX optimal 2.0000000 0.99993 0.99993
+norm1/shift NONNEGATIVE UNKNOWN rejected
+norm1/sqrt NONNEGATIVE UNKNOWN rejected
+norm1/-sqrt NONNEGATIVE UNKNOWN rejected
+norm2/x NONNEGATIVE CONVEX optimal 0.0000000
+norm2/exp NONNEGATIVE CONVEX optimal 1.4142136 0.70705 0.70705
+norm2/-exp NONNEGATIVE CONVEX optimal 1.4142136 0.70705 0.70705
+norm2/shift NONNEGATIVE UNKNOWN rejected
+norm2/sqrt NONNEGATIVE UNKNOWN rejected
+norm2/-sqrt NONNEGATIVE UNKNOWN rejected
+norm_inf/x NONNEGATIVE CONVEX optimal 0.0000000
+norm_inf/exp NONNEGATIVE CONVEX optimal 1.0000000
+norm_inf/-exp NONNEGATIVE CONVEX optimal 1.0000000
+norm_inf/shift NONNEGATIVE UNKNOWN rejected
+norm_inf/sqrt NONNEGATIVE UNKNOWN rejected
+norm_inf/-sqrt NONNEGATIVE UNKNOWN rejected
+fro/x NONNEGATIVE CONVEX optimal 0.0000000
+fro/exp NONNEGATIVE CONVEX optimal 2.4494897 0.40824 0.40824 0.40824 0.40824 0.40824 0.40824
+fro/-exp NONNEGATIVE CONVEX optimal 2.4494897 0.40824 0.40824 0.40824 0.40824 0.40824 0.40824
+fro/shift NONNEGATIVE UNKNOWN rejected
+fro/sqrt NONNEGATIVE UNKNOWN rejected
+fro/-sqrt NONNEGATIVE UNKNOWN rejected
+induced1/x NONNEGATIVE CONVEX optimal 0.0000000
+induced1/exp NONNEGATIVE CONVEX optimal 2.0000000
+induced1/-exp NONNEGATIVE CONVEX optimal 2.0000000
+induced1/shift NONNEGATIVE UNKNOWN rejected
+induced1/sqrt NONNEGATIVE UNKNOWN rejected
+induced1/-sqrt NONNEGATIVE UNKNOWN rejected
+induced_inf/x NONNEGATIVE CONVEX optimal 0.0000000
+induced_inf/exp NONNEGATIVE CONVEX optimal 3.0000000
+induced_inf/-exp NONNEGATIVE CONVEX optimal 3.0000000
+induced_inf/shift NONNEGATIVE UNKNOWN rejected
+induced_inf/sqrt NONNEGATIVE UNKNOWN rejected
+induced_inf/-sqrt NONNEGATIVE UNKNOWN rejected
+maximum UNKNOWN CONVEX optimal 1.0000000 1.00000
+power NONNEGATIVE CONVEX optimal 1.0000000 2.00000
+ratio NONNEGATIVE CONVEX optimal 0.5000000 1.00000
+log UNKNOWN CONVEX optimal 0.0000000 1.00001
+domain UNKNOWN CONVEX infeasible
+cumulative_sum UNKNOWN AFFINE optimal 61.0000000 6.00000 5.00000 4.00000 3.00000 2.00000 1.00000
