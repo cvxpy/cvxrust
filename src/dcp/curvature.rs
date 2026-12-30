@@ -140,13 +140,12 @@ impl Expr {
             ExprKind::Transpose(a) => a.curvature(),
             ExprKind::Trace(a) => a.curvature(),
 
-            ExprKind::NormInf(x) => signed_convex(x.curvature(), || x.sign()),
-            ExprKind::Norm1(x)
+            ExprKind::NormInf(x)
+            | ExprKind::Norm1(x)
             | ExprKind::Norm2(x)
             | ExprKind::Abs(x)
-            | ExprKind::InducedNorm(x, _)
-            | ExprKind::SumSquares(x)
-            | ExprKind::Exp(x) => {
+            | ExprKind::InducedNorm(x, _) => signed_convex(x.curvature(), || x.sign()),
+            ExprKind::SumSquares(x) | ExprKind::Exp(x) => {
                 if x.is_affine() {
                     Curvature::Convex
                 } else {

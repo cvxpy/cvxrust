@@ -42,6 +42,11 @@ SPDX-License-Identifier: Apache-2.0
 //! - **Objective:** `minimize(convex)` or `maximize(concave)`
 //! - **Constraints:** `convex <= concave`, `concave >= convex`, `affine == affine`
 //!
+//! Absolute value, supported norms, and positive even powers are convex for
+//! affine, nonnegative convex, or nonpositive concave arguments. For example,
+//! `norm2(&exp(&x))` is convex. A bound such as `x.ge(0.0)` does not change
+//! the sign inferred for `x` during DCP analysis.
+//!
 //! Operators `+`, `-`, `*`, and `/` act elementwise with broadcasting.
 //! Use [`matmul`] for matrix multiplication.
 //!
