@@ -10,7 +10,6 @@ use nalgebra::DMatrix;
 
 use super::{Array, Expr, ExprId, ExprKind, Shape};
 
-mod affine;
 mod broadcast;
 mod constant;
 pub(crate) mod numeric;
@@ -20,8 +19,8 @@ mod structural;
 pub(crate) mod tests;
 
 use crate::atoms::arithmetic::{eval_add, eval_matmul, eval_mul, eval_neg, eval_promote};
+use crate::atoms::reductions::{eval_cumsum, eval_sum, eval_trace};
 use crate::atoms::{exponential, norms, piecewise, power, quadratic};
-use affine::{eval_cumsum, eval_sum, eval_trace};
 pub(crate) use broadcast::{broadcast_arrays, broadcast_pair};
 pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
 use structural::{eval_diag, eval_hstack, eval_index, eval_reshape, eval_transpose, eval_vstack};

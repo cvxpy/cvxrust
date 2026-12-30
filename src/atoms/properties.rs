@@ -12,6 +12,7 @@ use super::norms;
 use super::piecewise;
 use super::power;
 use super::quadratic;
+use super::reductions;
 use crate::dcp::{Curvature, Request, Sign, curvature::CurvatureRule, sign::SignRule};
 use crate::expr::{Array, Expr, ExprKind, IndexSpec, Shape};
 
@@ -90,9 +91,9 @@ impl ExprKind {
             Mul(a, b) => arithmetic::mul_properties(a, b),
             MatMul(a, b) => arithmetic::matmul_properties(a, b),
             Promote(_, shape) => arithmetic::promote_properties(shape),
-            Sum(_, None) | Trace(_) => Properties::preserving(ShapeRule::Scalar),
-            Sum(x, Some(axis)) => Properties::preserving(ShapeRule::Sum(x, *axis)),
-            Cumsum(x, _) => Properties::preserving(ShapeRule::Same(x)),
+            Sum(_, None) | Trace(_) => reductions::scalar_properties(),
+            Sum(x, Some(axis)) => reductions::sum_axis_properties(x, *axis),
+            Cumsum(x, _) => reductions::cumsum_properties(x),
             Reshape(_, shape) => Properties::preserving(ShapeRule::Fixed(shape)),
             Index(x, spec) => Properties::preserving(ShapeRule::Index(x, spec)),
             Transpose(x) => Properties::preserving(ShapeRule::Transpose(x)),
