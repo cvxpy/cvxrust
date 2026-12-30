@@ -38,7 +38,11 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
 
     fn compose(&self, inputs: &[Curvature], sign: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
         let outer = self.curvature();
+        if inputs.contains(&Curvature::Unknown) {
+            return Curvature::Unknown;
+        }
         let rule = match outer {
+            Curvature::Affine => return inputs[0],
             Curvature::Convex => Composition::Convex,
             Curvature::Concave => Composition::Concave,
             _ => return outer,
@@ -47,14 +51,15 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
             if input.is_affine() {
                 continue;
             }
-            if input == Curvature::Unknown
-                || self.requires_affine(i)
-                || !rule.accepts(input, self.monotonicity(i, sign))
-            {
+            if self.requires_affine(i) || !rule.accepts(input, self.monotonicity(i, sign)) {
                 return Curvature::Unknown;
             }
         }
         outer
+    }
+
+    fn valid_parameters(&self) -> bool {
+        true
     }
 
     /// Check constant operands before applying the numerical kernel.

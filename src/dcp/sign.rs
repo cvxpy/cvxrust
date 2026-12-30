@@ -9,7 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 //! or have unknown sign. Sign information is used in DCP composition rules.
 
 use super::analysis::{Analysis, Request};
-use crate::expr::power::PowerKind;
+
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
 
@@ -153,11 +153,6 @@ impl SignRule {
                     _ => Sign::Unknown,
                 },
             ),
-            Power(_, p) => match PowerKind::classify(*p) {
-                Some(PowerKind::Identity) => Operands(Self::Preserve),
-                Some(_) => Known(Sign::Nonnegative),
-                None => Known(Sign::Unknown),
-            },
         }
     }
 

@@ -277,8 +277,6 @@ impl<'a> CanonContext<'a> {
 
             // Exponential cone atoms
             // Power cone atoms
-            ExprKind::Power(x, p) => self.canonicalize_power(x, *p, for_objective),
-
             // Additional affine atoms
             ExprKind::Cumsum(x, axis) => self.canonicalize_cumsum(x, *axis),
             ExprKind::Diag(x) => self.canonicalize_diag(x),

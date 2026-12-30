@@ -84,3 +84,9 @@ impl Canonicalize for atoms::Entropy {
         ctx.canonicalize_entropy(&self.0)
     }
 }
+
+impl Canonicalize for atoms::Power {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, objective: bool) -> CanonExpr {
+        ctx.canonicalize_power(&self.0, self.1, objective)
+    }
+}

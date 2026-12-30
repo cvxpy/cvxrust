@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use super::{Array, Expr, ExprId};
 use crate::expr::ExprKind;
-use crate::expr::power::PowerKind;
+
 use crate::expr::semidefinite::{self, Definiteness};
 
 #[derive(Clone)]
@@ -142,7 +142,7 @@ fn fold_constant(
                 }
             }
         }
-        if matches!(expr.kind(), ExprKind::Power(_, p) if PowerKind::classify(*p).is_none()) {
+        if matches!(expr.kind(), ExprKind::Atom(atom) if !atom.valid_parameters()) {
             return None;
         }
         expr.validate_result_storage().ok()?;
@@ -215,10 +215,6 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
     let in_domain = match expr.kind() {
         ExprKind::Atom(atom) => atom.in_domain(&values)?,
         ExprKind::QuadOverLin(_, _) => values[1].scalar_entry()? > 0.0,
-        ExprKind::Power(_, p) => {
-            let kind = PowerKind::classify(*p)?;
-            all_entries(&values[0], |x| kind.contains(x))
-        }
         _ => true,
     };
     if !in_domain {

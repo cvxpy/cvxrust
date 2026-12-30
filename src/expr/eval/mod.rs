@@ -25,7 +25,6 @@ pub(crate) use constant::{
     ConstantEvaluation, ConstantEvaluator, all_entries, sparse_reduction_input,
 };
 use nonlinear::{eval_quad_form, eval_quad_over_lin, eval_sum_squares};
-use numeric::eval_elementwise;
 use structural::{
     eval_diag, eval_hstack, eval_index, eval_promote, eval_reshape, eval_transpose, eval_vstack,
 };
@@ -256,7 +255,6 @@ impl Expr {
             ExprKind::QuadForm(x, p) => eval_quad_form(evaluate(x)?, evaluate(p)?),
             ExprKind::SumSquares(a) => evaluate(a).map(|v| Array::Scalar(eval_sum_squares(&v))),
             ExprKind::QuadOverLin(x, y) => eval_quad_over_lin(evaluate(x)?, evaluate(y)?),
-            ExprKind::Power(a, p) => evaluate(a).map(|v| eval_elementwise(v, |x| x.powf(*p))),
             ExprKind::Cumsum(a, axis) => evaluate(a).and_then(|v| eval_cumsum(v, *axis)),
             ExprKind::Diag(a) => evaluate(a).and_then(|v| eval_diag(v, &a.try_shape()?)),
         }

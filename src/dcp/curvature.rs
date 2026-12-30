@@ -9,12 +9,12 @@ SPDX-License-Identifier: Apache-2.0
 //! expression is convex, concave, affine, or unknown.
 
 use super::analysis::{Analysis, Request};
-use super::composition::{Composition, signed_convex};
+use super::composition::Composition;
 use super::monotonicity::Monotonicity;
 use super::sign::Sign;
 #[cfg(test)]
 use crate::expr::Array;
-use crate::expr::power::PowerKind;
+
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
 
@@ -143,12 +143,8 @@ pub(super) enum CurvatureRule<'a> {
     Add,
     Multiply(&'a Expr, &'a Expr),
     AffineInput(Curvature),
-    Compose(Composition, Monotonicity),
-    SignedConvex(&'a Expr),
     QuadForm(&'a Expr, &'a Expr),
     QuadOverLin,
-    ZeroPower,
-    ConvexPower(&'a Expr),
 }
 
 impl<'a> CurvatureRule<'a> {
@@ -171,19 +167,6 @@ impl<'a> CurvatureRule<'a> {
             SumSquares(_) => Self::AffineInput(Curvature::Convex),
             QuadForm(x, p) => Self::QuadForm(x, p),
             QuadOverLin(..) => Self::QuadOverLin,
-            Power(x, p) => match PowerKind::classify(*p) {
-                Some(PowerKind::Zero) => Self::ZeroPower,
-                Some(PowerKind::Identity) => Self::Preserve,
-                Some(PowerKind::Even) => Self::SignedConvex(x),
-                Some(PowerKind::Convex) => Self::ConvexPower(x),
-                Some(PowerKind::Concave) => {
-                    Self::Compose(Composition::Concave, Monotonicity::INCREASING)
-                }
-                Some(PowerKind::Negative) => {
-                    Self::Compose(Composition::Convex, Monotonicity::DECREASING)
-                }
-                None => return Known(Curvature::Unknown),
-            },
         };
         Operands(rule)
     }
@@ -191,7 +174,6 @@ impl<'a> CurvatureRule<'a> {
     pub(super) fn decisive(&self, input: Curvature) -> bool {
         match self {
             Self::Atom(atom) => atom.decisive(input),
-            Self::Compose(outer, direction) => !outer.accepts(input, *direction),
             // The matrix must be a literal. Its curvature is irrelevant.
             Self::QuadForm(..) => true,
             Self::QuadOverLin => !input.is_affine(),
@@ -214,19 +196,10 @@ impl<'a> CurvatureRule<'a> {
                 .copied()
                 .fold(Curvature::Constant, add_curvature),
             Self::Multiply(a, b) => mul_curvature(a, b, inputs, sign),
-            Self::Compose(outer, direction) => outer.apply(inputs.iter().map(|&c| (c, direction))),
-            Self::SignedConvex(x) => signed_convex(inputs[0], || sign(x)),
             Self::AffineInput(result) if inputs[0].is_affine() => result,
             Self::QuadForm(x, p) if inputs[0].is_affine() => quad_form_curvature(x, p),
             Self::QuadOverLin if inputs[0].is_affine() => {
                 Composition::Convex.apply([(inputs[1], Monotonicity::DECREASING)])
-            }
-            Self::ZeroPower if inputs[0] != Curvature::Unknown => Curvature::Constant,
-            // An epigraph cannot impose a lower bound on a nonlinear input.
-            Self::ConvexPower(x)
-                if inputs[0].is_affine() || (inputs[0].is_convex() && sign(x).is_nonneg()) =>
-            {
-                Curvature::Convex
             }
             _ => Curvature::Unknown,
         }

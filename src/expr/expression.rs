@@ -145,8 +145,6 @@ pub(crate) enum ExprKind {
     SumSquares(Expr),
     /// `sum_squares(x) / y` for scalar `y`.
     QuadOverLin(Expr, Expr),
-    /// Power: `x^p` (elementwise).
-    Power(Expr, f64),
 
     // Additional affine atoms
     /// Cumulative sum preserving shape: `None` or `Some(0)` accumulates down
@@ -184,7 +182,6 @@ impl fmt::Debug for Expr {
             QuadForm(x, p) => node.field("quad_form", &(x.id(), p.id())),
             SumSquares(a) => node.field("sum_squares", &a.id()),
             QuadOverLin(x, y) => node.field("quad_over_lin", &(x.id(), y.id())),
-            Power(a, p) => node.field("power", &(a.id(), p)),
             Cumsum(a, axis) => node.field("cumsum", &(a.id(), axis)),
             Diag(a) => node.field("diag", &a.id()),
         }
@@ -324,7 +321,6 @@ impl Expr {
                     }),
                     ExprKind::VStack(xs) => ShapeRule::Stack(xs, Shape::try_vstack),
                     ExprKind::HStack(xs) => ShapeRule::Stack(xs, Shape::try_hstack),
-                    ExprKind::Power(x, _) => ShapeRule::Same(x),
                     ExprKind::QuadForm(..)
                     | ExprKind::QuadOverLin(..)
                     | ExprKind::SumSquares(_) => ShapeRule::Scalar,
