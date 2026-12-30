@@ -37,7 +37,7 @@ pub fn norm_inf(x: &Expr) -> Expr {
 /// | `f64::INFINITY` | Largest absolute entry | Maximum absolute row sum |
 ///
 /// The norm of a scalar is its absolute value. Empty inputs have norm zero.
-/// Use [`norm_fro`] for the Euclidean norm of all matrix entries.
+/// Use [`norm_fro`](crate::norm_fro) for the Euclidean norm of all matrix entries.
 ///
 /// # Panics
 ///

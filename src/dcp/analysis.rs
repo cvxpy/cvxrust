@@ -182,7 +182,7 @@ mod tests {
     use crate::prelude::*;
 
     #[test]
-    fn deep_negations_on_a_small_stack() {
+    fn deep_negations_and_nested_norms_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
@@ -192,6 +192,13 @@ mod tests {
                 // The outer atom needs the sign of the whole nonlinear chain.
                 assert_eq!(abs(&expr).curvature(), Curvature::Convex);
                 assert!(Problem::minimize(expr).is_dcp());
+
+                let x = variable(2);
+                let nested = (0..20_000).fold(exp(&x), |e, _| norm2(&e));
+                assert!(nested.shape().is_scalar());
+                assert_eq!(nested.variables(), [x.id()]);
+                assert!(format!("{nested:?}").len() < 256);
+                assert!(Problem::minimize(nested).is_dcp());
             })
             .unwrap()
             .join()
@@ -214,7 +221,7 @@ mod tests {
     fn signed_composition_reuses_signs_and_skips_affine_arguments() {
         let x = variable(());
         let y = exp(&x);
-        let expr = norm2(&y) + abs(&y) + abs(&x);
+        let expr = norm2(&y) + abs(&y) + abs(&x) + norm2(&x);
         let mut analysis = Analysis::default();
         assert_eq!(analysis.curvature(&expr), Curvature::Convex);
         assert_eq!(analysis.sign_visits, [y.id()]);
@@ -256,7 +263,7 @@ mod tests {
     #[test]
     fn pruning_a_wide_minimum_resumes_its_parent_at_the_next_operand() {
         let x = variable(());
-        let positive = exp(&x);
+        let positive = norm2(&exp(&x));
         let negative = -&positive;
         let skipped = log(&x);
         let inner = minimum(
