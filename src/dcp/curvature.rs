@@ -14,6 +14,7 @@ use super::monotonicity::Monotonicity;
 use super::sign::Sign;
 #[cfg(test)]
 use crate::expr::Array;
+#[cfg(test)]
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
 
@@ -144,7 +145,7 @@ pub(crate) enum CurvatureRule<'a> {
     Compose(Composition, Monotonicity),
     SignedConvex(&'a Expr),
     QuadForm(&'a Expr, &'a Expr),
-    QuadOverLin,
+    AffineFirst(Composition, Monotonicity),
     ZeroPower,
     ConvexPower(&'a Expr),
 }
@@ -163,7 +164,7 @@ impl<'a> CurvatureRule<'a> {
             Self::Compose(outer, direction) => !outer.accepts(input, *direction),
             // The matrix must be a literal. Its curvature is irrelevant.
             Self::QuadForm(..) => true,
-            Self::QuadOverLin => !input.is_affine(),
+            Self::AffineFirst(..) => !input.is_affine(),
             Self::Add | Self::Multiply(..) => input == Curvature::Unknown,
             _ => false,
         }
@@ -181,9 +182,11 @@ impl<'a> CurvatureRule<'a> {
             Self::Compose(outer, direction) => outer.apply(inputs.iter().map(|&c| (c, direction))),
             Self::SignedConvex(x) => signed_convex(inputs[0], || sign(x)),
             Self::AffineInput(result) if inputs[0].is_affine() => result,
-            Self::QuadForm(x, p) if inputs[0].is_affine() => quad_form_curvature(x, p),
-            Self::QuadOverLin if inputs[0].is_affine() => {
-                Composition::Convex.apply([(inputs[1], Monotonicity::DECREASING)])
+            Self::QuadForm(x, p) if inputs[0].is_affine() => {
+                crate::atoms::quadratic::quad_form_curvature(x, p)
+            }
+            Self::AffineFirst(outer, direction) if inputs[0].is_affine() => {
+                outer.apply([(inputs[1], direction)])
             }
             Self::ZeroPower if inputs[0] != Curvature::Unknown => Curvature::Constant,
             Self::ConvexPower(x) => {
@@ -216,29 +219,6 @@ fn mul_curvature(
         Sign::Nonpositive => other.negate(),
         Sign::Unknown if other.is_affine() => Curvature::Affine,
         Sign::Unknown => Curvature::Unknown,
-    }
-}
-
-fn quad_form_curvature(x: &Expr, p: &Expr) -> Curvature {
-    let Some(p) = p.constant_value() else {
-        return Curvature::Unknown;
-    };
-    let Ok(x_shape) = x.try_shape() else {
-        return Curvature::Unknown;
-    };
-    let p_shape = p.shape();
-    if x_shape.ndim() > 2
-        || x_shape.cols() != 1
-        || x_shape.rows() != p_shape.rows()
-        || p_shape.rows() != p_shape.cols()
-    {
-        return Curvature::Unknown;
-    }
-    match semidefinite::analyze(p).map(|a| a.kind) {
-        Some(Definiteness::Zero) => Curvature::Constant,
-        Some(Definiteness::Psd) => Curvature::Convex,
-        Some(Definiteness::Nsd) => Curvature::Concave,
-        _ => Curvature::Unknown,
     }
 }
 

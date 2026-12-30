@@ -10,10 +10,9 @@ use std::collections::hash_map::Entry;
 use rustc_hash::FxHashMap;
 
 use super::{Array, Expr, ExprId};
-use crate::atoms::exponential;
+use crate::atoms::{exponential, quadratic};
 use crate::expr::ExprKind;
 use crate::expr::power::PowerKind;
-use crate::expr::semidefinite::{self, Definiteness};
 
 #[derive(Clone)]
 pub(crate) enum ConstantEvaluation {
@@ -196,16 +195,7 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
     use ConstantEvaluation::{InvalidDomain, Value};
 
     let corrected_matrix = if let ExprKind::QuadForm(x, p) = expr.kind() {
-        let p = p.constant_value()?;
-        let analysis = semidefinite::analyze(p)?;
-        let shape = x.try_shape().ok()?;
-        if analysis.kind == Definiteness::Indefinite
-            || shape.cols() != 1
-            || shape.rows() != analysis.matrix.nrows()
-        {
-            return None;
-        }
-        Some(analysis.matrix)
+        Some(quadratic::corrected_matrix(x, p)?)
     } else {
         None
     };
@@ -215,14 +205,13 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
         return Some(InvalidDomain);
     }
     if let Some(matrix) = corrected_matrix {
-        // Use the same semidefinite correction as quadratic canonicalization.
-        values[1] = Array::Dense(matrix);
+        values[1] = matrix;
     }
 
     let in_domain = match expr.kind() {
         ExprKind::Log(_) => all_entries(&values[0], exponential::in_log_domain),
         ExprKind::Entropy(_) => all_entries(&values[0], exponential::in_entropy_domain),
-        ExprKind::QuadOverLin(_, _) => values[1].scalar_entry()? > 0.0,
+        ExprKind::QuadOverLin(_, _) => quadratic::in_ratio_domain(&values[1])?,
         ExprKind::Power(_, p) => {
             let kind = PowerKind::classify(*p)?;
             all_entries(&values[0], |x| kind.contains(x))

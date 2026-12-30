@@ -10,6 +10,7 @@ use super::exponential;
 use super::norms;
 use super::piecewise;
 use super::power;
+use super::quadratic;
 use crate::dcp::{Curvature, Request, Sign, curvature::CurvatureRule, sign::SignRule};
 use crate::expr::{Array, Expr, ExprKind, IndexSpec, Shape};
 
@@ -80,21 +81,9 @@ impl ExprKind {
             Log(x) => exponential::log_properties(x),
             Entropy(x) => exponential::entropy_properties(x),
             Power(x, p) => power::properties(x, *p),
-            QuadForm(x, p) => Properties {
-                shape: ShapeRule::Scalar,
-                sign: OutputSign::QuadForm(p),
-                curvature: Request::Operands(CurvatureRule::QuadForm(x, p)),
-            },
-            QuadOverLin(..) => Properties {
-                shape: ShapeRule::Scalar,
-                sign: OutputSign::Known(Sign::Nonnegative),
-                curvature: Request::Operands(CurvatureRule::QuadOverLin),
-            },
-            SumSquares(_) => Properties {
-                shape: ShapeRule::Scalar,
-                sign: OutputSign::Known(Sign::Nonnegative),
-                curvature: Request::Operands(CurvatureRule::AffineInput(Curvature::Convex)),
-            },
+            QuadForm(x, p) => quadratic::quad_form_properties(x, p),
+            QuadOverLin(..) => quadratic::ratio_properties(),
+            SumSquares(_) => quadratic::sum_squares_properties(),
             Add(a, b) => Properties {
                 shape: ShapeRule::Broadcast(a, b),
                 sign: OutputSign::Operands(SignRule::Add),

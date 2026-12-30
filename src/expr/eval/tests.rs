@@ -1004,15 +1004,6 @@ fn test_eval_matrix_column_slice() {
 }
 
 #[test]
-fn test_eval_sum_squares() -> Result<()> {
-    let (x, ctx) = make_var_vec(vec![1.0, 2.0, 3.0]);
-    let expr = sum_squares(&x);
-    let v = expr.value(&ctx)?.as_scalar()?;
-    assert!((v - 14.0).abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
 fn addition_preserves_operand_grouping() -> Result<()> {
     let (x, ctx) = make_var_scalar(1.0);
     let large = constant(1e20);

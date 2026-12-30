@@ -7,12 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 //! custom [`Evaluable`] context.
 
 use super::{Array, Expr, ExprId, ExprKind, Shape};
-use crate::atoms::{exponential, norms, piecewise, power};
+use crate::atoms::{exponential, norms, piecewise, power, quadratic};
 
 mod affine;
 mod broadcast;
 mod constant;
-mod nonlinear;
 pub(crate) mod numeric;
 mod structural;
 
@@ -23,7 +22,6 @@ pub(crate) use affine::arr_to_dense;
 use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
 pub(crate) use broadcast::broadcast_arrays;
 pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
-use nonlinear::{eval_quad_form, eval_quad_over_lin, eval_sum_squares};
 use structural::{
     eval_diag, eval_hstack, eval_index, eval_promote, eval_reshape, eval_transpose, eval_vstack,
 };
@@ -273,9 +271,13 @@ impl Expr {
                     .collect();
                 arrs.and_then(piecewise::eval_minimum)
             }
-            ExprKind::QuadForm(x, p) => eval_quad_form(evaluate(x)?, evaluate(p)?),
-            ExprKind::SumSquares(a) => evaluate(a).map(|v| Array::Scalar(eval_sum_squares(&v))),
-            ExprKind::QuadOverLin(x, y) => eval_quad_over_lin(evaluate(x)?, evaluate(y)?),
+            ExprKind::QuadForm(x, p) => quadratic::eval_quad_form(evaluate(x)?, evaluate(p)?),
+            ExprKind::SumSquares(a) => {
+                evaluate(a).map(|v| Array::Scalar(quadratic::eval_sum_squares(&v)))
+            }
+            ExprKind::QuadOverLin(x, y) => {
+                quadratic::eval_quad_over_lin(evaluate(x)?, evaluate(y)?)
+            }
             ExprKind::Exp(a) => evaluate(a).map(exponential::eval_exp),
             ExprKind::Log(a) => evaluate(a).map(exponential::eval_log),
             ExprKind::Entropy(a) => evaluate(a).map(exponential::eval_entropy),
