@@ -22,7 +22,6 @@ pub(crate) enum ConstantEvaluation {
 pub(super) fn reduction_input(expr: &Expr) -> Option<&Expr> {
     match expr.kind() {
         ExprKind::Atom(atom) => atom.sparse_input(),
-        ExprKind::Sum(x, None) => Some(x),
         _ => None,
     }
 }
@@ -165,10 +164,7 @@ fn fold_constant(
         let allow_child = match expr.kind() {
             ExprKind::Atom(atom) => atom.allow_nonfinite(allow_nonfinite),
             ExprKind::Index(..) => true,
-            ExprKind::Sum(..)
-            | ExprKind::Cumsum(..)
-            | ExprKind::Trace(..)
-            | ExprKind::VStack(..)
+            ExprKind::VStack(..)
             | ExprKind::HStack(..)
             | ExprKind::Transpose(..)
             | ExprKind::Reshape(..)

@@ -20,13 +20,14 @@ pub(crate) mod piecewise;
 pub(crate) mod power;
 pub(crate) use atom::{Atom, ShapeRule};
 pub(crate) mod quadratic;
+pub(crate) mod reductions;
 
 // Re-export affine operations
 pub use affine::{
-    cumsum, cumsum_axis, diag, flatten, hstack, index, index_col, reshape, select, slice,
-    slice_cols, sum, sum_axis, trace, transpose, vstack,
+    diag, flatten, hstack, index, index_col, reshape, select, slice, slice_cols, transpose, vstack,
 };
 pub use arithmetic::{dot, matmul, promote};
+pub use reductions::{cumsum, cumsum_axis, sum, sum_axis, trace};
 
 // Re-export nonlinear atoms
 pub use exponential::{entropy, exp, log};
@@ -46,3 +47,5 @@ pub(crate) use power::Power;
 pub(crate) use quadratic::{QuadForm, QuadOverLin, SumSquares};
 
 pub(crate) use arithmetic::{Add, MatMul, Mul, Neg, Promote};
+
+pub(crate) use reductions::{Cumsum, Sum, Trace};

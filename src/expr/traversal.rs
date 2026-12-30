@@ -28,12 +28,9 @@ impl ExprKind {
             ExprKind::Variable(_) | ExprKind::Constant(_) => {}
             ExprKind::Atom(atom) => atom.args().iter().rev().for_each(visit),
 
-            ExprKind::Sum(a, _)
-            | ExprKind::Reshape(a, _)
+            ExprKind::Reshape(a, _)
             | ExprKind::Index(a, _)
             | ExprKind::Transpose(a)
-            | ExprKind::Trace(a)
-            | ExprKind::Cumsum(a, _)
             | ExprKind::Diag(a) => {
                 visit(a);
             }

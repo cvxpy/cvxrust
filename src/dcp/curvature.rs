@@ -150,8 +150,7 @@ impl<'a> CurvatureRule<'a> {
             Variable(_) => return Known(Curvature::Affine),
             Constant(_) => return Known(Curvature::Constant),
             VStack(_) | HStack(_) => Self::Add,
-            Sum(..) | Trace(..) | Cumsum(..) | Index(..) | Reshape(..) | Transpose(..)
-            | Diag(..) => Self::Preserve,
+            Index(..) | Reshape(..) | Transpose(..) | Diag(..) => Self::Preserve,
             Atom(atom) if !atom.valid_curvature_input(expr) => return Known(Curvature::Unknown),
             Atom(atom) => Self::Atom(atom.as_ref()),
         };

@@ -140,3 +140,21 @@ impl Canonicalize for atoms::Promote {
         ctx.canonicalize_promote(&self.0, &self.1)
     }
 }
+
+impl Canonicalize for atoms::Sum {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_sum(&self.0, self.1)
+    }
+}
+
+impl Canonicalize for atoms::Cumsum {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_cumsum(&self.0, self.1)
+    }
+}
+
+impl Canonicalize for atoms::Trace {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_trace(&self.0)
+    }
+}

@@ -266,28 +266,6 @@ fn test_eval_diag_preserves_input_shape() {
 }
 
 #[test]
-fn test_eval_trace_rectangular_matrices() -> Result<()> {
-    let ctx = TestCtx(HashMap::new());
-    for (rows, cols, expected) in [
-        (1, 1, 2.0),
-        (2, 1, 2.0),
-        (1, 2, 2.0),
-        (2, 3, 4.0),
-        (3, 2, 4.0),
-    ] {
-        let matrix = DMatrix::from_element(rows, cols, 2.0);
-        for expression in [
-            constant(crate::sparse::dense_to_csc(&matrix)),
-            constant(matrix),
-        ] {
-            let actual = trace(&expression).value(&ctx)?.as_scalar()?;
-            assert!((actual - expected).abs() < 1e-12);
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn dense_result_sizes_are_checked_before_evaluation() {
     let n = isize::MAX as usize / size_of::<f64>();
     let column = constant(nalgebra_sparse::CscMatrix::zeros(n, 1));
@@ -374,61 +352,6 @@ fn sparse_reductions_use_only_stored_entries() -> Result<()> {
         Err(CvxError::InvalidProblem(_))
     ));
     Ok(())
-}
-
-#[test]
-fn test_eval_sum() -> Result<()> {
-    let (x, ctx) = make_var_vec(vec![1.0, 2.0, 3.0]);
-    let expr = sum(&x);
-    let v = expr.value(&ctx)?.as_scalar()?;
-    assert!((v - 6.0).abs() < 1e-10);
-    Ok(())
-}
-
-#[test]
-fn test_eval_cumsum_matrix_axes() {
-    let values = DMatrix::from_vec(2, 3, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    let x = variable((2, 3));
-    let ctx = TestCtx(HashMap::from([(x.id(), Array::Dense(values.clone()))]));
-    for input in [
-        x,
-        constant(values.clone()),
-        constant(crate::sparse::dense_to_csc(&values)),
-    ] {
-        for (expression, entries) in [
-            (cumsum(&input), vec![1.0, 3.0, 3.0, 7.0, 5.0, 11.0]),
-            (cumsum_axis(&input, 0), vec![1.0, 3.0, 3.0, 7.0, 5.0, 11.0]),
-            (cumsum_axis(&input, 1), vec![1.0, 2.0, 4.0, 6.0, 9.0, 12.0]),
-        ] {
-            assert_eq!(expression.shape(), input.shape());
-            let actual = arr_to_dense(expression.value(&ctx).unwrap());
-            assert_eq!(actual.shape(), (2, 3));
-            let expected = DMatrix::from_vec(2, 3, entries);
-            assert!((actual - expected).norm() < 1e-12);
-        }
-    }
-}
-
-#[test]
-fn test_eval_rejects_invalid_sum_axis_before_indexing() {
-    let ctx = TestCtx(HashMap::new());
-    let sum = Expr::new(ExprKind::Sum(reshape(&ones(2), 2), Some(1)));
-    let indexed = Expr::new(ExprKind::Index(sum.clone(), crate::expr::IndexSpec::all()));
-    for expr in [sum, indexed] {
-        assert!(matches!(expr.value(&ctx), Err(CvxError::InvalidProblem(_))));
-    }
-}
-
-#[test]
-fn test_eval_cumsum_rejects_invalid_direct_axis() {
-    let (x, ctx) = make_var_vec(vec![1.0, 2.0, 3.0]);
-    for input in [x, constant(vec![1.0, 2.0, 3.0])] {
-        let expression = Expr::new(ExprKind::Cumsum(input, Some(2)));
-        assert!(matches!(
-            expression.value(&ctx),
-            Err(CvxError::InvalidProblem(_))
-        ));
-    }
 }
 
 #[test]
@@ -564,28 +487,6 @@ fn test_eval_empty_slices_and_affine_transforms() -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[test]
-fn test_eval_empty_matrix_axis_sums() {
-    let x = variable((3, 2));
-    let values = DMatrix::from_element(3, 2, 2.0);
-    let ctx = TestCtx(HashMap::from([(x.id(), Array::Dense(values.clone()))]));
-    for input in [x, constant(values)] {
-        for empty in [
-            slice(&input, 1, 1),
-            slice_cols(&input, 2, 2),
-            select(&input, AxisIndex::Slice(1, 1), AxisIndex::Slice(2, 2)),
-        ] {
-            for (axis, length) in [(0, empty.shape().cols()), (1, empty.shape().rows())] {
-                let reduced = sum_axis(&empty, axis);
-                assert_eq!(reduced.shape(), Shape::vector(length));
-                let values = arr_to_dense(reduced.value(&ctx).unwrap());
-                assert_eq!(values.shape(), (length, 1));
-                assert!(values.iter().all(|value| value.abs() < 1e-12));
-            }
-        }
-    }
 }
 
 #[test]

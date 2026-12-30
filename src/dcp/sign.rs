@@ -133,8 +133,7 @@ impl SignRule {
             }),
             Constant(c) => Known(array_sign(&c.value)),
             VStack(_) | HStack(_) => Operands(Self::Add),
-            Sum(..) | Trace(..) | Cumsum(..) | Index(..) | Reshape(..) | Transpose(..)
-            | Diag(..) => Operands(Self::Preserve),
+            Index(..) | Reshape(..) | Transpose(..) | Diag(..) => Operands(Self::Preserve),
             Atom(atom) => atom.sign(),
         }
     }

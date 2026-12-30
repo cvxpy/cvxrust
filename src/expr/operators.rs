@@ -273,10 +273,7 @@ fn is_constant_divisor(expr: &Expr) -> bool {
         ExprKind::Atom(atom) => {
             atom.allows_division() && atom.args().iter().all(is_constant_divisor)
         }
-        ExprKind::Sum(a, _)
-        | ExprKind::Cumsum(a, _)
-        | ExprKind::Trace(a)
-        | ExprKind::Reshape(a, _)
+        ExprKind::Reshape(a, _)
         | ExprKind::Index(a, _)
         | ExprKind::Transpose(a)
         | ExprKind::Diag(a) => is_constant_divisor(a),

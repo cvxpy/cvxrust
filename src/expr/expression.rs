@@ -111,8 +111,6 @@ pub(crate) enum ExprKind {
     Constant(ConstantData),
 
     // Affine atoms
-    /// Summation with optional axis.
-    Sum(Expr, Option<usize>),
     /// Reshape to new shape.
     Reshape(Expr, Shape),
     /// Indexing/slicing.
@@ -123,15 +121,10 @@ pub(crate) enum ExprKind {
     HStack(Vec<Expr>),
     /// Transpose.
     Transpose(Expr),
-    /// Matrix trace.
-    Trace(Expr),
 
     // Nonlinear atoms
 
     // Additional affine atoms
-    /// Cumulative sum preserving shape: `None` or `Some(0)` accumulates down
-    /// each matrix column, and `Some(1)` accumulates across each row.
-    Cumsum(Expr, Option<usize>),
     /// Diagonal matrix from vector (or diagonal of matrix).
     Diag(Expr),
 }
@@ -148,15 +141,12 @@ impl fmt::Debug for Expr {
         match self.kind() {
             Variable(v) => node.field("variable", v),
             Constant(c) => node.field("constant", c),
-            Sum(a, axis) => node.field("sum", &(a.id(), axis)),
             Reshape(a, shape) => node.field("reshape", &(a.id(), shape)),
             Index(a, spec) => node.field("index", &(a.id(), spec)),
             VStack(args) => node.field("vstack", &ids(args)),
             HStack(args) => node.field("hstack", &ids(args)),
             Transpose(a) => node.field("transpose", &a.id()),
-            Trace(a) => node.field("trace", &a.id()),
             Atom(atom) => node.field(atom.name(), &ids(atom.args())),
-            Cumsum(a, axis) => node.field("cumsum", &(a.id(), axis)),
             Diag(a) => node.field("diag", &a.id()),
         }
         .finish()
@@ -276,9 +266,6 @@ impl Expr {
                     ExprKind::Atom(atom) => atom.shape(),
                     ExprKind::Variable(v) => ShapeRule::Fixed(&v.shape),
                     ExprKind::Constant(c) => ShapeRule::Fixed(&c.shape),
-                    ExprKind::Sum(_, None) | ExprKind::Trace(_) => ShapeRule::Scalar,
-                    ExprKind::Sum(x, Some(axis)) => ShapeRule::Sum(x, *axis),
-                    ExprKind::Cumsum(x, _) => ShapeRule::Same(x),
                     ExprKind::Reshape(_, s) => ShapeRule::Fixed(s),
                     ExprKind::Index(x, s) => ShapeRule::Index(x, s),
                     ExprKind::Transpose(x) => ShapeRule::Transform(x, Shape::transpose),
@@ -483,11 +470,11 @@ mod tests {
         }));
 
         assert_eq!(
-            Expr::new(ExprKind::Sum(x.clone(), Some(0))).shape(),
+            Expr::atom(crate::atoms::Sum(x.clone(), Some(0))).shape(),
             Shape::vector(3)
         );
         assert_eq!(
-            Expr::new(ExprKind::Sum(x, Some(1))).shape(),
+            Expr::atom(crate::atoms::Sum(x, Some(1))).shape(),
             Shape::vector(2)
         );
     }
@@ -502,7 +489,7 @@ mod tests {
             nonpos: false,
         }));
 
-        let _ = Expr::new(ExprKind::Sum(x, Some(2))).shape();
+        let _ = Expr::atom(crate::atoms::Sum(x, Some(2))).shape();
     }
 
     #[test]

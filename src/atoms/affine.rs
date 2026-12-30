@@ -3,26 +3,9 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Affine atom constructors for reductions, indexing, and matrix operations.
+//! Shape transformations, indexing, and stacking.
 
 use crate::expr::{AxisIndex, Expr, ExprKind, IndexSpec, Shape};
-
-/// Sum of all elements. The sum of an empty expression is zero.
-pub fn sum(expr: &Expr) -> Expr {
-    Expr::new(ExprKind::Sum(expr.clone(), None))
-}
-
-/// Sum along a specific axis. Empty sums are zero.
-pub fn sum_axis(expr: &Expr, axis: usize) -> Expr {
-    let shape = expr.shape();
-    assert!(
-        axis < shape.ndim().max(1),
-        "axis {} out of bounds for shape {}",
-        axis,
-        shape
-    );
-    Expr::new(ExprKind::Sum(expr.clone(), Some(axis)))
-}
 
 /// Reshape an expression to a new shape.
 pub fn reshape(expr: &Expr, shape: impl Into<Shape>) -> Expr {
@@ -46,11 +29,6 @@ pub fn flatten(expr: &Expr) -> Expr {
 /// Transpose an expression.
 pub fn transpose(expr: &Expr) -> Expr {
     Expr::new(ExprKind::Transpose(expr.clone()))
-}
-
-/// Matrix trace.
-pub fn trace(expr: &Expr) -> Expr {
-    Expr::new(ExprKind::Trace(expr.clone()))
 }
 
 /// Vertical stack (row-wise concatenation).
@@ -173,55 +151,6 @@ fn axis_index_drops_axis(selector: AxisIndex) -> bool {
     matches!(selector, AxisIndex::Index(_))
 }
 
-/// Cumulative sum along axis 0, preserving the expression shape.
-///
-/// Returns `cumsum([x_1, x_2, x_3]) = [x_1, x_1 + x_2, x_1 + x_2 + x_3]`.
-/// For matrices, accumulation proceeds independently down each column.
-/// Scalars are unchanged. Use [`cumsum_axis`] to choose a matrix axis.
-pub fn cumsum(expr: &Expr) -> Expr {
-    Expr::new(ExprKind::Cumsum(expr.clone(), None))
-}
-
-/// Cumulative sum along a specific axis, preserving the expression shape.
-///
-/// Axis 0 accumulates down each matrix column; axis 1 accumulates across each
-/// row. Scalar and vector expressions support axis 0. A scalar is unchanged.
-/// Valid axes are determined by the expression shape, as with [`sum_axis`].
-///
-/// # Panics
-///
-/// Panics if `axis` is out of bounds for the expression shape.
-///
-/// # Example
-///
-/// ```
-/// use cvxrust::prelude::*;
-/// # fn main() -> Result<()> {
-///
-/// let x = variable((2, 2));
-/// // Column-major data for [[1, 3], [2, 4]].
-/// let values = constant(nalgebra::DMatrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]));
-/// let solution = Problem::minimize(sum(&x))
-///     .subject_to([x.eq(values)])
-///     .solve()?;
-///
-/// assert_eq!(solution.status, SolveStatus::Optimal);
-/// let down_columns = cumsum(&x).value(&solution)?;        // [[1, 3], [3, 7]]
-/// let across_rows = cumsum_axis(&x, 1).value(&solution)?; // [[1, 4], [2, 6]]
-/// # Ok(())
-/// # }
-/// ```
-pub fn cumsum_axis(expr: &Expr, axis: usize) -> Expr {
-    let shape = expr.shape();
-    assert!(
-        axis < shape.ndim().max(1),
-        "axis {} out of bounds for shape {}",
-        axis,
-        shape
-    );
-    Expr::new(ExprKind::Cumsum(expr.clone(), Some(axis)))
-}
-
 /// Diagonal matrix from vector, or diagonal of matrix.
 ///
 /// - Vector input: Creates diagonal matrix with vector on diagonal
@@ -233,63 +162,7 @@ pub fn diag(expr: &Expr) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expr::{VariableBuilder, variable};
-
-    #[test]
-    fn test_sum() {
-        let x = variable((3, 4));
-        let s = sum(&x);
-        assert_eq!(s.shape(), Shape::scalar());
-    }
-
-    #[test]
-    fn test_sum_axis_vector_shape() {
-        let x = variable(3);
-        let s = sum_axis(&x, 0);
-        assert_eq!(s.shape(), Shape::scalar());
-    }
-
-    #[test]
-    #[should_panic(expected = "axis 1 out of bounds for shape (3,)")]
-    fn test_sum_axis_invalid_axis_panics() {
-        let x = variable(3);
-        let _ = sum_axis(&x, 1);
-    }
-
-    #[test]
-    fn test_cumsum_shape_and_metadata() {
-        for shape in [Shape::scalar(), Shape::vector(3), Shape::matrix(2, 3)] {
-            let x = VariableBuilder::new(shape.clone()).nonneg().build();
-            let mut expressions = vec![cumsum(&x)];
-            for axis in 0..shape.ndim().max(1) {
-                expressions.push(cumsum_axis(&x, axis));
-            }
-            for expression in expressions {
-                assert_eq!(expression.shape(), shape);
-                assert_eq!(expression.variables(), x.variables());
-                assert_eq!(expression.curvature(), x.curvature());
-                assert_eq!(expression.sign(), x.sign());
-            }
-        }
-    }
-
-    #[test]
-    #[should_panic]
-    fn test_cumsum_axis_rejects_scalar_axis_one() {
-        let _ = cumsum_axis(&variable(()), 1);
-    }
-
-    #[test]
-    #[should_panic]
-    fn test_cumsum_axis_rejects_vector_axis_one() {
-        let _ = cumsum_axis(&variable(3), 1);
-    }
-
-    #[test]
-    #[should_panic]
-    fn test_cumsum_axis_rejects_matrix_axis_two() {
-        let _ = cumsum_axis(&variable((2, 3)), 2);
-    }
+    use crate::expr::variable;
 
     #[test]
     #[should_panic(expected = "cannot reshape size 3 into shape (2, 2)")]

@@ -188,7 +188,7 @@ mod tests {
         };
         for source in [
             matmul(&eye(2), &x),
-            Expr::new(ExprKind::Sum(x.clone(), Some(1))),
+            Expr::atom(crate::atoms::Sum(x.clone(), Some(1))),
             Expr::new(ExprKind::Index(x, bad_range)),
         ] {
             let quadratic = Problem::minimize(quad_form(&source, &eye(2)));

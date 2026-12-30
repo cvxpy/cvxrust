@@ -98,7 +98,7 @@ fn test_canonicalize_cumsum_raw_axis_one_scalar_and_vector() {
     for shape in [Shape::scalar(), Shape::vector(3)] {
         let x = variable(shape.clone());
         let x_id = x.id();
-        let expr = Expr::new(ExprKind::Cumsum(x, Some(1)));
+        let expr = Expr::atom(crate::atoms::Cumsum(x, Some(1)));
         let result = canonicalize(&expr, false, &mut VariableDomains::default());
         assert_eq!(result.expr.as_linear().shape, shape);
         assert_eq!(result.aux_vars.len(), 1);
@@ -122,14 +122,14 @@ fn test_canonicalize_cumsum_raw_axis_one_scalar_and_vector() {
 #[test]
 #[should_panic]
 fn test_canonicalize_cumsum_invalid_axis_constant() {
-    let expr = Expr::new(ExprKind::Cumsum(constant(1.0), Some(2)));
+    let expr = Expr::atom(crate::atoms::Cumsum(constant(1.0), Some(2)));
     let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 
 #[test]
 #[should_panic]
 fn test_canonicalize_cumsum_invalid_axis_variable() {
-    let expr = Expr::new(ExprKind::Cumsum(variable((2, 3)), Some(2)));
+    let expr = Expr::atom(crate::atoms::Cumsum(variable((2, 3)), Some(2)));
     let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 
@@ -639,7 +639,7 @@ fn test_canonicalize_sum_axis_vector_returns_scalar() {
 fn test_canonicalize_sum_axis_invalid_direct_expr_panics() {
     let x = variable((2, 3));
     let _ = canonicalize(
-        &Expr::new(ExprKind::Sum(x, Some(2))),
+        &Expr::atom(crate::atoms::Sum(x, Some(2))),
         false,
         &mut VariableDomains::default(),
     );

@@ -10,7 +10,6 @@ use nalgebra::DMatrix;
 
 use super::{Array, Expr, ExprId, ExprKind, Shape};
 
-mod affine;
 mod broadcast;
 mod constant;
 pub(crate) mod numeric;
@@ -19,7 +18,6 @@ mod structural;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use affine::{eval_cumsum, eval_sum, eval_trace};
 pub(crate) use broadcast::{broadcast_arrays, broadcast_pair};
 pub(crate) use constant::{
     ConstantEvaluation, ConstantEvaluator, all_entries, sparse_reduction_input,
@@ -139,10 +137,9 @@ impl Expr {
     pub(crate) fn validate_result_storage(&self) -> crate::Result<()> {
         match self.kind() {
             ExprKind::Atom(atom) => atom.validate_storage(self),
-            ExprKind::Sum(_, Some(_))
-            | ExprKind::VStack(_)
-            | ExprKind::HStack(_)
-            | ExprKind::Diag(_) => self.try_evaluation_shape()?.validate_storage(),
+            ExprKind::VStack(_) | ExprKind::HStack(_) | ExprKind::Diag(_) => {
+                self.try_evaluation_shape()?.validate_storage()
+            }
             _ => Ok(()),
         }
     }
@@ -219,7 +216,6 @@ impl Expr {
                 .numeric(&mut |x| evaluate(x).map(Into::into))
                 .map(|result| result.value),
 
-            ExprKind::Sum(a, axis) => evaluate(a).and_then(|v| eval_sum(v, *axis)),
             ExprKind::Reshape(a, shape) => evaluate(a).and_then(|v| eval_reshape(v, shape)),
             ExprKind::Index(a, spec) => {
                 evaluate(a).and_then(|v| eval_index(v, &a.try_shape()?, spec))
@@ -233,8 +229,6 @@ impl Expr {
                 arrs.and_then(eval_hstack)
             }
             ExprKind::Transpose(a) => evaluate(a).map(eval_transpose),
-            ExprKind::Trace(a) => evaluate(a).map(eval_trace),
-            ExprKind::Cumsum(a, axis) => evaluate(a).and_then(|v| eval_cumsum(v, *axis)),
             ExprKind::Diag(a) => evaluate(a).and_then(|v| eval_diag(v, &a.try_shape()?)),
         }
     }
