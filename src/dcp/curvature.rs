@@ -8,15 +8,14 @@ SPDX-License-Identifier: Apache-2.0
 //! This module implements the curvature rules that determine whether an
 //! expression is convex, concave, affine, or unknown.
 
-use super::analysis::{Analysis, Request};
+use super::analysis::Analysis;
 
-use super::sign::Sign;
 #[cfg(test)]
 use crate::expr::Array;
 
+use crate::expr::Expr;
 #[cfg(test)]
 use crate::expr::semidefinite::{self, Definiteness};
-use crate::expr::{Expr, ExprKind};
 
 /// Curvature of an expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,54 +130,6 @@ impl Expr {
     /// Check if this expression is affine.
     pub fn is_affine(&self) -> bool {
         self.curvature().is_affine()
-    }
-}
-
-/// A curvature rule receives the operand curvatures in expression order.
-/// Only rules that need more information retain references to the inputs.
-pub(super) enum CurvatureRule<'a> {
-    Atom(&'a dyn crate::atoms::Atom),
-    Preserve,
-    Add,
-}
-
-impl<'a> CurvatureRule<'a> {
-    pub(super) fn of(expr: &'a Expr) -> Request<Curvature, Self> {
-        use ExprKind::*;
-        use Request::{Known, Operands};
-        let rule = match expr.kind() {
-            Variable(_) => return Known(Curvature::Affine),
-            Constant(_) => return Known(Curvature::Constant),
-            VStack(_) | HStack(_) => Self::Add,
-            Index(..) | Reshape(..) | Transpose(..) | Diag(..) => Self::Preserve,
-            Atom(atom) if !atom.valid_curvature_input(expr) => return Known(Curvature::Unknown),
-            Atom(atom) => Self::Atom(atom.as_ref()),
-        };
-        Operands(rule)
-    }
-
-    pub(super) fn decisive(&self, input: Curvature) -> bool {
-        match self {
-            Self::Atom(atom) => atom.decisive(input),
-            Self::Add => input == Curvature::Unknown,
-            Self::Preserve => false,
-        }
-    }
-
-    pub(super) fn apply(
-        self,
-        inputs: &[Curvature],
-        mut sign: impl FnMut(&Expr) -> Sign,
-    ) -> Curvature {
-        match self {
-            Self::Atom(atom) => atom.compose(inputs, &mut sign),
-            Self::Preserve => inputs[0],
-
-            Self::Add => inputs
-                .iter()
-                .copied()
-                .fold(Curvature::Constant, add_curvature),
-        }
     }
 }
 

@@ -163,12 +163,6 @@ fn fold_constant(
         // Domain violations always propagate, even from an unselected entry.
         let allow_child = match expr.kind() {
             ExprKind::Atom(atom) => atom.allow_nonfinite(allow_nonfinite),
-            ExprKind::Index(..) => true,
-            ExprKind::VStack(..)
-            | ExprKind::HStack(..)
-            | ExprKind::Transpose(..)
-            | ExprKind::Reshape(..)
-            | ExprKind::Diag(..) => allow_nonfinite,
             _ => false,
         };
         expr.kind()

@@ -76,9 +76,6 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
                 atom.validate()?;
                 node.validate_result_storage()?;
             }
-            ExprKind::Reshape(_, shape) => shape.validate_storage()?,
-            ExprKind::Index(source, spec) => spec.validate_for(&source.try_shape()?)?,
-            _ => node.validate_result_storage()?,
         }
 
         // Sparse reductions read the literal directly. Only the denominator

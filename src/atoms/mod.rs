@@ -3,14 +3,8 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Atom functions for building expressions.
-//!
-//! Atoms are the building blocks of optimization problems. They include:
-//!
-//! - **Affine atoms**: Operations that preserve linearity (add, mul, sum, reshape, etc.)
-//! - **Nonlinear atoms**: Operations with specific curvature (norms, quadratic forms, etc.)
+//! Private atom families with public constructors re-exported by the crate.
 
-pub mod affine;
 pub(crate) mod arithmetic;
 mod atom;
 pub(crate) mod broadcast;
@@ -21,15 +15,14 @@ pub(crate) mod power;
 pub(crate) use atom::{Atom, ShapeRule};
 pub(crate) mod quadratic;
 pub(crate) mod reductions;
+pub(crate) mod structural;
 
-// Re-export affine operations
-pub use affine::{
-    diag, flatten, hstack, index, index_col, reshape, select, slice, slice_cols, transpose, vstack,
-};
 pub use arithmetic::{dot, matmul, promote};
 pub use reductions::{cumsum, cumsum_axis, sum, sum_axis, trace};
+pub use structural::{
+    diag, flatten, hstack, index, index_col, reshape, select, slice, slice_cols, transpose, vstack,
+};
 
-// Re-export nonlinear atoms
 pub use exponential::{entropy, exp, log};
 pub use norms::{abs, norm, norm_fro, norm_inf, norm1, norm2};
 pub use piecewise::{maximum, minimum, neg_part, pos};
@@ -49,3 +42,5 @@ pub(crate) use quadratic::{QuadForm, QuadOverLin, SumSquares};
 pub(crate) use arithmetic::{Add, MatMul, Mul, Neg, Promote};
 
 pub(crate) use reductions::{Cumsum, Sum, Trace};
+
+pub(crate) use structural::{Diag, HStack, Index, Reshape, Transpose, VStack};

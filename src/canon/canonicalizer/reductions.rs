@@ -158,3 +158,39 @@ impl Canonicalize for atoms::Trace {
         ctx.canonicalize_trace(&self.0)
     }
 }
+
+impl Canonicalize for atoms::Index {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_index(&self.0, &self.1)
+    }
+}
+
+impl Canonicalize for atoms::Reshape {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_reshape(&self.0, &self.1)
+    }
+}
+
+impl Canonicalize for atoms::VStack {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_vstack(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::HStack {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_hstack(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::Transpose {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_transpose(&self.0)
+    }
+}
+
+impl Canonicalize for atoms::Diag {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        ctx.canonicalize_diag(&self.0)
+    }
+}

@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use nalgebra::DMatrix;
 
 use super::broadcast::broadcast_exprs;
-use super::transpose;
+use super::structural::transpose;
 use super::{Atom, ShapeRule};
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::{Operand, Values};

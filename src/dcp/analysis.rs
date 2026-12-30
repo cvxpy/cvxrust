@@ -9,7 +9,7 @@ use std::slice;
 
 use rustc_hash::FxHashMap;
 
-use super::curvature::{Curvature, CurvatureRule};
+use super::curvature::Curvature;
 use super::sign::{Sign, SignRule, array_sign};
 use crate::expr::eval::{ConstantEvaluation, ConstantEvaluator};
 use crate::expr::{Expr, ExprId, ExprKind};
@@ -74,19 +74,29 @@ impl Analysis {
             root,
             |a| &mut a.curvatures,
             Self::curvature_rule,
-            CurvatureRule::decisive,
-            |a, rule, inputs| rule.apply(inputs, |x| a.sign(x)),
+            |atom, input| atom.decisive(input),
+            |a, rule, inputs| rule.compose(inputs, &mut |x| a.sign(x)),
         )
     }
 
-    fn curvature_rule<'a>(&mut self, expr: &'a Expr) -> Request<Curvature, CurvatureRule<'a>> {
+    fn curvature_rule<'a>(
+        &mut self,
+        expr: &'a Expr,
+    ) -> Request<Curvature, &'a dyn crate::atoms::Atom> {
         #[cfg(test)]
         self.curvature_visits.push(expr.id());
         // Indexing may discard overflowing entries before compilation.
         if expr.is_constant() || self.constants.evaluate_for_canonicalization(expr).is_some() {
             return Request::Known(Curvature::Constant);
         }
-        CurvatureRule::of(expr)
+        match expr.kind() {
+            ExprKind::Variable(_) => Request::Known(Curvature::Affine),
+            ExprKind::Constant(_) => Request::Known(Curvature::Constant),
+            ExprKind::Atom(atom) if !atom.valid_curvature_input(expr) => {
+                Request::Known(Curvature::Unknown)
+            }
+            ExprKind::Atom(atom) => Request::Operands(atom.as_ref()),
+        }
     }
 
     // Visit operands from left to right. A cache hit contributes the same
@@ -141,12 +151,7 @@ impl Analysis {
                             pending_start: pending.len(),
                             results_start: results.len(),
                         });
-                        match expr.kind() {
-                            ExprKind::Atom(atom) => pending.push(atom.args()),
-                            ExprKind::VStack(args) | ExprKind::HStack(args) => pending.push(args),
-                            kind => kind
-                                .for_each_child_rev(|child| pending.push(slice::from_ref(child))),
-                        }
+                        pending.push(expr.kind().args());
                         continue;
                     }
                 }

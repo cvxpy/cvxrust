@@ -109,24 +109,6 @@ pub(crate) enum ExprKind {
     Variable(VariableData),
     /// A constant value.
     Constant(ConstantData),
-
-    // Affine atoms
-    /// Reshape to new shape.
-    Reshape(Expr, Shape),
-    /// Indexing/slicing.
-    Index(Expr, IndexSpec),
-    /// Vertical stack: `[a; b; ...]`.
-    VStack(Vec<Expr>),
-    /// Horizontal stack: `[a, b, ...]`.
-    HStack(Vec<Expr>),
-    /// Transpose.
-    Transpose(Expr),
-
-    // Nonlinear atoms
-
-    // Additional affine atoms
-    /// Diagonal matrix from vector (or diagonal of matrix).
-    Diag(Expr),
 }
 
 impl fmt::Debug for Expr {
@@ -141,13 +123,7 @@ impl fmt::Debug for Expr {
         match self.kind() {
             Variable(v) => node.field("variable", v),
             Constant(c) => node.field("constant", c),
-            Reshape(a, shape) => node.field("reshape", &(a.id(), shape)),
-            Index(a, spec) => node.field("index", &(a.id(), spec)),
-            VStack(args) => node.field("vstack", &ids(args)),
-            HStack(args) => node.field("hstack", &ids(args)),
-            Transpose(a) => node.field("transpose", &a.id()),
             Atom(atom) => node.field(atom.name(), &ids(atom.args())),
-            Diag(a) => node.field("diag", &a.id()),
         }
         .finish()
     }
@@ -266,18 +242,6 @@ impl Expr {
                     ExprKind::Atom(atom) => atom.shape(),
                     ExprKind::Variable(v) => ShapeRule::Fixed(&v.shape),
                     ExprKind::Constant(c) => ShapeRule::Fixed(&c.shape),
-                    ExprKind::Reshape(_, s) => ShapeRule::Fixed(s),
-                    ExprKind::Index(x, s) => ShapeRule::Index(x, s),
-                    ExprKind::Transpose(x) => ShapeRule::Transform(x, Shape::transpose),
-                    ExprKind::Diag(x) => ShapeRule::Transform(x, |s| {
-                        if s.is_vector() {
-                            Shape::matrix(s.rows(), s.rows())
-                        } else {
-                            Shape::vector(s.rows().min(s.cols()))
-                        }
-                    }),
-                    ExprKind::VStack(xs) => ShapeRule::Stack(xs, Shape::try_vstack),
-                    ExprKind::HStack(xs) => ShapeRule::Stack(xs, Shape::try_hstack),
                 };
                 match rule {
                     ShapeRule::Fixed(shape) => shape.clone(),
@@ -508,7 +472,7 @@ mod tests {
             nonpos: false,
         }));
 
-        let _ = Expr::new(ExprKind::VStack(vec![x, y])).shape();
+        let _ = Expr::atom(crate::atoms::VStack(vec![x, y])).shape();
     }
 
     #[test]
@@ -527,6 +491,6 @@ mod tests {
             nonpos: false,
         }));
 
-        let _ = Expr::new(ExprKind::HStack(vec![x, y])).shape();
+        let _ = Expr::atom(crate::atoms::HStack(vec![x, y])).shape();
     }
 }

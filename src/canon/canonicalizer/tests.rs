@@ -649,7 +649,7 @@ fn test_canonicalize_sum_axis_invalid_direct_expr_panics() {
 #[should_panic(expected = "cannot reshape size 3 into shape (2, 2)")]
 fn test_canonicalize_reshape_size_mismatch_direct_expr_panics() {
     let x = variable(3);
-    let expr = Expr::new(ExprKind::Reshape(x, Shape::matrix(2, 2)));
+    let expr = Expr::atom(crate::atoms::Reshape(x, Shape::matrix(2, 2)));
     let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 
@@ -658,7 +658,7 @@ fn test_canonicalize_reshape_size_mismatch_direct_expr_panics() {
 fn test_canonicalize_vstack_mismatched_columns_direct_expr_panics() {
     let x = variable((2, 3));
     let y = variable((3, 2));
-    let expr = Expr::new(ExprKind::VStack(vec![x, y]));
+    let expr = Expr::atom(crate::atoms::VStack(vec![x, y]));
     let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 
@@ -667,7 +667,7 @@ fn test_canonicalize_vstack_mismatched_columns_direct_expr_panics() {
 fn test_canonicalize_hstack_mismatched_rows_direct_expr_panics() {
     let x = variable((2, 3));
     let y = variable((3, 3));
-    let expr = Expr::new(ExprKind::HStack(vec![x, y]));
+    let expr = Expr::atom(crate::atoms::HStack(vec![x, y]));
     let _ = canonicalize(&expr, false, &mut VariableDomains::default());
 }
 

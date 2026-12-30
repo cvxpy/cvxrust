@@ -122,7 +122,7 @@ pub(crate) enum SignRule {
 impl SignRule {
     pub(super) fn of(kind: &ExprKind) -> Request<Sign, Self> {
         use ExprKind::*;
-        use Request::{Known, Operands};
+        use Request::Known;
         match kind {
             Variable(v) => Known(if v.nonneg {
                 Sign::Nonnegative
@@ -132,8 +132,6 @@ impl SignRule {
                 Sign::Unknown
             }),
             Constant(c) => Known(array_sign(&c.value)),
-            VStack(_) | HStack(_) => Operands(Self::Add),
-            Index(..) | Reshape(..) | Transpose(..) | Diag(..) => Operands(Self::Preserve),
             Atom(atom) => atom.sign(),
         }
     }

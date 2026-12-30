@@ -251,17 +251,11 @@ impl<'a> CanonContext<'a> {
             }
 
             // Affine operations
-            ExprKind::Reshape(a, shape) => self.canonicalize_reshape(a, shape),
-            ExprKind::Index(a, spec) => self.canonicalize_index(a, spec),
-            ExprKind::VStack(exprs) => self.canonicalize_vstack(exprs),
-            ExprKind::HStack(exprs) => self.canonicalize_hstack(exprs),
-            ExprKind::Transpose(a) => self.canonicalize_transpose(a),
             // Nonlinear atoms - introduce auxiliary variables and cone constraints
             ExprKind::Atom(atom) => atom.canonicalize(self, for_objective),
             // Exponential cone atoms
             // Power cone atoms
             // Additional affine atoms
-            ExprKind::Diag(x) => self.canonicalize_diag(x),
         }
     }
 

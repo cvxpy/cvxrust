@@ -22,23 +22,17 @@ impl Expr {
 }
 
 impl ExprKind {
+    pub(crate) fn args(&self) -> &[Expr] {
+        match self {
+            ExprKind::Atom(atom) => atom.args(),
+            ExprKind::Variable(_) | ExprKind::Constant(_) => &[],
+        }
+    }
     // Push children in reverse so a stack processes operands from left to right.
-    pub(crate) fn for_each_child_rev<'a>(&'a self, mut visit: impl FnMut(&'a Expr)) {
+    pub(crate) fn for_each_child_rev<'a>(&'a self, visit: impl FnMut(&'a Expr)) {
         match self {
             ExprKind::Variable(_) | ExprKind::Constant(_) => {}
             ExprKind::Atom(atom) => atom.args().iter().rev().for_each(visit),
-
-            ExprKind::Reshape(a, _)
-            | ExprKind::Index(a, _)
-            | ExprKind::Transpose(a)
-            | ExprKind::Diag(a) => {
-                visit(a);
-            }
-            ExprKind::VStack(exprs) | ExprKind::HStack(exprs) => {
-                for e in exprs.iter().rev() {
-                    visit(e);
-                }
-            }
         }
     }
 }

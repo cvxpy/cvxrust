@@ -376,7 +376,7 @@ mod tests {
     fn test_eval_rejects_invalid_sum_axis_before_indexing() {
         let ctx = TestCtx::default();
         let sum = Expr::atom(Sum(reshape(&ones(2), 2), Some(1)));
-        let indexed = Expr::new(crate::expr::ExprKind::Index(
+        let indexed = Expr::atom(crate::atoms::Index(
             sum.clone(),
             crate::expr::IndexSpec::all(),
         ));
