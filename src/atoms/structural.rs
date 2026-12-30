@@ -113,7 +113,7 @@ impl Atom for VStack {
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
-        Request::Operands(SignRule::Add)
+        Request::Operands(SignRule::ADD)
     }
 
     fn curvature(&self) -> Curvature {
@@ -165,7 +165,7 @@ impl Atom for HStack {
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
-        Request::Operands(SignRule::Add)
+        Request::Operands(SignRule::ADD)
     }
 
     fn curvature(&self) -> Curvature {

@@ -382,6 +382,56 @@ fn test_log_dcp_rules() {
 }
 
 #[test]
+fn finite_constant_logarithm_preserves_signed_composition() {
+    let scale = log(&constant(2.0));
+    assert_eq!(scale.sign(), Sign::Nonnegative);
+    assert_eq!(scale.curvature(), Curvature::Constant);
+    let x = variable(());
+    assert_eq!(norm2(&(scale * exp(&x))).curvature(), Curvature::Convex);
+    assert_eq!(log(&constant(-1.0)).sign(), Sign::Unknown);
+}
+
+#[test]
+fn extrema_use_both_signs_in_either_operand_order() {
+    let declared = VariableBuilder::new(()).nonneg().build();
+    for (x, max_sign, min_sign) in [
+        (declared, Sign::Zero, Sign::Zero),
+        (variable(()), Sign::Nonnegative, Sign::Nonpositive),
+    ] {
+        let zero = constant(0.0);
+        for (max, min) in [
+            (
+                maximum([-&x, zero.clone()]),
+                minimum([x.clone(), zero.clone()]),
+            ),
+            (maximum([zero.clone(), -&x]), minimum([zero, x.clone()])),
+        ] {
+            // An explicit lower bound does not supply a sign declaration.
+            let problem = Problem::minimize(&max - &min).subject_to([x.ge(0.0)]);
+            assert!(problem.is_dcp());
+            assert_eq!(max.sign(), max_sign);
+            assert_eq!(min.sign(), min_sign);
+            assert_eq!(sum_squares(&max).curvature(), Curvature::Convex);
+            assert_eq!(sum_squares(&min).curvature(), Curvature::Convex);
+            if max_sign == Sign::Zero {
+                assert_eq!((&max - constant(1.0)).sign(), Sign::Nonpositive);
+                assert_eq!((&min + constant(1.0)).sign(), Sign::Nonnegative);
+            }
+        }
+    }
+
+    let positive = exp(&variable(()));
+    assert_eq!(
+        maximum([constant(0.0), positive.clone()]).sign(),
+        Sign::Nonnegative
+    );
+    assert_eq!(
+        minimum([constant(0.0), -positive]).sign(),
+        Sign::Nonpositive
+    );
+}
+
+#[test]
 fn test_power_dcp_rules() {
     let x = variable(());
     for (p, expected) in [
@@ -437,6 +487,16 @@ fn test_power_dcp_composition_rules() {
         assert_eq!(power(input, 1.0).curvature(), input.curvature());
     }
     assert_eq!(power(&(&x * &x), 0.0).curvature(), Curvature::Unknown);
+}
+
+#[test]
+fn even_power_rejects_a_sign_changing_convex_input() {
+    let x = variable(());
+    // (x^2 - 1)^6 is 0 at -1 and 1, but 1 at their midpoint.
+    let f = power(&(power(&x, 2.0) - constant(1.0)), 6.0);
+    let problem = Problem::minimize(f);
+    assert!(!problem.is_dcp());
+    assert!(matches!(problem.compile(), Err(CvxError::NotDcp(_))));
 }
 
 #[test]

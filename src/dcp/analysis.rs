@@ -48,7 +48,7 @@ impl Analysis {
             root,
             |a| &mut a.signs,
             Self::sign_rule,
-            SignRule::decisive,
+            SignRule::consume,
             |_, rule, inputs| rule.apply(inputs),
         )
     }
@@ -108,7 +108,7 @@ impl Analysis {
         root: &'a Expr,
         cache: impl Fn(&mut Self) -> &mut FxHashMap<ExprId, T>,
         request: impl Fn(&mut Self, &'a Expr) -> Request<T, Rule>,
-        decisive: impl Fn(&Rule, T) -> bool,
+        consume: impl Fn(&mut Rule, T) -> bool,
         apply: impl Fn(&mut Self, Rule, &[T]) -> T,
     ) -> T {
         // Each pending slice is an unvisited suffix. A wide maximum or
@@ -118,15 +118,17 @@ impl Analysis {
         let mut results = Vec::new();
 
         loop {
-            let (expr, value) = if let Some(frame) = parents.last().filter(|frame| {
-                pending.len() == frame.pending_start
-                    || results[frame.results_start..]
-                        .last()
-                        .is_some_and(|&v| decisive(&frame.rule, v))
-            }) {
-                // A decisive result lets us skip this parent's remaining operands.
-                pending.truncate(frame.pending_start);
+            // A completed child contributes exactly once, including a cache
+            // hit and the last operand of a variadic operation.
+            let complete = parents.last_mut().is_some_and(|frame| {
+                results[frame.results_start..]
+                    .last()
+                    .is_some_and(|&v| consume(&mut frame.rule, v))
+                    || pending.len() == frame.pending_start
+            });
+            let (expr, value) = if complete {
                 let frame = parents.pop().unwrap();
+                pending.truncate(frame.pending_start);
                 let value = apply(self, frame.rule, &results[frame.results_start..]);
                 results.truncate(frame.results_start);
                 (frame.expr, value)
@@ -274,6 +276,26 @@ mod tests {
         let mut analysis = Analysis::default();
         assert_eq!(analysis.sign(&expr), Sign::Nonnegative);
         assert_eq!(analysis.sign_visits, [expr.id(), positive.id()]);
+    }
+
+    #[test]
+    fn zero_and_unknown_determine_the_sign_of_an_extremum() {
+        let x = variable(());
+        let skipped = log(&x);
+        for (expr, expected) in [
+            (
+                maximum([constant(0.0), x.clone(), skipped.clone()]),
+                Sign::Nonnegative,
+            ),
+            (
+                minimum([x.clone(), constant(0.0), skipped.clone()]),
+                Sign::Nonpositive,
+            ),
+        ] {
+            let mut analysis = Analysis::default();
+            assert_eq!(analysis.sign(&expr), expected);
+            assert!(!analysis.sign_visits.contains(&skipped.id()));
+        }
     }
 
     #[test]
