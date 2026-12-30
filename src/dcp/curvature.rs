@@ -8,12 +8,12 @@ SPDX-License-Identifier: Apache-2.0
 //! This module implements the curvature rules that determine whether an
 //! expression is convex, concave, affine, or unknown.
 
+use super::analysis::{Analysis, Request};
 use super::composition::{Composition, signed_convex};
 use super::monotonicity::Monotonicity;
 use super::sign::Sign;
 #[cfg(test)]
 use crate::expr::Array;
-use crate::expr::eval::evaluate_for_canonicalization;
 use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
@@ -115,132 +115,7 @@ impl PsdStatus {
 impl Expr {
     /// Get the curvature of this expression.
     pub fn curvature(&self) -> Curvature {
-        // Indexing may discard an overflowing reduction before the compiled
-        // coefficients are checked.
-        if evaluate_for_canonicalization(self).is_some() {
-            return Curvature::Constant;
-        }
-        match self.kind() {
-            // Leaves
-            ExprKind::Variable(_) => Curvature::Affine,
-            ExprKind::Constant(_) => Curvature::Constant,
-
-            // Affine operations preserve/combine curvatures
-            ExprKind::Add(a, b) => add_curvature(a.curvature(), b.curvature()),
-            ExprKind::Neg(a) => a.curvature().negate(),
-            // A scalar reduction can hide an incompatible product's dimensions.
-            ExprKind::MatMul(..) if self.validate_result_storage().is_err() => Curvature::Unknown,
-            ExprKind::Mul(a, b) | ExprKind::MatMul(a, b) => mul_curvature(a, b),
-            ExprKind::Promote(a, _) => a.curvature(),
-            ExprKind::Sum(a, _) => a.curvature(),
-            ExprKind::Reshape(a, _) => a.curvature(),
-            ExprKind::Index(a, _) => a.curvature(),
-            ExprKind::VStack(exprs) => combine_all_curvatures(exprs),
-            ExprKind::HStack(exprs) => combine_all_curvatures(exprs),
-            ExprKind::Transpose(a) => a.curvature(),
-            ExprKind::Trace(a) => a.curvature(),
-
-            ExprKind::NormInf(x)
-            | ExprKind::Norm1(x)
-            | ExprKind::Norm2(x)
-            | ExprKind::Abs(x)
-            | ExprKind::InducedNorm(x, _) => signed_convex(x.curvature(), || x.sign()),
-            ExprKind::SumSquares(x) | ExprKind::Exp(x) => {
-                if x.is_affine() {
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
-                }
-            }
-            ExprKind::Pos(x) => {
-                Composition::Convex.apply([(x.curvature(), Monotonicity::INCREASING)])
-            }
-            ExprKind::NegPart(x) => {
-                Composition::Convex.apply([(x.curvature(), Monotonicity::DECREASING)])
-            }
-            ExprKind::Maximum(args) => Composition::Convex.apply(
-                args.iter()
-                    .map(|x| (x.curvature(), Monotonicity::INCREASING)),
-            ),
-            ExprKind::Minimum(args) => Composition::Concave.apply(
-                args.iter()
-                    .map(|x| (x.curvature(), Monotonicity::INCREASING)),
-            ),
-            ExprKind::QuadForm(x, p) => {
-                // x^T P x: convex if P is PSD and x is affine
-                //          concave if P is NSD and x is affine
-                if !x.curvature().is_affine() {
-                    return Curvature::Unknown;
-                }
-                let Some(p) = p.constant_value() else {
-                    return Curvature::Unknown;
-                };
-                let Ok(x_shape) = x.try_shape() else {
-                    return Curvature::Unknown;
-                };
-                let p_shape = p.shape();
-                if x_shape.ndim() > 2
-                    || x_shape.cols() != 1
-                    || x_shape.rows() != p_shape.rows()
-                    || p_shape.rows() != p_shape.cols()
-                {
-                    return Curvature::Unknown;
-                }
-                match semidefinite::analyze(p).map(|a| a.kind) {
-                    Some(Definiteness::Zero) => Curvature::Constant,
-                    Some(Definiteness::Psd) => Curvature::Convex,
-                    Some(Definiteness::Nsd) => Curvature::Concave,
-                    _ => Curvature::Unknown,
-                }
-            }
-            ExprKind::QuadOverLin(x, y) => {
-                if !x.is_affine() {
-                    return Curvature::Unknown;
-                }
-                Composition::Convex.apply([(y.curvature(), Monotonicity::DECREASING)])
-            }
-            ExprKind::Log(x) => {
-                Composition::Concave.apply([(x.curvature(), Monotonicity::INCREASING)])
-            }
-            ExprKind::Entropy(x) => {
-                // -x*log(x) is concave when x is affine (and positive)
-                if x.curvature().is_affine() {
-                    Curvature::Concave
-                } else {
-                    Curvature::Unknown
-                }
-            }
-            ExprKind::Power(x, p) => {
-                let Some(kind) = PowerKind::classify(*p) else {
-                    return Curvature::Unknown;
-                };
-                let curvature = x.curvature();
-                match kind {
-                    PowerKind::Zero if curvature != Curvature::Unknown => Curvature::Constant,
-                    PowerKind::Identity => curvature,
-                    PowerKind::Even => signed_convex(curvature, || x.sign()),
-                    // A convex nonlinear input needs a known nonnegative sign:
-                    // imposing its lower bound through an epigraph is not exact.
-                    PowerKind::Convex
-                        if curvature.is_affine()
-                            || (curvature.is_convex() && x.sign().is_nonneg()) =>
-                    {
-                        Curvature::Convex
-                    }
-                    PowerKind::Concave => {
-                        Composition::Concave.apply([(curvature, Monotonicity::INCREASING)])
-                    }
-                    PowerKind::Negative => {
-                        Composition::Convex.apply([(curvature, Monotonicity::DECREASING)])
-                    }
-                    _ => Curvature::Unknown,
-                }
-            }
-
-            // Additional affine atoms
-            ExprKind::Cumsum(x, _) => x.curvature(), // Affine operation
-            ExprKind::Diag(x) => x.curvature(),      // Affine operation
-        }
+        Analysis::default().curvature(self)
     }
 
     /// Check if this expression is convex.
@@ -259,29 +134,119 @@ impl Expr {
     }
 }
 
-/// Handle multiplication curvature.
-fn mul_curvature(a: &Expr, b: &Expr) -> Curvature {
-    let ac = a.curvature();
-    let bc = b.curvature();
+/// A curvature rule receives the operand curvatures in expression order.
+/// Only rules that need more information retain references to the inputs.
+pub(super) enum CurvatureRule<'a> {
+    Preserve,
+    Negate,
+    Add,
+    Multiply(&'a Expr, &'a Expr),
+    AffineInput(Curvature),
+    Compose(Composition, Monotonicity),
+    SignedConvex(&'a Expr),
+    QuadForm(&'a Expr, &'a Expr),
+    QuadOverLin,
+    ZeroPower,
+    ConvexPower(&'a Expr),
+}
 
-    // Canonicalization still visits both operands when a coefficient is zero.
-    if ac == Curvature::Unknown || bc == Curvature::Unknown {
-        return Curvature::Unknown;
+impl<'a> CurvatureRule<'a> {
+    pub(super) fn of(expr: &'a Expr) -> Request<Curvature, Self> {
+        use ExprKind::*;
+        use Request::{Known, Operands};
+        let rule = match expr.kind() {
+            Variable(_) => return Known(Curvature::Affine),
+            Constant(_) => return Known(Curvature::Constant),
+            Add(..) | VStack(_) | HStack(_) => Self::Add,
+            Neg(_) => Self::Negate,
+            // A scalar reduction can hide an incompatible product's dimensions.
+            MatMul(..) if expr.validate_result_storage().is_err() => {
+                return Known(Curvature::Unknown);
+            }
+            Mul(a, b) | MatMul(a, b) => Self::Multiply(a, b),
+            Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
+            | Cumsum(..) | Diag(_) => Self::Preserve,
+            NormInf(x) | Norm1(x) | Norm2(x) | Abs(x) | InducedNorm(x, _) => Self::SignedConvex(x),
+            Exp(_) | SumSquares(_) => Self::AffineInput(Curvature::Convex),
+            Entropy(_) => Self::AffineInput(Curvature::Concave),
+            Pos(_) | Maximum(_) => Self::Compose(Composition::Convex, Monotonicity::INCREASING),
+            NegPart(_) => Self::Compose(Composition::Convex, Monotonicity::DECREASING),
+            Log(_) | Minimum(_) => Self::Compose(Composition::Concave, Monotonicity::INCREASING),
+            QuadForm(x, p) => Self::QuadForm(x, p),
+            QuadOverLin(..) => Self::QuadOverLin,
+            Power(x, p) => match PowerKind::classify(*p) {
+                Some(PowerKind::Zero) => Self::ZeroPower,
+                Some(PowerKind::Identity) => Self::Preserve,
+                Some(PowerKind::Even) => Self::SignedConvex(x),
+                Some(PowerKind::Convex) => Self::ConvexPower(x),
+                Some(PowerKind::Concave) => {
+                    Self::Compose(Composition::Concave, Monotonicity::INCREASING)
+                }
+                Some(PowerKind::Negative) => {
+                    Self::Compose(Composition::Convex, Monotonicity::DECREASING)
+                }
+                None => return Known(Curvature::Unknown),
+            },
+        };
+        Operands(rule)
     }
 
-    if ac.is_constant() && bc.is_constant() {
-        return Curvature::Constant;
+    pub(super) fn decisive(&self, input: Curvature) -> bool {
+        match self {
+            Self::Compose(outer, direction) => !outer.accepts(input, *direction),
+            // The matrix must be a literal. Its curvature is irrelevant.
+            Self::QuadForm(..) => true,
+            Self::QuadOverLin => !input.is_affine(),
+            Self::Add | Self::Multiply(..) => input == Curvature::Unknown,
+            _ => false,
+        }
     }
 
-    let (coefficient, other) = if ac.is_constant() {
-        (a, bc)
-    } else if bc.is_constant() {
-        (b, ac)
-    } else {
+    pub(super) fn apply(self, inputs: &[Curvature], sign: impl FnOnce(&Expr) -> Sign) -> Curvature {
+        match self {
+            Self::Preserve => inputs[0],
+            Self::Negate => inputs[0].negate(),
+            Self::Add => inputs
+                .iter()
+                .copied()
+                .fold(Curvature::Constant, add_curvature),
+            Self::Multiply(a, b) => mul_curvature(a, b, inputs, sign),
+            Self::Compose(outer, direction) => outer.apply(inputs.iter().map(|&c| (c, direction))),
+            Self::SignedConvex(x) => signed_convex(inputs[0], || sign(x)),
+            Self::AffineInput(result) if inputs[0].is_affine() => result,
+            Self::QuadForm(x, p) if inputs[0].is_affine() => quad_form_curvature(x, p),
+            Self::QuadOverLin if inputs[0].is_affine() => {
+                Composition::Convex.apply([(inputs[1], Monotonicity::DECREASING)])
+            }
+            Self::ZeroPower if inputs[0] != Curvature::Unknown => Curvature::Constant,
+            // An epigraph cannot impose a lower bound on a nonlinear input.
+            Self::ConvexPower(x)
+                if inputs[0].is_affine() || (inputs[0].is_convex() && sign(x).is_nonneg()) =>
+            {
+                Curvature::Convex
+            }
+            _ => Curvature::Unknown,
+        }
+    }
+}
+
+fn mul_curvature(
+    a: &Expr,
+    b: &Expr,
+    inputs: &[Curvature],
+    sign: impl FnOnce(&Expr) -> Sign,
+) -> Curvature {
+    // A zero coefficient cannot make an invalid operand DCP.
+    if inputs.contains(&Curvature::Unknown) {
         return Curvature::Unknown;
+    }
+    let (coefficient, other) = match (inputs[0], inputs[1]) {
+        (Curvature::Constant, Curvature::Constant) => return Curvature::Constant,
+        (Curvature::Constant, other) => (a, other),
+        (other, Curvature::Constant) => (b, other),
+        _ => return Curvature::Unknown,
     };
-
-    match coefficient.sign() {
+    match sign(coefficient) {
         Sign::Zero => Curvature::Constant,
         Sign::Nonnegative => other,
         Sign::Nonpositive => other.negate(),
@@ -290,17 +255,27 @@ fn mul_curvature(a: &Expr, b: &Expr) -> Curvature {
     }
 }
 
-/// Combine curvatures for stacking operations.
-fn combine_all_curvatures(exprs: &[Expr]) -> Curvature {
-    if exprs.is_empty() {
-        return Curvature::Constant;
+fn quad_form_curvature(x: &Expr, p: &Expr) -> Curvature {
+    let Some(p) = p.constant_value() else {
+        return Curvature::Unknown;
+    };
+    let Ok(x_shape) = x.try_shape() else {
+        return Curvature::Unknown;
+    };
+    let p_shape = p.shape();
+    if x_shape.ndim() > 2
+        || x_shape.cols() != 1
+        || x_shape.rows() != p_shape.rows()
+        || p_shape.rows() != p_shape.cols()
+    {
+        return Curvature::Unknown;
     }
-
-    let mut result = Curvature::Constant;
-    for e in exprs {
-        result = add_curvature(result, e.curvature());
+    match semidefinite::analyze(p).map(|a| a.kind) {
+        Some(Definiteness::Zero) => Curvature::Constant,
+        Some(Definiteness::Psd) => Curvature::Convex,
+        Some(Definiteness::Nsd) => Curvature::Concave,
+        _ => Curvature::Unknown,
     }
-    result
 }
 
 #[cfg(test)]

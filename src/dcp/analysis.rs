@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use rustc_hash::FxHashMap;
 
+use super::curvature::{Curvature, CurvatureRule};
 use super::sign::{Sign, SignRule, array_sign};
 use crate::expr::eval::{ConstantEvaluation, ConstantEvaluator};
 use crate::expr::{Expr, ExprId};
@@ -16,7 +17,10 @@ use crate::expr::{Expr, ExprId};
 #[derive(Default)]
 pub(super) struct Analysis {
     signs: FxHashMap<ExprId, Sign>,
+    curvatures: FxHashMap<ExprId, Curvature>,
     constants: ConstantEvaluator,
+    #[cfg(test)]
+    curvature_visits: Vec<ExprId>,
     #[cfg(test)]
     sign_visits: Vec<ExprId>,
 }
@@ -30,56 +34,112 @@ struct Frame<'a, Rule> {
     results_start: usize,
 }
 
+/// A query can finish at this node or need facts from its operands.
+pub(super) enum Request<T, Rule> {
+    Known(T),
+    Operands(Rule),
+}
+
 impl Analysis {
     pub(super) fn sign(&mut self, root: &Expr) -> Sign {
+        self.analyze(
+            root,
+            |a| &mut a.signs,
+            Self::sign_rule,
+            SignRule::decisive,
+            |_, rule, inputs| rule.apply(inputs),
+        )
+    }
+
+    fn sign_rule(&mut self, expr: &Expr) -> Request<Sign, SignRule> {
+        #[cfg(test)]
+        self.sign_visits.push(expr.id());
+        // The literal rule can read the stored array without copying it.
+        if expr.is_constant() {
+            return SignRule::of(expr.kind());
+        }
+        match self.constants.evaluate_constant(expr) {
+            Some(ConstantEvaluation::Value(value)) => Request::Known(array_sign(&value)),
+            Some(ConstantEvaluation::InvalidDomain) => Request::Known(Sign::Unknown),
+            None => SignRule::of(expr.kind()),
+        }
+    }
+
+    pub(super) fn curvature(&mut self, root: &Expr) -> Curvature {
+        // Curvature may need a sign, but sign analysis never needs curvature.
+        // Each traversal uses its own stack and both use this query's cache.
+        self.analyze(
+            root,
+            |a| &mut a.curvatures,
+            Self::curvature_rule,
+            CurvatureRule::decisive,
+            |a, rule, inputs| rule.apply(inputs, |x| a.sign(x)),
+        )
+    }
+
+    fn curvature_rule<'a>(&mut self, expr: &'a Expr) -> Request<Curvature, CurvatureRule<'a>> {
+        #[cfg(test)]
+        self.curvature_visits.push(expr.id());
+        // Indexing may discard overflowing entries before compilation.
+        if expr.is_constant() || self.constants.evaluate_for_canonicalization(expr).is_some() {
+            return Request::Known(Curvature::Constant);
+        }
+        CurvatureRule::of(expr)
+    }
+
+    // Visit operands from left to right. A cache hit contributes the same
+    // stack entry as a completed visit, even for the second operand of e + e.
+    fn analyze<'a, T: Copy, Rule>(
+        &mut self,
+        root: &'a Expr,
+        cache: impl Fn(&mut Self) -> &mut FxHashMap<ExprId, T>,
+        request: impl Fn(&mut Self, &'a Expr) -> Request<T, Rule>,
+        decisive: impl Fn(&Rule, T) -> bool,
+        apply: impl Fn(&mut Self, Rule, &[T]) -> T,
+    ) -> T {
         let mut pending = vec![root];
-        let mut parents = Vec::<Frame<SignRule>>::new();
+        let mut parents = Vec::<Frame<Rule>>::new();
         let mut results = Vec::new();
 
         loop {
-            let (expr, sign) = if let Some(frame) = parents.last().filter(|frame| {
+            let (expr, value) = if let Some(frame) = parents.last().filter(|frame| {
                 pending.len() == frame.pending_start
                     || results[frame.results_start..]
                         .last()
-                        .is_some_and(|&s| frame.rule.decisive(s))
+                        .is_some_and(|&v| decisive(&frame.rule, v))
             }) {
                 // A decisive result lets us skip this parent's remaining operands.
                 pending.truncate(frame.pending_start);
                 let frame = parents.pop().unwrap();
-                let sign = frame.rule.apply(&results[frame.results_start..]);
+                let value = apply(self, frame.rule, &results[frame.results_start..]);
                 results.truncate(frame.results_start);
-                (frame.expr, sign)
+                (frame.expr, value)
             } else {
                 let Some(expr) = pending.pop() else {
                     return results[0];
                 };
-                if let Some(&sign) = self.signs.get(&expr.id()) {
-                    results.push(sign);
+                if let Some(&value) = cache(self).get(&expr.id()) {
+                    results.push(value);
                     continue;
                 }
-                #[cfg(test)]
-                self.sign_visits.push(expr.id());
-                let rule = match self.constants.evaluate_constant(expr) {
-                    Some(ConstantEvaluation::Value(value)) => SignRule::Known(array_sign(&value)),
-                    Some(ConstantEvaluation::InvalidDomain) => SignRule::Known(Sign::Unknown),
-                    None => SignRule::of(expr.kind()),
-                };
-                let SignRule::Known(sign) = rule else {
-                    parents.push(Frame {
-                        expr,
-                        rule,
-                        pending_start: pending.len(),
-                        results_start: results.len(),
-                    });
-                    expr.kind().for_each_child_rev(|child| pending.push(child));
-                    continue;
-                };
-                (expr, sign)
+                match request(self, expr) {
+                    Request::Known(value) => (expr, value),
+                    Request::Operands(rule) => {
+                        parents.push(Frame {
+                            expr,
+                            rule,
+                            pending_start: pending.len(),
+                            results_start: results.len(),
+                        });
+                        expr.kind().for_each_child_rev(|child| pending.push(child));
+                        continue;
+                    }
+                }
             };
             if !expr.is_variable() {
-                self.signs.insert(expr.id(), sign);
+                cache(self).insert(expr.id(), value);
             }
-            results.push(sign);
+            results.push(value);
         }
     }
 }
@@ -96,6 +156,10 @@ mod tests {
             .spawn(|| {
                 let expr = (0..20_000).fold(exp(&variable(())), |e, _| -e);
                 assert_eq!(expr.sign(), Sign::Nonnegative);
+                assert_eq!(expr.curvature(), Curvature::Convex);
+                // The outer atom needs the sign of the whole nonlinear chain.
+                assert_eq!(abs(&expr).curvature(), Curvature::Convex);
+                assert!(Problem::minimize(expr).is_dcp());
             })
             .unwrap()
             .join()
@@ -109,7 +173,41 @@ mod tests {
             let mut analysis = Analysis::default();
             assert_eq!(analysis.sign(&expr), Sign::Nonnegative);
             assert_eq!(analysis.sign_visits.len(), depth + 1);
+            assert_eq!(analysis.curvature(&expr), Curvature::Convex);
+            assert_eq!(analysis.curvature_visits.len(), depth + 2);
         }
+    }
+
+    #[test]
+    fn signed_composition_reuses_signs_and_skips_affine_arguments() {
+        let x = variable(());
+        let y = exp(&x);
+        let expr = norm2(&y) + abs(&y) + abs(&x);
+        let mut analysis = Analysis::default();
+        assert_eq!(analysis.curvature(&expr), Curvature::Convex);
+        assert_eq!(analysis.sign_visits, [y.id()]);
+    }
+
+    #[test]
+    fn curvature_prunes_after_an_invalid_argument() {
+        let x = variable(());
+        let later = exp(&x);
+        for expr in [
+            maximum([log(&x), later.clone()]),
+            quad_over_lin(&abs(&x), &later),
+        ] {
+            let mut analysis = Analysis::default();
+            assert_eq!(analysis.curvature(&expr), Curvature::Unknown);
+            assert!(!analysis.curvature_visits.contains(&later.id()));
+        }
+    }
+
+    #[test]
+    fn invalid_constants_have_distinct_sign_and_curvature_results() {
+        let invalid = log(&constant(-1.0));
+        assert_eq!(invalid.sign(), Sign::Unknown);
+        assert_eq!(invalid.curvature(), Curvature::Constant);
+        crate::problem::tests::assert_infeasible(Problem::minimize(invalid));
     }
 
     #[test]

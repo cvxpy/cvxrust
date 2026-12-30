@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 //! This module tracks whether expressions are non-negative, non-positive,
 //! or have unknown sign. Sign information is used in DCP composition rules.
 
-use super::analysis::Analysis;
+use super::analysis::{Analysis, Request};
 use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
@@ -110,9 +110,8 @@ pub(super) fn array_sign(value: &crate::expr::Array) -> Sign {
     }
 }
 
-/// Sign information available before visiting any operands.
+/// How to combine operand signs when the output sign depends on them.
 pub(super) enum SignRule {
-    Known(Sign),
     Preserve,
     Negate,
     Add,
@@ -122,28 +121,29 @@ pub(super) enum SignRule {
 }
 
 impl SignRule {
-    pub(super) fn of(kind: &ExprKind) -> Self {
+    pub(super) fn of(kind: &ExprKind) -> Request<Sign, Self> {
         use ExprKind::*;
+        use Request::{Known, Operands};
         match kind {
-            Variable(v) => Self::Known(if v.nonneg {
+            Variable(v) => Known(if v.nonneg {
                 Sign::Nonnegative
             } else if v.nonpos {
                 Sign::Nonpositive
             } else {
                 Sign::Unknown
             }),
-            Constant(c) => Self::Known(array_sign(&c.value)),
+            Constant(c) => Known(array_sign(&c.value)),
             // Stacking combines sign information just like addition.
-            Add(..) | VStack(_) | HStack(_) => Self::Add,
-            Neg(_) => Self::Negate,
-            Mul(..) | MatMul(..) => Self::Multiply,
+            Add(..) | VStack(_) | HStack(_) => Operands(Self::Add),
+            Neg(_) => Operands(Self::Negate),
+            Mul(..) | MatMul(..) => Operands(Self::Multiply),
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
-            | Cumsum(..) | Diag(_) => Self::Preserve,
+            | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
             Norm1(_) | Norm2(_) | NormInf(_) | InducedNorm(..) | Abs(_) | Pos(_) | NegPart(_)
-            | SumSquares(_) | QuadOverLin(..) | Exp(_) => Self::Known(Sign::Nonnegative),
-            Maximum(_) => Self::Maximum,
-            Minimum(_) => Self::Minimum,
-            QuadForm(_, p) => Self::Known(
+            | SumSquares(_) | QuadOverLin(..) | Exp(_) => Known(Sign::Nonnegative),
+            Maximum(_) => Operands(Self::Maximum),
+            Minimum(_) => Operands(Self::Minimum),
+            QuadForm(_, p) => Known(
                 match p
                     .constant_value()
                     .and_then(semidefinite::analyze)
@@ -155,11 +155,11 @@ impl SignRule {
                     _ => Sign::Unknown,
                 },
             ),
-            Log(_) | Entropy(_) => Self::Known(Sign::Unknown),
+            Log(_) | Entropy(_) => Known(Sign::Unknown),
             Power(_, p) => match PowerKind::classify(*p) {
-                Some(PowerKind::Identity) => Self::Preserve,
-                Some(_) => Self::Known(Sign::Nonnegative),
-                None => Self::Known(Sign::Unknown),
+                Some(PowerKind::Identity) => Operands(Self::Preserve),
+                Some(_) => Known(Sign::Nonnegative),
+                None => Known(Sign::Unknown),
             },
         }
     }
@@ -176,7 +176,6 @@ impl SignRule {
 
     pub(super) fn apply(self, signs: &[Sign]) -> Sign {
         match self {
-            Self::Known(sign) => sign,
             Self::Preserve => signs[0],
             Self::Negate => signs[0].negate(),
             Self::Add => signs.iter().copied().fold(Sign::Zero, add_sign),
