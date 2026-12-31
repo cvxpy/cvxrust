@@ -116,7 +116,8 @@ impl Canonicalize for atoms::QuadOverLin {
         let nonpositive = if fixed_y {
             cy.constant[(0, 0)] <= 0.0
         } else {
-            self.0[1].is_nonpos()
+            // Indexing can reveal a bound, while a hypograph can hide one.
+            ctx.affine_sign(&cy).is_nonpos() || self.0[1].is_nonpos()
         };
         // Keep nonfinite data in the cone for validation before solving.
         if !nonpositive || !cx.is_finite() || !cy.is_finite() {

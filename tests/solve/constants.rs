@@ -199,6 +199,36 @@ fn quadratic_ratios_enforce_both_arguments_at_a_nonpositive_denominator() {
 }
 
 #[test]
+fn quadratic_ratios_respect_indexed_bounds_and_minima() -> Result<()> {
+    let y = VariableBuilder::new(()).nonpos().build();
+    let e = exp(&variable(()));
+    let one = constant(1.0);
+    let pair = vstack(vec![y.clone(), one.clone()]);
+    // Indexing reveals y's bound. The minimum has a known DCP sign even
+    // though its auxiliary variable has no explicit sign declaration.
+    for denominator in [index(&pair, 0), minimum([y.clone(), one.clone()])] {
+        for numerator in [constant(1e-8), e.clone()] {
+            let invalid = quad_over_lin(&numerator, &denominator);
+            assert_infeasible(Problem::minimize(one.clone()).subject_to([invalid.le(1.0)]));
+        }
+
+        let origin = quad_over_lin(&constant(0.0), &denominator);
+        let solution = Problem::minimize(one.clone())
+            .subject_to([y.eq(0.0), origin.le(1.0)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+    }
+
+    let negative = index(&vstack(vec![-&e, one.clone()]), 0);
+    assert_infeasible(Problem::minimize(quad_over_lin(&constant(0.0), &negative)));
+    let positive = index(&pair, 1);
+    let solution = Problem::minimize(quad_over_lin(&one, &positive)).solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert_abs_diff_eq!(solution.value.unwrap(), 1.0, epsilon = 1e-7);
+    Ok(())
+}
+
+#[test]
 fn quadratic_ratios_preserve_nonfinite_data_checks() {
     let x = variable(());
     let rows = isize::MAX as usize / size_of::<f64>();
