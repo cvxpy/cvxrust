@@ -10,7 +10,7 @@ use nalgebra::DMatrix;
 use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
 use crate::canon::LinExpr;
-use crate::expr::{ExprKind, Shape};
+use crate::expr::{Expr, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
 impl Canonicalize for atoms::Add {
@@ -30,6 +30,16 @@ impl Canonicalize for atoms::Neg {
 
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         args.take().neg()
+    }
+}
+
+fn product_input_mode(args: &[Expr; 2], index: usize, default_mode: InputMode) -> InputMode {
+    // A literal already supplies the coefficient. Only inspect curvature
+    // when neither operand is a literal, as in (0 * x + 1) * y.
+    if args.iter().any(Expr::is_constant) || !args[index].curvature().is_constant() {
+        default_mode
+    } else {
+        InputMode::Coefficient
     }
 }
 
@@ -55,11 +65,7 @@ impl Canonicalize for atoms::Mul {
                 InputMode::Inherit
             };
         }
-        if self.0[index].curvature().is_constant() {
-            InputMode::Coefficient
-        } else {
-            InputMode::Inherit
-        }
+        product_input_mode(&self.0, index, InputMode::Inherit)
     }
 
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -95,11 +101,7 @@ fn scale(expr: CanonExpr, scalar: f64, shape: &Shape) -> CanonExpr {
 
 impl Canonicalize for atoms::MatMul {
     fn input_mode(&self, index: usize) -> InputMode {
-        if self.0[index].curvature().is_constant() {
-            InputMode::Coefficient
-        } else {
-            InputMode::Linear
-        }
+        product_input_mode(&self.0, index, InputMode::Linear)
     }
 
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -230,6 +232,26 @@ mod tests {
     use crate::prelude::*;
     use crate::problem::tests::{assert_infeasible, solve};
     use nalgebra::DMatrix;
+
+    #[test]
+    fn literal_products_preserve_computed_coefficient_domains() {
+        let x = variable(2);
+        let y = variable(2);
+        let a = 0.0 * log(&x) + ones(2);
+        let weights = constant(vec![2.0, 3.0]);
+        let matrix = constant(DMatrix::from_vec(2, 2, vec![2.0, 0.0, 0.0, 3.0]));
+        for coefficient in [
+            &weights * &a,
+            &a * &weights,
+            matmul(&matrix, &a),
+            matmul(&a, &matrix),
+        ] {
+            let objective = sum(&(&coefficient * &y));
+            let problem = Problem::minimize(objective).subject_to([y.eq(1.0)]);
+            solve(&problem.clone().subject_to([x.eq(1.0)]), 5.0);
+            assert_infeasible(problem.subject_to([x.eq(-1.0)]));
+        }
+    }
 
     #[test]
     fn constant_products_preserve_shapes_and_domains() {
