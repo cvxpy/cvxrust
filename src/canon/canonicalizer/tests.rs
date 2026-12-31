@@ -4,6 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 
 use approx::assert_abs_diff_eq;
+use nalgebra::DMatrix;
 
 use super::*;
 use crate::atoms::{
@@ -12,6 +13,7 @@ use crate::atoms::{
 };
 use crate::expr::{AxisIndex, VariableBuilder, constant, variable};
 use crate::solver::stuff_problem;
+use crate::sparse::{csc_to_dense, dense_to_csc};
 
 fn sign_attribute_domain_contains(result: &CanonResult, id: ExprId, value: f64) -> bool {
     result.constraints.iter().all(|constraint| {

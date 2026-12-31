@@ -11,24 +11,8 @@ use super::{CanonContext, CanonExpr, Canonicalize, ConeConstraint};
 use crate::atoms;
 use crate::atoms::broadcast::broadcast_exprs;
 use crate::canon::lin_expr::LinExpr;
-use crate::expr::{Array, Expr, ExprKind, Shape};
+use crate::expr::{Expr, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
-
-impl CanonContext<'_> {
-    pub(super) fn canonicalize_constant(&self, value: Array, shape: Shape) -> LinExpr {
-        let matrix = match value {
-            Array::Scalar(v) => DMatrix::from_element(1, 1, v),
-            Array::Dense(m) => m,
-            Array::Sparse(s) => csc_to_dense(&s),
-        };
-        // Array storage alone cannot distinguish a vector from a column matrix.
-        let mut lin = LinExpr::constant(
-            matrix.reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols())),
-        );
-        lin.shape = shape;
-        lin
-    }
-}
 
 impl Canonicalize for atoms::Add {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
@@ -102,51 +86,11 @@ impl Canonicalize for atoms::Mul {
                 CanonExpr::Quadratic(q) => CanonExpr::Quadratic(q.scale(scalar)),
             };
         }
-        let other = ctx.canonicalize_expr(other, false).as_linear().clone();
+        let other = ctx.canonicalize_expr(other, false);
         CanonExpr::Linear(LinExpr {
             shape: result_shape,
-            ..ctx.elementwise_mul_const_lin(&constant.constant, &other)
+            ..other.as_linear().mul_elementwise(&constant.constant)
         })
-    }
-}
-
-impl CanonContext<'_> {
-    fn elementwise_mul_const_lin(&self, c: &DMatrix<f64>, lin: &LinExpr) -> LinExpr {
-        // Element-wise multiplication: diag(c) lin
-        // For flat representation, this scales each row of coefficients by corresponding c value
-        let c_flat: Vec<f64> = c.iter().copied().collect();
-        let size = lin.shape.size();
-        assert_eq!(
-            c_flat.len(),
-            size,
-            "elementwise multiplication requires matching sizes after broadcasting"
-        );
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &lin.coeffs {
-            let coeff_dense = csc_to_dense(coeff);
-            assert_eq!(
-                coeff_dense.nrows(),
-                size,
-                "linear coefficient rows must match expression size"
-            );
-            let mut new_coeff = DMatrix::zeros(size, coeff_dense.ncols());
-            for i in 0..size {
-                for j in 0..coeff_dense.ncols() {
-                    new_coeff[(i, j)] = c_flat[i] * coeff_dense[(i, j)];
-                }
-            }
-            new_coeffs.insert(*var_id, dense_to_csc(&new_coeff));
-        }
-
-        let c_shaped = DMatrix::from_vec(lin.shape.rows(), lin.shape.cols(), c_flat);
-        let new_const = c_shaped.component_mul(&lin.constant);
-
-        LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape: lin.shape.clone(),
-        }
     }
 }
 
@@ -164,23 +108,22 @@ impl Canonicalize for atoms::MatMul {
         });
 
         if a_is_const && !b_is_const {
-            // A is constant expression, B has variables: A B is affine in B
             let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
-            let cb = ctx.canonicalize_expr(b, false).as_linear().clone();
+            let cb = ctx.canonicalize_expr(b, false);
             let left = if a.shape().is_vector() {
                 ca.constant.transpose()
             } else {
                 ca.constant
             };
-            let a_arr = Array::Dense(left);
-            return CanonExpr::Linear(ctx.matmul_const_lin(&a_arr, &cb, result_shape));
+            return CanonExpr::Linear(cb.as_linear().left_multiply(&left, result_shape));
         }
         if b_is_const && !a_is_const {
-            // B is constant expression, A has variables: A B is affine in A
-            let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
-            let cb = ctx.canonicalize_expr(b, false).as_linear().clone();
-            let b_arr = Array::Dense(cb.constant);
-            return CanonExpr::Linear(ctx.lin_matmul_const(&ca, &b_arr, result_shape));
+            let ca = ctx.canonicalize_expr(a, false);
+            let cb = ctx.canonicalize_expr(b, false);
+            return CanonExpr::Linear(
+                ca.as_linear()
+                    .right_multiply(&cb.as_linear().constant, result_shape),
+            );
         }
         if a_is_const && b_is_const {
             // Both constant - evaluate and return constant
@@ -205,181 +148,13 @@ impl Canonicalize for atoms::MatMul {
     }
 }
 
-impl CanonContext<'_> {
-    fn matmul_const_lin(&self, a: &Array, b: &LinExpr, shape: Shape) -> LinExpr {
-        // For matrix expression A E where E has shape (m, n):
-        // vec(A E) = kron(I_n, A) vec(E), where kron is the Kronecker product.
-        // Transform each coefficient matrix C to kron(I_n, A) C.
-        let a_mat = match a {
-            Array::Dense(m) => m.clone(),
-            Array::Scalar(v) => DMatrix::from_element(1, 1, *v),
-            Array::Sparse(s) => csc_to_dense(s),
-        };
-
-        let p = a_mat.nrows(); // rows of A
-        let m = b.shape.rows(); // rows of E (should equal a_mat.ncols())
-        let n = b.shape.cols(); // cols of E and result
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &b.coeffs {
-            // Transform coefficient using Kronecker identity:
-            // kron(I_n, A) c = vec(A reshape(c, m, n)) for each column c
-            let coeff_dense = csc_to_dense(coeff);
-            let var_size = coeff_dense.ncols();
-            let new_size = p * n;
-
-            let mut new_coeff_data = DMatrix::zeros(new_size, var_size);
-            for j in 0..var_size {
-                // Extract column j, reshape to (m, n), left-multiply by A, reshape back
-                let col: Vec<f64> = (0..coeff_dense.nrows())
-                    .map(|i| coeff_dense[(i, j)])
-                    .collect();
-                // Reshape to (m, n) - column-major order
-                let mat = DMatrix::from_vec(m, n, col);
-                // Left multiply by A
-                let result = &a_mat * &mat;
-                // Store back as column (column-major order)
-                for (idx, val) in result.iter().enumerate() {
-                    new_coeff_data[(idx, j)] = *val;
-                }
-            }
-            new_coeffs.insert(*var_id, dense_to_csc(&new_coeff_data));
-        }
-
-        let new_const = (&a_mat * &b.constant)
-            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
-
-        LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape,
-        }
-    }
-
-    fn lin_matmul_const(&self, a: &LinExpr, b: &Array, shape: Shape) -> LinExpr {
-        // For matrix expression E B where E has shape (m, n):
-        // vec(E B) = kron(B^T, I_m) vec(E).
-        // Transform each coefficient matrix C to kron(B^T, I_m) C.
-        let b_mat = match b {
-            Array::Dense(m) => m.clone(),
-            Array::Scalar(v) => DMatrix::from_element(1, 1, *v),
-            Array::Sparse(s) => csc_to_dense(s),
-        };
-
-        let (m, n) = if a.shape.is_vector() {
-            (1, a.shape.size())
-        } else {
-            (a.shape.rows(), a.shape.cols())
-        };
-        let p = b_mat.ncols(); // cols of result
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &a.coeffs {
-            // Transform coefficient using Kronecker identity:
-            // kron(B^T, I_m) c = vec(reshape(c, m, n) B) for each column c
-            let coeff_dense = csc_to_dense(coeff);
-            let var_size = coeff_dense.ncols();
-            let new_size = m * p;
-
-            let mut new_coeff_data = DMatrix::zeros(new_size, var_size);
-            for j in 0..var_size {
-                // Extract column j, reshape to (m, n), multiply by B, reshape back
-                let col: Vec<f64> = (0..coeff_dense.nrows())
-                    .map(|i| coeff_dense[(i, j)])
-                    .collect();
-                // Reshape to (m, n) - column-major order
-                let mat = DMatrix::from_vec(m, n, col);
-                // Right multiply by B
-                let result = &mat * &b_mat;
-                // Store back as column (column-major order)
-                for (idx, val) in result.iter().enumerate() {
-                    new_coeff_data[(idx, j)] = *val;
-                }
-            }
-            new_coeffs.insert(*var_id, dense_to_csc(&new_coeff_data));
-        }
-
-        let left = a
-            .constant
-            .clone()
-            .reshape_generic(nalgebra::Dyn(m), nalgebra::Dyn(n));
-        let new_const = (left * &b_mat)
-            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
-
-        LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape,
-        }
-    }
-}
-
 impl Canonicalize for atoms::Sum {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
         let ca = ctx.canonicalize_expr(&self.0, false);
-        match self.1 {
-            Some(axis) => ctx.canonicalize_sum_axis_lin(ca.as_linear(), axis),
-            None => ctx.canonicalize_sum_lin(ca.as_linear()),
-        }
-    }
-}
-
-impl CanonContext<'_> {
-    fn canonicalize_sum_axis_lin(&mut self, x: &LinExpr, axis: usize) -> CanonExpr {
-        if x.shape.ndim() <= 1 {
-            assert_eq!(axis, 0, "axis {} out of bounds for shape {}", axis, x.shape);
-            return self.canonicalize_sum_lin(x);
-        }
-
-        let rows = x.shape.rows();
-        let cols = x.shape.cols();
-        let (out_size, mut s_rows, mut s_cols, mut s_vals) = match axis {
-            0 => (cols, Vec::new(), Vec::new(), Vec::new()),
-            1 => (rows, Vec::new(), Vec::new(), Vec::new()),
-            _ => panic!("axis {} out of bounds for shape {}", axis, x.shape),
-        };
-
-        for col in 0..cols {
-            for row in 0..rows {
-                let input_idx = row + col * rows;
-                let output_idx = if axis == 0 { col } else { row };
-                s_rows.push(output_idx);
-                s_cols.push(input_idx);
-                s_vals.push(1.0);
-            }
-        }
-
-        let selector =
-            crate::sparse::triplets_to_csc(out_size, x.size(), &s_rows, &s_cols, &s_vals);
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &x.coeffs {
-            new_coeffs.insert(*var_id, crate::sparse::csc_matmul(&selector, coeff));
-        }
-
-        let flat_const = x
-            .constant
-            .clone()
-            .reshape_generic(nalgebra::Dyn(x.size()), nalgebra::Dyn(1));
-        let new_const = &selector * &flat_const;
-
-        CanonExpr::Linear(LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape: Shape::vector(out_size),
+        CanonExpr::Linear(match self.1 {
+            Some(axis) => ca.as_linear().sum_axis(axis),
+            None => ca.as_linear().sum(),
         })
-    }
-
-    pub(super) fn canonicalize_sum_lin(&mut self, x: &LinExpr) -> CanonExpr {
-        // Each column multiplies one variable entry. Sum its stored values
-        // directly so reducing a length-n variable never needs a dense n x n identity.
-        let mut result = LinExpr::scalar(x.constant.sum());
-        for (&var_id, coeff) in &x.coeffs {
-            let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
-            let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
-            result.coeffs.insert(var_id, dense_to_csc(&row));
-        }
-        CanonExpr::Linear(result)
     }
 }
 
@@ -458,11 +233,11 @@ impl Canonicalize for atoms::Cumsum {
                     1 if col > 0 => Some(i - rows),
                     _ => None,
                 };
-                let yi = ctx.extract_element(&y, i);
-                let xi = ctx.extract_element(&cx, i);
+                let yi = y.element(i);
+                let xi = cx.element(i);
                 let mut diff = yi.add(&xi.scale(-1.0));
                 if let Some(previous) = previous {
-                    let yi_prev = ctx.extract_element(&y, previous);
+                    let yi_prev = y.element(previous);
                     diff = diff.add(&yi_prev.scale(-1.0));
                 }
                 ctx.constraints.push(ConeConstraint::Zero { a: diff });

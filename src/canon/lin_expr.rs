@@ -14,13 +14,20 @@ use std::collections::HashMap;
 use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
-use crate::expr::{ExprId, Shape};
-use crate::sparse::{csc_add, csc_neg, csc_scale};
+use crate::expr::eval::arr_to_dense;
+use crate::expr::{Array, ExprId, Shape};
+use crate::sparse::{
+    csc_add, csc_from_triplets, csc_matmul, csc_neg, csc_repeat_rows, csc_scale, dense_to_csc,
+};
+
+mod products;
+mod stacking;
 
 /// A linear expression in standard form: `sum_i(A_i x_i) + b`.
 ///
 /// Each term is a sparse coefficient matrix multiplied by a variable.
-/// The constant term `b` is a dense vector.
+/// The constant term `b` is stored with the output dimensions.
+/// Coefficient rows follow the column-major order of its entries.
 #[derive(Debug, Clone)]
 pub struct LinExpr {
     /// Coefficient matrices for each variable: `var_id -> coefficient matrix`.
@@ -68,6 +75,16 @@ impl LinExpr {
         }
     }
 
+    /// Keep the declared shape because vectors and column matrices share storage.
+    pub(crate) fn from_array(value: Array, shape: Shape) -> Self {
+        let matrix = arr_to_dense(value)
+            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
+        Self {
+            shape,
+            ..Self::constant(matrix)
+        }
+    }
+
     /// Create a scalar constant.
     pub fn scalar(value: f64) -> Self {
         LinExpr {
@@ -87,6 +104,99 @@ impl LinExpr {
     /// Get the output size (flattened).
     pub fn size(&self) -> usize {
         self.shape.size()
+    }
+
+    /// Flatten in column-major order, which already matches the coefficient rows.
+    pub(crate) fn flatten(&self) -> Self {
+        let size = self.size();
+        Self {
+            coeffs: self.coeffs.clone(),
+            constant: self
+                .constant
+                .clone()
+                .reshape_generic(nalgebra::Dyn(size), nalgebra::Dyn(1)),
+            shape: Shape::vector(size),
+        }
+    }
+
+    /// Repeat a scalar expression at each entry of the target shape.
+    pub(crate) fn expand_scalar(&self, shape: Shape) -> Self {
+        debug_assert_eq!(self.size(), 1);
+        Self {
+            coeffs: self
+                .coeffs
+                .iter()
+                .map(|(&id, coeff)| (id, csc_repeat_rows(coeff, shape.size())))
+                .collect(),
+            constant: DMatrix::from_element(shape.rows(), shape.cols(), self.constant[(0, 0)]),
+            shape,
+        }
+    }
+
+    /// Select a scalar by its column-major index.
+    pub(crate) fn element(&self, index: usize) -> Self {
+        let mut result = Self::scalar(self.constant[index]);
+        for (&id, coeff) in &self.coeffs {
+            let mut row = DMatrix::zeros(1, coeff.ncols());
+            for (i, j, value) in coeff.triplet_iter() {
+                if i == index {
+                    row[(0, j)] = *value;
+                }
+            }
+            result.coeffs.insert(id, dense_to_csc(&row));
+        }
+        result
+    }
+
+    /// Sum all entries without materializing dense coefficient matrices.
+    pub(crate) fn sum(&self) -> Self {
+        let mut result = Self::scalar(self.constant.sum());
+        for (&id, coeff) in &self.coeffs {
+            let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
+            let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
+            result.coeffs.insert(id, dense_to_csc(&row));
+        }
+        result
+    }
+
+    /// Apply the same summation matrix to the coefficients and the constant.
+    pub(crate) fn sum_axis(&self, axis: usize) -> Self {
+        let shape = self
+            .shape
+            .try_sum_axis(axis)
+            .unwrap_or_else(|err| panic!("{err}"));
+        if shape.is_scalar() {
+            return self.sum();
+        }
+
+        // Each column of the selector sends one input entry to its output sum.
+        let size = self.size();
+        let mut rows = Vec::with_capacity(size);
+        for col in 0..self.shape.cols() {
+            for row in 0..self.shape.rows() {
+                rows.push(if axis == 0 { col } else { row });
+            }
+        }
+        let selector = csc_from_triplets(
+            shape.size(),
+            size,
+            rows,
+            (0..size).collect(),
+            vec![1.0; size],
+        );
+        let flat = self
+            .constant
+            .clone()
+            .reshape_generic(nalgebra::Dyn(size), nalgebra::Dyn(1));
+        Self {
+            coeffs: self
+                .coeffs
+                .iter()
+                .map(|(&id, coeff)| (id, csc_matmul(&selector, coeff)))
+                .collect(),
+            constant: &selector * &flat,
+            shape,
+        }
     }
 
     /// Add two linear expressions.
@@ -216,18 +326,8 @@ fn coeff_for_size(
         return coeff.clone();
     }
     if source_size == 1 {
-        let mut rows = Vec::new();
-        let mut cols = Vec::new();
-        let mut vals = Vec::new();
-        for (row, col, val) in coeff.triplet_iter() {
-            debug_assert_eq!(row, 0);
-            for target_row in 0..target_size {
-                rows.push(target_row);
-                cols.push(col);
-                vals.push(*val);
-            }
-        }
-        return crate::sparse::triplets_to_csc(target_size, coeff.ncols(), &rows, &cols, &vals);
+        debug_assert_eq!(coeff.nrows(), 1);
+        return csc_repeat_rows(coeff, target_size);
     }
     panic!(
         "cannot resize coefficient rows from {} to {}",
@@ -308,7 +408,10 @@ impl QuadExpr {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
+    use crate::sparse::csc_to_dense;
 
     #[test]
     fn test_lin_expr_zeros() {
@@ -323,6 +426,43 @@ mod tests {
         let e = LinExpr::variable(var_id, Shape::vector(3));
         assert!(!e.is_constant());
         assert_eq!(e.variables(), vec![var_id]);
+    }
+
+    #[test]
+    fn elements_select_matching_coefficients_and_offsets_in_column_major_order() {
+        let id = ExprId::new();
+        let shape = Shape::matrix(2, 3);
+        let x = LinExpr::variable(id, shape.clone());
+        let offset = DMatrix::from_row_slice(2, 3, &[1., 2., 3., 4., 5., 6.]);
+        let b = LinExpr::from_array(Array::Sparse(dense_to_csc(&offset)), shape);
+        let shifted = x.scale(2.0).add(&b);
+        let flat = shifted.flatten();
+        assert_eq!(flat.shape, Shape::vector(6));
+        for expr in [&shifted, &flat] {
+            let entry = expr.element(3);
+            assert_eq!(entry.shape, Shape::scalar());
+            assert_abs_diff_eq!(entry.constant[(0, 0)], 5.0, epsilon = 1e-12);
+            assert_abs_diff_eq!(
+                csc_to_dense(&entry.coeffs[&id]),
+                DMatrix::from_row_slice(1, 6, &[0., 0., 0., 2., 0., 0.]),
+                epsilon = 1e-12
+            );
+        }
+    }
+
+    #[test]
+    fn scalar_expansion_retains_rank_through_axis_sums() {
+        let id = ExprId::new();
+        let x = LinExpr::variable(id, Shape::scalar()).add(&LinExpr::scalar(2.0));
+        for (input, output) in [
+            (Shape::vector(3), Shape::scalar()),
+            (Shape::matrix(3, 1), Shape::vector(1)),
+        ] {
+            let sum = x.expand_scalar(input).sum_axis(0);
+            assert_eq!(sum.shape, output);
+            assert_abs_diff_eq!(sum.constant[(0, 0)], 6.0, epsilon = 1e-12);
+            assert_abs_diff_eq!(csc_to_dense(&sum.coeffs[&id])[(0, 0)], 3.0, epsilon = 1e-12);
+        }
     }
 
     #[test]

@@ -88,8 +88,7 @@ impl Canonicalize for atoms::QuadForm {
 
 impl Canonicalize for atoms::SumSquares {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
-        let cx = ctx.flatten_lin(&cx);
+        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().flatten();
         ctx.canonicalize_sum_squares_lin(&cx, for_objective)
     }
 }
@@ -98,8 +97,7 @@ impl Canonicalize for atoms::QuadOverLin {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
         let [x, y] = &self.0;
         // ||x||_2^2 / y: introduce t with ||[2 x; t - y]||_2 <= t + y.
-        let cx = ctx.canonicalize_expr(x, false).as_linear().clone();
-        let cx = ctx.flatten_lin(&cx);
+        let cx = ctx.canonicalize_expr(x, false).as_linear().flatten();
         let cy = ctx.canonicalize_expr(y, false).as_linear().clone();
         // The closed cone admits x = 0 at y = 0, even when y can never be positive.
         let nonpositive = if cy.is_constant() {
@@ -115,7 +113,7 @@ impl Canonicalize for atoms::QuadOverLin {
         let (_, t) = ctx.new_nonneg_aux_var(Shape::scalar());
 
         let soc_t = t.add(&cy);
-        let soc_x = ctx.vstack_lin(&t.add(&cy.neg()), &cx.scale(2.0));
+        let soc_x = t.add(&cy.neg()).vstack(&cx.scale(2.0));
         ctx.constraints
             .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
 
@@ -161,7 +159,7 @@ impl CanonContext<'_> {
         let (_, t) = self.new_nonneg_aux_var(Shape::scalar());
         let one = LinExpr::scalar(1.0);
         let soc_t = t.add(&one);
-        let soc_x = self.vstack_lin(&t.add(&one.neg()), &x.scale(2.0));
+        let soc_x = t.add(&one.neg()).vstack(&x.scale(2.0));
         self.constraints
             .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
 

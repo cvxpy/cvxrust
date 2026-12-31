@@ -17,8 +17,7 @@ impl Canonicalize for atoms::Norm1 {
         // ||x||_1 = sum(|x_i|)
         // Introduce t_i >= 0, -t_i <= x_i <= t_i
         // Then ||x||_1 = sum(t_i)
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
-        let cx = ctx.flatten_lin(&cx);
+        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().flatten();
         let size = cx.size();
         let (_, t) = ctx.new_nonneg_aux_var(Shape::vector(size));
 
@@ -31,7 +30,7 @@ impl Canonicalize for atoms::Norm1 {
             .push(ConeConstraint::Nonnegative { a: t.add(&cx) });
 
         // Return sum(t)
-        ctx.canonicalize_sum_lin(&t)
+        CanonExpr::Linear(t.sum())
     }
 }
 
@@ -55,13 +54,12 @@ impl Canonicalize for atoms::NormInf {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
         // ||x||_{inf} = max(|x_i|)
         // Introduce t >= 0, -t <= x_i <= t for all i
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
-        let cx = ctx.flatten_lin(&cx);
+        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().flatten();
         let size = cx.size();
         let (_, t) = ctx.new_nonneg_aux_var(Shape::scalar());
 
         // Expand t to match x's size
-        let t_expanded = ctx.expand_scalar(&t, size);
+        let t_expanded = t.expand_scalar(Shape::vector(size));
 
         // Constraints: t >= x_i, t >= -x_i for all i
         ctx.constraints.push(ConeConstraint::Nonnegative {
@@ -234,8 +232,8 @@ impl Canonicalize for atoms::Exp {
         // Add one exp cone constraint per element
         let n = cx.size();
         for i in 0..n {
-            let xi = ctx.extract_element(&cx, i);
-            let ti = ctx.extract_element(&t, i);
+            let xi = cx.element(i);
+            let ti = t.element(i);
             let one_scalar = LinExpr::scalar(1.0);
 
             // (x_i, 1, t_i) in K_{exp} means t_i >= exp(x_i)
@@ -261,8 +259,8 @@ impl Canonicalize for atoms::Log {
         // Add one exp cone constraint per element
         let n = cx.size();
         for i in 0..n {
-            let xi = ctx.extract_element(&cx, i);
-            let ti = ctx.extract_element(&t, i);
+            let xi = cx.element(i);
+            let ti = t.element(i);
             let one_scalar = LinExpr::scalar(1.0);
 
             // (t_i, 1, x_i) in K_{exp} means 1 * exp(t_i/1) <= x_i
@@ -291,8 +289,8 @@ impl Canonicalize for atoms::Entropy {
         // Add one exp cone constraint per element
         let n = cx.size();
         for i in 0..n {
-            let xi = ctx.extract_element(&cx, i);
-            let ti = ctx.extract_element(&t, i);
+            let xi = cx.element(i);
+            let ti = t.element(i);
             let one_scalar = LinExpr::scalar(1.0);
 
             // (t_i, x_i, 1) in K_{exp} means x_i * exp(t_i/x_i) <= 1
@@ -336,8 +334,8 @@ impl Canonicalize for atoms::Power {
         // Add one power cone constraint per element
         let n = cx.size();
         for i in 0..n {
-            let xi = ctx.extract_element(&cx, i);
-            let ti = ctx.extract_element(&t, i);
+            let xi = cx.element(i);
+            let ti = t.element(i);
             let one_scalar = LinExpr::scalar(1.0);
 
             let cone = match kind {

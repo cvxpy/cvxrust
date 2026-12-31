@@ -12,14 +12,10 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::collections::HashSet;
 
-use nalgebra::DMatrix;
-use nalgebra_sparse::CscMatrix;
-
 use super::lin_expr::{LinExpr, QuadExpr};
 
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
 use crate::expr::{Expr, ExprId, ExprKind, Shape};
-use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
 
 mod affine;
 mod nonlinear;
@@ -204,7 +200,7 @@ impl<'a> CanonContext<'a> {
 
     fn canonicalize_folded(&mut self, value: ConstantEvaluation, shape: Shape) -> CanonExpr {
         let lin = match value {
-            ConstantEvaluation::Value(value) => self.canonicalize_constant(value, shape),
+            ConstantEvaluation::Value(value) => LinExpr::from_array(value, shape),
             ConstantEvaluation::InvalidDomain => {
                 self.constraints.push(ConeConstraint::Zero {
                     a: LinExpr::scalar(1.0),
@@ -244,79 +240,9 @@ impl<'a> CanonContext<'a> {
                 self.canonicalize_variable(expr.id(), v.shape.clone(), v.nonneg, v.nonpos)
             }
             ExprKind::Constant(c) => {
-                CanonExpr::Linear(self.canonicalize_constant(c.value.clone(), c.shape.clone()))
+                CanonExpr::Linear(LinExpr::from_array(c.value.clone(), c.shape.clone()))
             }
-
             ExprKind::Atom(atom) => atom.canonicalize(self, for_objective),
         }
     }
-
-    fn flatten_lin(&self, x: &LinExpr) -> LinExpr {
-        let size = x.size();
-        LinExpr {
-            coeffs: x.coeffs.clone(),
-            constant: x
-                .constant
-                .clone()
-                .reshape_generic(nalgebra::Dyn(size), nalgebra::Dyn(1)),
-            shape: Shape::vector(size),
-        }
-    }
-
-    fn expand_scalar(&self, scalar: &LinExpr, size: usize) -> LinExpr {
-        // Expand a scalar to a vector by repeating
-        let ones = DMatrix::from_element(size, 1, 1.0);
-        let new_const = &ones * &scalar.constant;
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &scalar.coeffs {
-            // Repeat the scalar coefficient
-            let expanded = repeat_rows_csc(coeff, size);
-            new_coeffs.insert(*var_id, expanded);
-        }
-
-        LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape: Shape::vector(size),
-        }
-    }
-
-    /// Extract a single element from a linear expression
-    fn extract_element(&self, expr: &LinExpr, idx: usize) -> LinExpr {
-        let mut new_coeffs = std::collections::HashMap::new();
-
-        for (var_id, coeff) in &expr.coeffs {
-            // Create a sparse matrix that selects element idx
-            let coeff_dense = csc_to_dense(coeff);
-            let var_size = coeff_dense.ncols();
-            let mut new_coeff = DMatrix::zeros(1, var_size);
-
-            for j in 0..var_size {
-                new_coeff[(0, j)] = coeff_dense[(idx, j)];
-            }
-
-            new_coeffs.insert(*var_id, dense_to_csc(&new_coeff));
-        }
-
-        // Extract constant element
-        let const_val = if expr.shape.is_vector() {
-            expr.constant[(idx, 0)]
-        } else {
-            // For matrix, compute flat index
-            let row = idx % expr.shape.rows();
-            let col = idx / expr.shape.rows();
-            expr.constant[(row, col)]
-        };
-
-        LinExpr {
-            coeffs: new_coeffs,
-            constant: DMatrix::from_element(1, 1, const_val),
-            shape: Shape::scalar(),
-        }
-    }
-}
-
-fn repeat_rows_csc(m: &CscMatrix<f64>, times: usize) -> CscMatrix<f64> {
-    csc_repeat_rows(m, times)
 }

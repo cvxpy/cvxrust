@@ -11,32 +11,16 @@ use super::{CanonContext, CanonExpr, Canonicalize};
 use crate::atoms;
 use crate::canon::lin_expr::LinExpr;
 use crate::expr::Shape;
-use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
+use crate::sparse::{csc_to_dense, dense_to_csc};
 
 impl Canonicalize for atoms::Promote {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
         let Self(expr, target_shape) = self;
-        let lin = ctx.canonicalize_expr(expr, false).as_linear().clone();
-        if lin.shape.size() != 1 {
-            return CanonExpr::Linear(lin);
+        let value = ctx.canonicalize_expr(expr, false);
+        if value.as_linear().size() != 1 {
+            return value;
         }
-
-        let coeffs = lin
-            .coeffs
-            .iter()
-            .map(|(var_id, coeff)| (*var_id, csc_repeat_rows(coeff, target_shape.size())))
-            .collect();
-        let constant = DMatrix::from_element(
-            target_shape.rows(),
-            target_shape.cols(),
-            lin.constant[(0, 0)],
-        );
-
-        CanonExpr::Linear(LinExpr {
-            coeffs,
-            constant,
-            shape: target_shape.clone(),
-        })
+        CanonExpr::Linear(value.as_linear().expand_scalar(target_shape.clone()))
     }
 }
 
