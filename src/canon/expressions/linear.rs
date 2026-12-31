@@ -21,8 +21,13 @@ fn opposing_signs(a: &[f64], b: &[f64]) -> bool {
         || (a.iter().any(|&v| v < 0.0) && b.iter().any(|&v| v > 0.0))
 }
 
-fn has_nonzero(block: &CscMatrix<f64>) -> bool {
-    block.values().iter().any(|&v| v != 0.0)
+fn has_nonzero(values: &[f64]) -> bool {
+    values.iter().any(|&v| v != 0.0)
+}
+
+// Adding zero or cancelling exact opposites introduces no rounding.
+fn addition_may_round(a: &[f64], b: &[f64], sum: &[f64]) -> bool {
+    has_nonzero(a) && has_nonzero(b) && has_nonzero(sum)
 }
 
 /// A linear expression in standard form: `sum_i(A_i x_i) + b`.
@@ -44,6 +49,8 @@ pub struct LinExpr {
     /// Arithmetic on variable columns can affect a later subtraction.
     /// Adding a constant changes only the offset.
     pub(in crate::canon) rounded_coeffs: bool,
+    /// Whether earlier arithmetic could have rounded the constant term.
+    pub(in crate::canon) rounded_offset: bool,
 }
 
 impl LinExpr {
@@ -74,6 +81,7 @@ impl LinExpr {
             shape,
             may_cancel: false,
             rounded_coeffs: false,
+            rounded_offset: false,
         }
     }
 
@@ -91,7 +99,11 @@ impl LinExpr {
 
     /// Indexing or scaling can leave a variable with an all-zero coefficient.
     pub fn is_constant(&self) -> bool {
-        !self.coeffs.values().any(has_nonzero)
+        !self.coeffs.values().any(|a| has_nonzero(a.values()))
+    }
+
+    pub(in crate::canon) fn has_offset(&self) -> bool {
+        has_nonzero(self.constant.as_slice())
     }
 
     /// Domain checks also need a reliable offset after the columns cancel.
@@ -183,6 +195,7 @@ impl LinExpr {
         let mut result = Self::scalar(self.constant[index]);
         result.may_cancel = self.may_cancel;
         result.rounded_coeffs = self.rounded_coeffs;
+        result.rounded_offset = self.rounded_offset;
         for (&id, coeff) in &self.coeffs {
             let mut row = DMatrix::zeros(1, coeff.ncols());
             for (i, j, value) in coeff.triplet_iter() {
@@ -200,6 +213,7 @@ impl LinExpr {
         let mut result = Self::scalar(self.constant.sum());
         result.may_cancel = self.sum_may_cancel();
         result.rounded_coeffs = self.sum_rounds_coeffs();
+        result.rounded_offset = self.rounded_offset || self.has_offset();
         for (&id, coeff) in &self.coeffs {
             let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
             let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
@@ -247,6 +261,7 @@ impl LinExpr {
             shape,
             may_cancel: self.sum_may_cancel(),
             rounded_coeffs: self.sum_rounds_coeffs(),
+            rounded_offset: self.rounded_offset || self.has_offset(),
         }
     }
 
@@ -269,9 +284,13 @@ impl LinExpr {
             )
         };
         let new_size = new_shape.size();
+        // Only previously rounded operands can leave a spurious residual.
+        // Track the offset separately from the variable columns.
+        let rounded_offsets = self.rounded_offset || other.rounded_offset;
         let mut may_cancel = self.may_cancel
             || other.may_cancel
-            || opposing_signs(self.constant.as_slice(), other.constant.as_slice());
+            || (rounded_offsets
+                && opposing_signs(self.constant.as_slice(), other.constant.as_slice()));
         let rounded_inputs = self.rounded_coeffs || other.rounded_coeffs;
         let mut rounded_coeffs = rounded_inputs;
 
@@ -299,13 +318,10 @@ impl LinExpr {
                 coeffs
                     .entry(*var_id)
                     .and_modify(|c| {
-                        // Only previously rounded inputs can leave a residual.
-                        // Adding zero or cancelling an exact block introduces
-                        // no rounding in the remaining variable columns.
                         may_cancel |= rounded_inputs && opposing_signs(c.values(), coeff.values());
                         let sum = csc_add(c, &coeff);
                         rounded_coeffs = rounded_coeffs
-                            || (has_nonzero(c) && has_nonzero(&coeff) && has_nonzero(&sum));
+                            || addition_may_round(c.values(), coeff.values(), sum.values());
                         *c = sum;
                     })
                     .or_insert(coeff);
@@ -343,12 +359,19 @@ impl LinExpr {
             );
         };
 
+        let rounded_offset = rounded_offsets
+            || addition_may_round(
+                self.constant.as_slice(),
+                other.constant.as_slice(),
+                new_constant.as_slice(),
+            );
         LinExpr {
             coeffs,
             constant: new_constant,
             shape: new_shape,
             may_cancel,
             rounded_coeffs,
+            rounded_offset,
         }
     }
 
@@ -388,6 +411,8 @@ impl LinExpr {
             shape: self.shape.clone(),
             may_cancel: scalar != 0.0 && self.may_cancel,
             rounded_coeffs,
+            rounded_offset: scalar != 0.0
+                && (self.rounded_offset || (scalar.abs() != 1.0 && self.has_offset())),
         }
     }
 

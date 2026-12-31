@@ -288,7 +288,7 @@ impl<'a> CanonContext<'a> {
     /// A nonzero constant vector or a strictly signed term without
     /// cancellation rules out the all-zero vector.
     fn excludes_zero(&self, x: &LinExpr) -> bool {
-        let nonzero_offset = x.constant.iter().any(|&v| v != 0.0);
+        let nonzero_offset = x.has_offset();
         if x.is_reliable_constant() {
             return nonzero_offset && x.is_finite();
         }
@@ -385,6 +385,9 @@ impl<'a> CanonContext<'a> {
                         results.push(match value {
                             ConstantEvaluation::Value(value) => CanonExpr::Linear(LinExpr {
                                 may_cancel,
+                                rounded_offset: !atom
+                                    .negated_input()
+                                    .is_some_and(Expr::is_constant),
                                 ..LinExpr::from_array(value, expr.shape())
                             }),
                             ConstantEvaluation::InvalidDomain => self.invalid_domain(expr.shape()),

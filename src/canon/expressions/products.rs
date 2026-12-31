@@ -65,6 +65,7 @@ impl LinExpr {
             shape: self.shape.clone(),
             may_cancel: self.may_cancel || factor.may_cancel,
             rounded_coeffs: true,
+            rounded_offset: true,
         }
     }
 

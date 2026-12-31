@@ -122,6 +122,7 @@ impl Canonicalize for atoms::Mul {
             if let CanonExpr::Linear(l) = &mut result {
                 l.may_cancel |= factor.may_cancel;
                 l.rounded_coeffs = true;
+                l.rounded_offset = true;
             }
             return result;
         }
@@ -179,6 +180,7 @@ impl Canonicalize for atoms::MatMul {
         };
         result.may_cancel = may_cancel;
         result.rounded_coeffs = true;
+        result.rounded_offset = true;
         CanonExpr::Linear(result)
     }
 }
@@ -253,6 +255,7 @@ impl Canonicalize for atoms::Trace {
             shape: Shape::scalar(),
             may_cancel: ca.sum_may_cancel(),
             rounded_coeffs: ca.sum_rounds_coeffs(),
+            rounded_offset: ca.rounded_offset || ca.has_offset(),
         })
     }
 }
@@ -269,6 +272,7 @@ impl Canonicalize for atoms::Cumsum {
         let mut cx = args.linear();
         if cx.is_constant() {
             cx.may_cancel = cx.sum_may_cancel();
+            cx.rounded_offset |= cx.has_offset();
             if axis == 0 {
                 for j in 0..cx.constant.ncols() {
                     for i in 1..cx.constant.nrows() {

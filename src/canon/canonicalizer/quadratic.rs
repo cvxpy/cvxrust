@@ -80,6 +80,7 @@ impl Canonicalize for atoms::QuadForm {
                     shape: Shape::scalar(),
                     may_cancel: true,
                     rounded_coeffs: true,
+                    rounded_offset: true,
                 },
                 constant: cx.constant.dot(&pb),
             });
@@ -98,6 +99,7 @@ impl Canonicalize for atoms::QuadForm {
             // A numerical factor can leave a residual on the exact nullspace of P.
             may_cancel: true,
             rounded_coeffs: true,
+            rounded_offset: true,
         };
         let t = ctx.squared_norm_epigraph(&weighted_x, &LinExpr::scalar(1.0));
         CanonExpr::Linear(t.scale(sign))
@@ -176,6 +178,7 @@ impl CanonContext<'_> {
                     shape: Shape::scalar(),
                     may_cancel: true,
                     rounded_coeffs: true,
+                    rounded_offset: true,
                 },
                 constant,
             });

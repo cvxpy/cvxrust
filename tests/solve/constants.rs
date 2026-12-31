@@ -208,6 +208,9 @@ fn quadratic_ratios_preserve_exact_variable_cancellation() {
         2.0 * &x - 2.0 * &x,
         &x + 0.0 * &x - &x,
         &x + &y - &x - &y,
+        &x + constant(1.0) - constant(1.0) - &x,
+        &x + constant(1.0) - constant(1.0) + &tiny - &tiny - &x,
+        &scaled + constant(1.0) - constant(1.0) - &scaled,
         sum(&v) - sum(&v),
         trace(&m) - trace(&m),
         index(&sum_axis(&m, 1), 0) - index(&sum_axis(&m, 1), 0),
@@ -222,7 +225,9 @@ fn quadratic_ratios_preserve_exact_variable_cancellation() {
         &scaled + &tiny - &scaled,
         &x + &tiny + 0.0 * &x - &x,
         &x + &tiny + &y - &x - &y,
+        &x + constant(2e-20) - &tiny - &x,
         sum(&v) + &tiny - sum(&v),
+        sum(&v) + constant(2e-20) - &tiny - sum(&v),
     ] {
         let ratio = quad_over_lin(&numerator, &zero);
         assert_infeasible(Problem::minimize(ratio.clone()));
