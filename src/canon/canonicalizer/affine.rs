@@ -222,7 +222,7 @@ impl Canonicalize for atoms::Cumsum {
         }
         let rows = cx.shape.rows();
         let cols = cx.shape.cols();
-        let (_, y) = ctx.new_aux_var(cx.shape.clone());
+        let y = ctx.new_aux_var(cx.shape.clone());
 
         // Enforce y[i] - y[previous] = x[i], resetting at each axis boundary.
         for col in 0..cols {

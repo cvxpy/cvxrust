@@ -182,19 +182,19 @@ impl<'a> CanonContext<'a> {
     }
 
     /// Create a new auxiliary variable.
-    fn new_aux_var(&mut self, shape: Shape) -> (ExprId, LinExpr) {
+    fn new_aux_var(&mut self, shape: Shape) -> LinExpr {
         let var_id = ExprId::new();
         self.aux_vars.push((var_id, shape.clone()));
-        (var_id, LinExpr::variable(var_id, shape))
+        LinExpr::variable(var_id, shape)
     }
 
     /// Create a new non-negative auxiliary variable.
-    fn new_nonneg_aux_var(&mut self, shape: Shape) -> (ExprId, LinExpr) {
-        let (var_id, lin_var) = self.new_aux_var(shape);
+    fn new_nonneg_aux_var(&mut self, shape: Shape) -> LinExpr {
+        let lin_var = self.new_aux_var(shape);
         // Add t >= 0 constraint
         self.constraints
             .push(ConeConstraint::Nonnegative { a: lin_var.clone() });
-        (var_id, lin_var)
+        lin_var
     }
 
     fn canonicalize_folded(&mut self, value: ConstantEvaluation, shape: Shape) -> CanonExpr {

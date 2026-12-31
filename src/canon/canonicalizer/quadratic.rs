@@ -110,7 +110,7 @@ impl Canonicalize for atoms::QuadOverLin {
                 a: LinExpr::scalar(1.0),
             });
         }
-        let (_, t) = ctx.new_nonneg_aux_var(Shape::scalar());
+        let t = ctx.new_nonneg_aux_var(Shape::scalar());
 
         let soc_t = t.add(&cy);
         let soc_x = t.add(&cy.neg()).vstack(&cx.scale(2.0));
@@ -156,7 +156,7 @@ impl CanonContext<'_> {
             });
         }
 
-        let (_, t) = self.new_nonneg_aux_var(Shape::scalar());
+        let t = self.new_nonneg_aux_var(Shape::scalar());
         let one = LinExpr::scalar(1.0);
         let soc_t = t.add(&one);
         let soc_x = t.add(&one.neg()).vstack(&x.scale(2.0));
