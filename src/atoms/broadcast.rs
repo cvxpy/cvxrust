@@ -24,9 +24,7 @@ fn broadcast_shape(left: &Shape, right: &Shape) -> Shape {
 }
 
 fn broadcast_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Expr {
-    if expr_shape == target_shape
-        || (expr_shape.rows() == target_shape.rows() && expr_shape.cols() == target_shape.cols())
-    {
+    if expr_shape.rows() == target_shape.rows() && expr_shape.cols() == target_shape.cols() {
         return expr;
     }
 
