@@ -42,10 +42,12 @@ SPDX-License-Identifier: Apache-2.0
 //! - **Objective:** `minimize(convex)` or `maximize(concave)`
 //! - **Constraints:** `convex <= concave`, `concave >= convex`, `affine == affine`
 //!
-//! Absolute value, supported norms, and positive even powers are convex for
-//! affine, nonnegative convex, or nonpositive concave arguments. For example,
-//! `norm2(&exp(&x))` is convex. A bound such as `x.ge(0.0)` does not change
-//! the sign inferred for `x` during DCP analysis.
+//! Absolute value, supported norms, positive even integer powers, and
+//! [`sum_squares`] are convex for affine, nonnegative convex, or nonpositive
+//! concave arguments. The same rule applies to the numerator of
+//! [`quad_over_lin`], whose scalar denominator must be concave or affine.
+//! For example, `norm2(&exp(&x))` is convex. A bound such as `x.ge(0.0)`
+//! does not change the sign inferred for `x` during DCP analysis.
 //!
 //! Operators `+`, `-`, `*`, and `/` act elementwise with broadcasting.
 //! Use [`matmul`] for matrix multiplication.
@@ -63,31 +65,37 @@ SPDX-License-Identifier: Apache-2.0
 //!
 //! ## Supported Atoms
 //!
-//! ### Affine (both convex and concave)
-//! - Elementwise: `+`, `-`, `*`, `/`
-//! - Aggregation: `sum`, `sum_axis`, `cumsum`, `cumsum_axis`, `trace`
-//! - Structural: `reshape`, `transpose`, `vstack`, `hstack`
-//! - Linear algebra: `matmul`, `dot`
-//! - Broadcasting: `promote`
+//! ### Affine
+//!
+//! | Operation | Atoms |
+//! | --- | --- |
+//! | Arithmetic | `+`, `-`, `*`, `/` under the rules above |
+//! | Aggregation | [`sum`], [`sum_axis`], [`cumsum`], [`cumsum_axis`], [`trace`] |
+//! | Shape and layout | [`reshape`], [`flatten`], [`transpose`], [`diag`], [`promote`], [`vstack`], [`hstack`] |
+//! | Indexing | [`index`], [`index_col`], [`slice`](fn@slice), [`slice_cols`], [`select`] |
+//! | Products | [`matmul`], [`dot`] with a constant operand |
 //!
 //! ### Convex
-//! - Norms: `norm`, `norm1`, `norm2`, `norm_inf`, `norm_fro`
-//! - Element-wise: `abs`, `pos`, `neg_part`, `exp`
-//! - Aggregation: `maximum`, `sum_squares`
-//! - Quadratic: `quad_form` (with PSD matrix), `quad_over_lin`
+//!
+//! - [`norm`], [`norm1`], [`norm2`], [`norm_inf`], [`norm_fro`]
+//! - [`abs`], [`pos`], [`neg_part`], [`exp`], [`maximum`]
+//! - [`sum_squares`], [`quad_over_lin`], [`quad_form`] with a PSD matrix
+//! - [`power`] for `p > 1` or `p < 0`
 //!
 //! ### Concave
-//! - Element-wise: `log`, `sqrt`, `entropy`
-//! - Aggregation: `minimum`
-//! - Quadratic: `quad_form` (with NSD matrix)
+//!
+//! - [`log`], [`sqrt`], [`entropy`], [`minimum`]
+//! - [`quad_form`] with an NSD matrix
+//! - [`power`] for `0 < p < 1`
 //!
 //! ## Architecture
 //!
 //! - **Expressions** share immutable subexpressions
 //! - **DCP verification** via curvature and sign tracking
 //! - **Canonicalization** transforms to affine + cone constraints
-//! - **Native QP** for quadratic objectives (not SOCP reformulation)
-//! - **Clarabel solver** for LP, QP, and SOCP problems
+//! - **Quadratic objectives** use native quadratic terms for eligible affine inputs
+//! - **Clarabel** solves linear and quadratic programs with second-order,
+//!   exponential, and power cones
 
 mod atoms;
 mod canon;
