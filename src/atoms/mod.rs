@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 mod arithmetic;
 mod atom;
-pub(crate) mod broadcast;
+mod broadcast;
 mod exponential;
 mod norms;
 mod piecewise;

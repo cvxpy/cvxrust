@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Positive and negative parts and elementwise extrema.
 
+use super::broadcast::broadcast_elementwise_exprs;
 use super::{Atom, ShapeRule};
-use crate::atoms::broadcast::broadcast_elementwise_exprs;
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::numeric::eval_elementwise;
 use crate::expr::eval::{Operand, Values};
@@ -207,8 +207,7 @@ fn extremum<A: Atom + 'static>(
     if exprs.len() == 1 {
         return exprs.into_iter().next().unwrap();
     }
-    let (_, exprs) = broadcast_elementwise_exprs(exprs);
-    Expr::atom(build(exprs))
+    Expr::atom(build(broadcast_elementwise_exprs(exprs)))
 }
 
 fn eval_pos(x: Array) -> Array {
