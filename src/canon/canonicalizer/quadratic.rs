@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonContext, CanonExpr, Canonicalize, ConeConstraint};
+use super::{CanonContext, CanonExpr, Canonicalize, ConeConstraint, ConstantEvaluation};
 use crate::atoms;
 use crate::canon::{LinExpr, QuadExpr};
 use crate::expr::Shape;
@@ -101,18 +101,18 @@ impl Canonicalize for atoms::QuadOverLin {
         let [x, y] = &self.0;
         let cx = ctx.canonicalize_expr(x, false).as_linear().flatten();
         let cy = ctx.canonicalize_expr(y, false).as_linear().clone();
-        // The closed cone admits x = 0 at y = 0, even when y can never be positive.
-        let nonpositive = if cy.is_constant() {
-            cy.constant[(0, 0)] <= 0.0
-        } else {
-            y.is_nonpos()
-        };
-        if nonpositive {
-            ctx.constraints.push(ConeConstraint::Zero {
-                a: LinExpr::scalar(1.0),
-            });
-        } else if y.is_variable() {
-            ctx.domains.positive_denominators.insert(y.id());
+        if cy.is_constant() {
+            let denominator = cy.constant[(0, 0)];
+            // Even a negative value within solver tolerance is outside the domain.
+            if denominator < 0.0 {
+                return ctx.canonicalize_folded(ConstantEvaluation::InvalidDomain, Shape::scalar());
+            }
+            if denominator == 0.0 {
+                // The cone reduces to x = 0. Avoid an unbounded epigraph variable
+                // that can mask infeasibility when x cannot vanish.
+                ctx.constraints.push(ConeConstraint::Zero { a: cx });
+                return CanonExpr::Linear(LinExpr::scalar(0.0));
+            }
         }
         ctx.squared_norm_epigraph(&cx, &cy)
     }
@@ -156,8 +156,9 @@ impl CanonContext<'_> {
         self.squared_norm_epigraph(x, &LinExpr::scalar(1.0))
     }
 
-    // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2. An upper
-    // bound on a nonnegative convex input or a lower bound on a
+    // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2 with t, y >= 0.
+    // At y = 0 this forces x = 0 and permits t = 0.
+    // An upper bound on a nonnegative convex input or a lower bound on a
     // nonpositive concave input can only increase the squared norm.
     fn squared_norm_epigraph(&mut self, x: &LinExpr, y: &LinExpr) -> CanonExpr {
         let (_, t) = self.new_nonneg_aux_var(Shape::scalar());

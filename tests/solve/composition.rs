@@ -139,7 +139,7 @@ fn vector_square_epigraphs_use_second_order_cones() -> Result<()> {
 }
 
 #[test]
-fn quadratic_ratio_enforces_a_positive_concave_denominator() -> Result<()> {
+fn quadratic_ratio_with_exponential_input_requires_a_positive_denominator() -> Result<()> {
     let x = variable(());
     let numerator = exp(&x);
     let denominator = constant(2.0) - power(&x, 2.0);
@@ -154,27 +154,57 @@ fn quadratic_ratio_enforces_a_positive_concave_denominator() -> Result<()> {
 }
 
 #[test]
-fn a_zero_numerator_does_not_remove_the_positive_denominator_domain() -> Result<()> {
-    let x = variable(());
+fn quadratic_ratio_accepts_equivalent_forms_of_the_origin() -> Result<()> {
     let y = variable(());
-    let ratio = quad_over_lin(&abs(&x), &y);
-    for bound in [
-        y.eq(0.0),
-        constant(0.0).eq(&y),
-        y.le(0.0),
-        (2.0 * &y).le(-1.0),
+    let z = variable(());
+    for (denominator, bounds) in [
+        (y.clone(), vec![y.eq(0.0)]),
+        (y.clone(), vec![y.le(0.0)]),
+        (&y + constant(0.0), vec![y.eq(0.0)]),
+        (2.0 * &y, vec![constant(0.0).eq(&y)]),
+        (y.clone(), vec![y.eq(&z), z.eq(0.0)]),
+        (y.clone(), vec![(&y + &z).le(0.0), (&y - &z).le(0.0)]),
     ] {
-        assert_infeasible(Problem::minimize(ratio.clone()).subject_to([x.eq(0.0), bound.clone()]));
-        for constraints in [[bound.clone(), ratio.le(1.0)], [ratio.le(1.0), bound]] {
-            assert_infeasible(Problem::minimize(constant(0.0)).subject_to(constraints));
+        let ratio = quad_over_lin(&constant(0.0), &denominator);
+        let solution = Problem::minimize(ratio).subject_to(bounds).solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        let y_value = denominator.value(&solution)?.as_scalar()?;
+        assert_abs_diff_eq!(y_value, 0.0, epsilon = 1e-7);
+        // The objective is evaluated at the returned iterate, which may
+        // approach zero from either side.
+        if y_value < 0.0 {
+            assert_eq!(solution.value, Some(f64::INFINITY));
+        } else {
+            assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
         }
     }
+    Ok(())
+}
 
-    // A lower bound of zero allows positive values. An arbitrarily small
-    // positive upper bound must also remain admissible.
-    for bound in [y.ge(0.0), y.eq(1e-8), (-&y).ge(-1e-8)] {
-        let problem = Problem::minimize(ratio.clone()).subject_to([x.eq(0.0), bound]);
-        assert_eq!(problem.solve()?.status, SolveStatus::Optimal);
+#[test]
+fn quadratic_ratio_enforces_the_closed_domain_in_constraints() -> Result<()> {
+    let x = variable(());
+    let y = variable(());
+    let t = variable(());
+    let ratio = quad_over_lin(&abs(&x), &y);
+    for bounds in [[ratio.le(&t), y.le(0.0)], [y.le(0.0), ratio.le(&t)]] {
+        let solution = Problem::minimize(t.clone()).subject_to(bounds).solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+        assert_abs_diff_eq!(x.value(&solution)?.as_scalar()?, 0.0, epsilon = 1e-7);
+        assert_abs_diff_eq!(y.value(&solution)?.as_scalar()?, 0.0, epsilon = 1e-7);
     }
+    assert_infeasible(Problem::minimize(constant(0.0)).subject_to([
+        ratio.le(1.0),
+        y.eq(0.0),
+        x.eq(1.0),
+    ]));
+    for bound in [y.ge(0.0), y.eq(1e-8), (-&y).ge(-1e-8)] {
+        let solution = Problem::minimize(ratio.clone())
+            .subject_to([x.eq(0.0), bound])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+    }
+    assert_infeasible(Problem::minimize(ratio).subject_to([x.eq(0.0), (2.0 * &y).le(-1.0)]));
     Ok(())
 }

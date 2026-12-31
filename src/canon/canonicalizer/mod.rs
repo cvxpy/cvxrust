@@ -122,52 +122,16 @@ impl CanonExpr {
     }
 }
 
-/// Variable bounds and strict domain requirements for one compilation.
+/// Implicit variable bounds already emitted during canonicalization.
 ///
 /// Create fresh state with [`Self::default`] for each independent problem.
 /// Reuse it across expressions in the same problem, retaining the constraints
-/// returned by every call to [`canonicalize`]. The state tracks variable IDs
+/// returned by every call to [`canonicalize`]. The state tracks emitted bounds
 /// but does not store the constraints themselves.
 #[derive(Default)]
 pub struct VariableDomains {
     nonneg: HashSet<ExprId>,
     nonpos: HashSet<ExprId>,
-    positive_denominators: HashSet<ExprId>,
-}
-
-impl VariableDomains {
-    // At a zero numerator the closed ratio cone alone allows y = 0.
-    // Check direct bounds after collecting all constraints so their order
-    // cannot affect domain enforcement or supply signs to DCP analysis.
-    pub(crate) fn check_denominators(&self, cones: &mut Vec<ConeConstraint>) {
-        if self.positive_denominators.is_empty() {
-            return;
-        }
-        let conflict = cones.iter().any(|cone| {
-            let (row, equality) = match cone {
-                ConeConstraint::Zero { a } => (a, true),
-                ConeConstraint::Nonnegative { a } => (a, false),
-                _ => return false,
-            };
-            if row.size() != 1 || row.coeffs.len() != 1 {
-                return false;
-            }
-            let (&id, matrix) = row.coeffs.iter().next().unwrap();
-            if !self.positive_denominators.contains(&id) {
-                return false;
-            }
-            let &[a] = matrix.values() else { return false };
-            let b = row.constant[(0, 0)];
-            // a*y + b >= 0 excludes every y > 0 if a < 0 and b <= 0.
-            // An equality also imposes the reverse inequality.
-            (a < 0.0 && b <= 0.0) || (equality && a > 0.0 && b >= 0.0)
-        });
-        if conflict {
-            cones.push(ConeConstraint::Zero {
-                a: LinExpr::scalar(1.0),
-            });
-        }
-    }
 }
 
 /// Canonicalize an expression using explicit variable domain state.

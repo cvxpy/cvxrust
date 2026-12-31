@@ -301,6 +301,29 @@ mod tests {
     }
 
     #[test]
+    fn quadratic_ratios_fold_at_the_closed_domain_boundary() {
+        let zero = constant(0.0);
+        let sparse_zero = constant(nalgebra_sparse::CscMatrix::zeros(2, 3));
+        assert_scalar(quad_over_lin(&zero, &zero), 0.0);
+        assert_scalar(quad_over_lin(&sparse_zero, &zero), 0.0);
+
+        // Squaring this nonzero entry underflows to zero.
+        let tiny = constant(vec![0.0, f64::MIN_POSITIVE]);
+        let invalid = log(&constant(-1.0));
+        for expression in [
+            quad_over_lin(&tiny, &zero),
+            quad_over_lin(&zero, &constant(-1.0)),
+            quad_over_lin(&invalid, &zero),
+            quad_over_lin(&zero, &invalid),
+        ] {
+            assert!(matches!(
+                evaluate_constant(&expression),
+                Some(ConstantEvaluation::InvalidDomain)
+            ));
+        }
+    }
+
+    #[test]
     fn sparse_implicit_zeros_participate_in_domain_checks() {
         let identity = constant(nalgebra_sparse::CscMatrix::identity(2));
         for expression in [log(&identity), power(&identity, -1.0)] {

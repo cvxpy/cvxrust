@@ -133,7 +133,8 @@ impl Atom for QuadOverLin {
     }
 
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
-        in_ratio_domain(&values[1])
+        let y = values[1].scalar_entry()?;
+        Some(y > 0.0 || at_ratio_origin(&values[0], y))
     }
 
     fn validate(&self) -> crate::Result<()> {
@@ -207,11 +208,20 @@ pub fn sum_squares(x: &Expr) -> Expr {
     Expr::atom(SumSquares(x.clone()))
 }
 
-/// Sum of squares of all entries of `x`, divided by a positive scalar `y`.
+/// Closed perspective of [`sum_squares`].
 ///
-/// This function is jointly convex and nonincreasing in `y`. The numerator
-/// follows the rules for [`sum_squares`]. The denominator must be concave
-/// or affine, with domain `y > 0`.
+/// For `y > 0`, the value is `sum_squares(x) / y`. At `y = 0`, the value
+/// is zero if every entry of `x` is zero. All other inputs are outside
+/// the domain and evaluate to positive infinity.
+///
+/// The function is jointly convex and nonincreasing in `y`. The first
+/// argument follows the composition rules for [`sum_squares`]. The scalar
+/// denominator must be concave or affine.
+///
+/// [`Expr::value`] uses the supplied values exactly. Near the origin, a
+/// solver iterate slightly outside the domain can give positive infinity.
+/// To obtain the epigraph value, minimize `t` subject to
+/// `quad_over_lin(&x, &y).le(&t)`.
 ///
 /// ```
 /// use cvxrust::prelude::*;
@@ -239,8 +249,9 @@ fn corrected_matrix(x: &Expr, p: &Expr) -> Option<Array> {
     Some(Array::Dense(analysis.matrix))
 }
 
-fn in_ratio_domain(denominator: &Array) -> Option<bool> {
-    Some(denominator.scalar_entry()? > 0.0)
+fn at_ratio_origin(x: &Array, y: f64) -> bool {
+    // Test the entries directly because a nonzero square can underflow.
+    y == 0.0 && crate::expr::eval::all_entries(x, |v| v == 0.0)
 }
 
 fn eval_sum_squares(a: &Array) -> f64 {
@@ -267,6 +278,12 @@ fn eval_quad_over_lin(x: Array, y: Array) -> crate::Result<Array> {
     let y_val = y.scalar_entry().ok_or_else(|| {
         crate::CvxError::InvalidProblem("quad_over_lin: denominator must be scalar".into())
     })?;
+    if at_ratio_origin(&x, y_val) {
+        return Ok(Array::Scalar(0.0));
+    }
+    if y_val <= 0.0 {
+        return Ok(Array::Scalar(f64::INFINITY));
+    }
     let ScaledSquares {
         sum,
         scale,
@@ -325,6 +342,24 @@ mod tests {
         let expr = sum_squares(&x);
         let v = expr.value(&ctx)?.as_scalar()?;
         assert!((v - 14.0).abs() < 1e-10);
+        Ok(())
+    }
+
+    #[test]
+    fn quadratic_ratio_evaluates_the_closed_perspective() -> Result<()> {
+        let ctx = TestCtx::default();
+        let zero = constant(vec![0.0, -0.0]);
+        let origin = quad_over_lin(&zero, &constant(-0.0));
+        assert!(origin.value(&ctx)?.as_scalar()?.abs() < 1e-12);
+
+        for (x, y) in [
+            (zero, -f64::MIN_POSITIVE),
+            (constant(f64::MIN_POSITIVE), 0.0),
+            (constant(1.0), -1.0),
+        ] {
+            let ratio = quad_over_lin(&x, &constant(y));
+            assert_eq!(ratio.value(&ctx)?.as_scalar()?, f64::INFINITY);
+        }
         Ok(())
     }
 

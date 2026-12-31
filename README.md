@@ -239,7 +239,11 @@ Absolute value, supported norms, positive even integer powers, and
 `sum_squares` accept affine, nonnegative convex, or nonpositive concave
 arguments. For example, both `norm2(&exp(&x))` and `sum_squares(&(-exp(&x)))`
 are convex. The same rule applies to the first argument of `quad_over_lin`.
-Its scalar denominator must be positive and concave or affine.
+Its scalar denominator must be concave or affine.
+
+`quad_over_lin(x, y)` is the closed perspective of `sum_squares`. It equals
+`sum_squares(x) / y` for `y > 0` and zero at `x = 0, y = 0`. A negative
+denominator or a zero denominator with nonzero `x` is outside the domain.
 
 DCP analysis uses variable sign declarations. Adding a separate constraint
 such as `x.ge(0.0)` leaves the inferred sign of `x` unchanged.

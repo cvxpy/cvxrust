@@ -113,7 +113,9 @@ fn constant_objectives_preserve_offsets_and_sense() {
 fn selected_constants_retain_domain_checks_after_discarding_overflow() {
     let overflow = sum_squares(&constant(f64::MAX));
     let select = |value| index(&vstack(vec![overflow.clone(), constant(value)]), 1);
-    let ratio = quad_over_lin(&constant(0.0), &select(0.0));
+    let origin = quad_over_lin(&constant(0.0), &select(0.0));
+    assert_constant_solution(&Problem::minimize(origin), 0.0);
+    let ratio = quad_over_lin(&constant(1.0), &select(0.0));
     assert_infeasible(Problem::minimize(ratio.clone()));
     assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
     assert_constant_solution(&Problem::maximize(norm1(&select(2.0))), 2.0);
@@ -124,8 +126,9 @@ fn selected_constants_retain_domain_checks_after_discarding_overflow() {
 }
 
 #[test]
-fn quadratic_ratios_reject_known_nonpositive_denominators() {
+fn nonpositive_ratio_denominators_require_the_origin() -> Result<()> {
     let x = variable(());
+    let t = variable(());
     let overflow = sum_squares(&constant(f64::MAX));
     let zero = index(&vstack(vec![-&overflow, constant(0.0)]), 1);
     let selected = index(&vstack(vec![overflow, x.clone(), constant(0.0)]), 2);
@@ -134,27 +137,36 @@ fn quadratic_ratios_reject_known_nonpositive_denominators() {
         selected,
         0.0 * norm_inf(&abs(&x)),
         constant(0.0),
-        constant(-1.0),
+        -norm_inf(&abs(&x)),
     ] {
         let ratio = quad_over_lin(&x, &denominator);
-        assert_infeasible(Problem::minimize(ratio.clone()));
-        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+        // Check the epigraph value because the returned iterate can lie
+        // slightly outside the domain at the origin.
+        let solution = Problem::minimize(t.clone())
+            .subject_to([ratio.le(&t)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(x.value(&solution)?.as_scalar()?, 0.0, epsilon = 1e-7);
+        assert_abs_diff_eq!(
+            denominator.value(&solution)?.as_scalar()?,
+            0.0,
+            epsilon = 1e-7
+        );
+        assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+        assert_infeasible(Problem::minimize(ratio.clone()).subject_to([x.eq(1.0)]));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0), x.eq(1.0)]));
     }
+    Ok(())
 }
 
 #[test]
-fn quadratic_ratios_respect_the_sign_of_a_variable_denominator() -> Result<()> {
+fn negative_denominators_exclude_even_a_zero_numerator() {
     let x = variable(());
-    let nonpositive = -norm_inf(&abs(&x));
-    let ratio = quad_over_lin(&x, &nonpositive);
-    assert_infeasible(Problem::minimize(ratio.clone()));
-    assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
-
-    let shifted = nonpositive + constant(1.0);
-    let solution = Problem::minimize(quad_over_lin(&x, &shifted)).solve()?;
-    assert_eq!(solution.status, SolveStatus::Optimal);
-    assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
-    Ok(())
+    for (numerator, y) in [(constant(0.0), -1.0), (x.clone(), -1.0), (x, -1e-20)] {
+        let ratio = quad_over_lin(&numerator, &constant(y));
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
 }
 
 #[test]
@@ -180,13 +192,17 @@ fn quadratic_ratios_preserve_iteration_limits() -> Result<()> {
 }
 
 #[test]
-fn quadratic_ratios_allow_small_positive_denominators() -> Result<()> {
+fn quadratic_ratios_allow_positive_shifts_of_nonpositive_denominators() -> Result<()> {
     let x = variable(());
-    let shifted = &x - norm_inf(&abs(&x)) + constant(1e-8);
-    let solution = Problem::minimize(quad_over_lin(&x, &shifted)).solve()?;
-    assert_eq!(solution.status, SolveStatus::Optimal);
-    assert!(shifted.value(&solution)?.as_scalar()? > 0.0);
-    assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+    for shifted in [
+        -norm_inf(&abs(&x)) + constant(1.0),
+        &x - norm_inf(&abs(&x)) + constant(1e-8),
+    ] {
+        let solution = Problem::minimize(quad_over_lin(&x, &shifted)).solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert!(shifted.value(&solution)?.as_scalar()? > 0.0);
+        assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+    }
     Ok(())
 }
 
