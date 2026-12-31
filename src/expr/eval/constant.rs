@@ -360,6 +360,21 @@ mod tests {
     }
 
     #[test]
+    fn indexing_preserves_ratio_domain_violations() {
+        let discard = |y| {
+            let ratio = quad_over_lin(&constant(f64::INFINITY), &constant(y));
+            index(&vstack(vec![ratio, constant(2.0)]), 1)
+        };
+        assert_scalar(discard(1.0), 2.0);
+        for y in [0.0, -1.0] {
+            assert!(matches!(
+                evaluate_constant(&discard(y)),
+                Some(ConstantEvaluation::InvalidDomain)
+            ));
+        }
+    }
+
+    #[test]
     fn sparse_implicit_zeros_participate_in_domain_checks() {
         let identity = constant(nalgebra_sparse::CscMatrix::identity(2));
         for expression in [log(&identity), power(&identity, -1.0)] {
