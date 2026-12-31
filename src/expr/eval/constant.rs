@@ -32,10 +32,19 @@ pub(crate) fn sparse_reduction_literal(expr: &Expr) -> Option<&Array> {
         .filter(|v| matches!(v, Array::Sparse(_)))
 }
 
+/// Evaluate one constant and report whether cancellation could affect its sign.
+pub(crate) fn evaluate_for_canonicalization(expr: &Expr) -> Option<(ConstantEvaluation, bool)> {
+    let mut evaluator = ConstantEvaluator::default();
+    let value = evaluator.evaluate_for_canonicalization(expr)?;
+    Some((value, evaluator.may_cancel))
+}
+
 /// Constant results shared within one query, keyed by node and overflow policy.
 #[derive(Default)]
 pub(crate) struct ConstantEvaluator {
     shared: FxHashMap<(ExprId, bool), Option<ConstantEvaluation>>,
+    /// A canonicalization fold may combine opposing terms at any depth.
+    may_cancel: bool,
     #[cfg(test)]
     folds: FxHashMap<ExprId, usize>,
 }
@@ -54,10 +63,7 @@ impl ConstantEvaluator {
 
     /// Keep overflowing reductions scalar. Indexing may discard them before we
     /// check the final conic data for nonfinite entries.
-    pub(crate) fn evaluate_for_canonicalization(
-        &mut self,
-        expr: &Expr,
-    ) -> Option<ConstantEvaluation> {
+    fn evaluate_for_canonicalization(&mut self, expr: &Expr) -> Option<ConstantEvaluation> {
         fold_constant(self, expr, FoldMode::Canonicalization)
     }
 
@@ -131,6 +137,12 @@ fn fold_constant(
                 {
                     *evaluator.folds.entry(expr.id()).or_default() += 1;
                 }
+                if let ExprKind::Atom(atom) = expr.kind() {
+                    atom.prepare_fold(&mut operands)?;
+                    if matches!(mode, FoldMode::Canonicalization) && !evaluator.may_cancel {
+                        evaluator.may_cancel = atom.fold_may_cancel(&operands);
+                    }
+                }
                 let result = fold_node(expr, operands, invalid)?;
                 if !allow && matches!(&result, Value(value) if !all_entries(value, f64::is_finite))
                 {
@@ -197,12 +209,9 @@ fn fold_constant(
     results.pop()
 }
 
-fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<ConstantEvaluation> {
+fn fold_node(expr: &Expr, values: Vec<Array>, invalid: bool) -> Option<ConstantEvaluation> {
     use ConstantEvaluation::{InvalidDomain, Value};
 
-    if let ExprKind::Atom(atom) = expr.kind() {
-        atom.prepare_fold(&mut values)?;
-    }
     if invalid {
         // A domain violation can only represent infeasibility for a well-shaped expression.
         expr.try_shape().ok()?;

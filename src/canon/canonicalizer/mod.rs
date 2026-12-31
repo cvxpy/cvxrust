@@ -12,12 +12,11 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::collections::{HashMap, HashSet};
 
-use super::expressions::SignAccuracy;
 use super::{LinExpr, QuadExpr};
 use crate::dcp::Sign;
 use crate::dcp::sign::{add_sign, mul_sign};
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
-use crate::expr::{Expr, ExprId, ExprKind, Shape};
+use crate::expr::{Array, Expr, ExprId, ExprKind, Shape};
 
 mod affine;
 mod nonlinear;
@@ -207,6 +206,11 @@ pub(crate) trait Canonicalize {
         false
     }
 
+    /// Can summing these constant operands leave a rounding residual?
+    fn fold_may_cancel(&self, _values: &[Array]) -> bool {
+        false
+    }
+
     fn input_mode(&self, _index: usize) -> InputMode {
         InputMode::Linear
     }
@@ -264,7 +268,7 @@ impl<'a> CanonContext<'a> {
 
         // A rounded residual cannot certify a bound. Leave nonfinite
         // inputs in the cone for validation.
-        if x.accuracy == SignAccuracy::Uncertain || !x.is_finite() {
+        if x.may_cancel || !x.is_finite() {
             return Sign::Unknown;
         }
         let mut result = sign(x.constant.as_slice());
@@ -311,23 +315,6 @@ impl<'a> CanonContext<'a> {
             a: LinExpr::scalar(1.0),
         });
         CanonExpr::Linear(LinExpr::zeros(shape))
-    }
-
-    fn canonicalize_folded(&mut self, expr: &Expr, value: ConstantEvaluation) -> CanonExpr {
-        let ConstantEvaluation::Value(value) = value else {
-            return self.invalid_domain(expr.shape());
-        };
-        // A single operation on literals rounds only the offset. After a
-        // compound fold, be conservative about subsequent cancellation.
-        let accuracy = if expr.kind().args().iter().all(Expr::is_constant) {
-            SignAccuracy::RoundedOffset
-        } else {
-            SignAccuracy::Rounded
-        };
-        CanonExpr::Linear(LinExpr {
-            accuracy,
-            ..LinExpr::from_array(value, expr.shape())
-        })
     }
 
     fn canonicalize_variable(
@@ -394,8 +381,14 @@ impl<'a> CanonContext<'a> {
                 ))),
                 ExprKind::Atom(atom) => {
                     // Fold before scheduling operands, including sparse reductions.
-                    if let Some(value) = evaluate_for_canonicalization(expr) {
-                        results.push(self.canonicalize_folded(expr, value));
+                    if let Some((value, may_cancel)) = evaluate_for_canonicalization(expr) {
+                        results.push(match value {
+                            ConstantEvaluation::Value(value) => CanonExpr::Linear(LinExpr {
+                                may_cancel,
+                                ..LinExpr::from_array(value, expr.shape())
+                            }),
+                            ConstantEvaluation::InvalidDomain => self.invalid_domain(expr.shape()),
+                        });
                         continue;
                     }
                     pending.push(Step::Reduce(atom.as_ref(), objective, results.len()));

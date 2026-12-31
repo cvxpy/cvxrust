@@ -282,8 +282,14 @@ fn quadratic_ratios_check_cancelled_variable_offsets() -> Result<()> {
     let folded = constant(0.1) + constant(0.2) - constant(0.1);
     let difference = (&x + &folded) - (&x + constant(0.2));
     let grouped = (&x + (folded - constant(0.2))) - &x;
+    let residual = sum(&constant(vec![0.1, 0.2, -0.1, -0.2]));
+    let reduced = &x + &residual - &x;
+    let wrapped = &x + abs(&residual) - &x;
+    // At x = 1 the small terms cancel. Combining the variable columns
+    // first rounds the coefficient 1 + 1e-20 to 1.
+    let columns = &x + 1e-20 * &x - constant(1e-20) - &x;
     let zero = constant(0.0);
-    for offset in [z, difference, grouped] {
+    for offset in [z, difference, grouped, reduced, wrapped, columns] {
         for ratio in [
             quad_over_lin(&offset, &zero),
             quad_over_lin(&zero, &(-&offset)),
@@ -294,7 +300,14 @@ fn quadratic_ratios_check_cancelled_variable_offsets() -> Result<()> {
     }
 
     // Cancelling identical variable columns preserves a tiny fixed offset.
-    for offset in [constant(1e-20), exp(&constant(-50.0))] {
+    for offset in [
+        constant(1e-20),
+        constant(1e-20) + &zero + &zero,
+        constant(-2.0) * constant(1e-20),
+        index(&constant(vec![-1.0, 1e-20]), 1),
+        exp(&constant(-50.0)),
+        exp(&(constant(-50.0) + &zero)),
+    ] {
         let nonzero = &x + offset - &x;
         assert_infeasible(Problem::minimize(quad_over_lin(&nonzero, &zero)));
     }

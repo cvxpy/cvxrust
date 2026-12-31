@@ -9,13 +9,16 @@ use nalgebra::DMatrix;
 
 use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
-use crate::canon::expressions::SignAccuracy;
 use crate::canon::{LinExpr, QuadExpr};
-use crate::expr::Shape;
 use crate::expr::semidefinite::{self, Definiteness};
+use crate::expr::{Array, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
 impl Canonicalize for atoms::QuadForm {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        values.iter().any(Array::has_mixed_signs)
+    }
+
     fn input_mode(&self, index: usize) -> InputMode {
         // The matrix is a literal parameter used directly below.
         if index == 0 {
@@ -75,7 +78,8 @@ impl Canonicalize for atoms::QuadForm {
                     coeffs: linear_coeffs,
                     constant: DMatrix::zeros(1, 1),
                     shape: Shape::scalar(),
-                    accuracy: SignAccuracy::Uncertain,
+                    may_cancel: true,
+                    rounded_coeffs: true,
                 },
                 constant: cx.constant.dot(&pb),
             });
@@ -92,7 +96,8 @@ impl Canonicalize for atoms::QuadForm {
             constant: &factor * &cx.constant,
             shape: Shape::vector(factor.nrows()),
             // A numerical factor can leave a residual on the exact nullspace of P.
-            accuracy: SignAccuracy::Uncertain,
+            may_cancel: true,
+            rounded_coeffs: true,
         };
         let t = ctx.squared_norm_epigraph(&weighted_x, &LinExpr::scalar(1.0));
         CanonExpr::Linear(t.scale(sign))
@@ -169,7 +174,8 @@ impl CanonContext<'_> {
                     coeffs: linear_coeffs,
                     constant: DMatrix::zeros(1, 1),
                     shape: Shape::scalar(),
-                    accuracy: SignAccuracy::Uncertain,
+                    may_cancel: true,
+                    rounded_coeffs: true,
                 },
                 constant,
             });

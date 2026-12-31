@@ -113,7 +113,7 @@ impl Canonicalize for atoms::Index {
             coeffs: new_coeffs,
             constant: new_const,
             shape: new_shape,
-            accuracy: ca.accuracy,
+            ..ca
         })
     }
 }
@@ -163,7 +163,7 @@ impl Canonicalize for atoms::Transpose {
             coeffs: new_coeffs,
             constant: new_const,
             shape: new_shape,
-            accuracy: ca.accuracy,
+            ..ca
         })
     }
 }
@@ -203,7 +203,7 @@ impl Canonicalize for atoms::Diag {
                 coeffs: new_coeffs,
                 constant: new_const,
                 shape: Shape::matrix(n, n),
-                accuracy: cx.accuracy,
+                ..cx
             })
         } else {
             // Matrix -> diagonal vector: extract diagonal elements
@@ -240,7 +240,7 @@ impl Canonicalize for atoms::Diag {
                 coeffs: new_coeffs,
                 constant: new_const,
                 shape: Shape::vector(diag_size),
-                accuracy: cx.accuracy,
+                ..cx
             })
         }
     }

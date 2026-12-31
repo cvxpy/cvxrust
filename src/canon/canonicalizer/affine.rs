@@ -10,10 +10,15 @@ use nalgebra::DMatrix;
 use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
 use crate::canon::LinExpr;
-use crate::expr::{ExprId, ExprKind, Shape};
+use crate::expr::{Array, ExprId, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
 impl Canonicalize for atoms::Add {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        matches!(values, [a, b] if (!a.is_nonneg() && !b.is_nonpos())
+            || (!a.is_nonpos() && !b.is_nonneg()))
+    }
+
     fn input_mode(&self, _: usize) -> InputMode {
         InputMode::Inherit
     }
@@ -93,7 +98,8 @@ impl Canonicalize for atoms::Mul {
         if factor.shape.is_scalar_like() {
             let mut result = scale(other, factor.constant[(0, 0)], &factor.shape);
             if let CanonExpr::Linear(l) = &mut result {
-                l.accuracy = l.accuracy.max(factor.accuracy);
+                l.may_cancel |= factor.may_cancel;
+                l.rounded_coeffs = true;
             }
             return result;
         }
@@ -116,6 +122,10 @@ fn scale(expr: CanonExpr, scalar: f64, shape: &Shape) -> CanonExpr {
 }
 
 impl Canonicalize for atoms::MatMul {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        values.iter().any(Array::has_mixed_signs)
+    }
+
     fn input_mode(&self, index: usize) -> InputMode {
         if self.0[index].curvature().is_constant() {
             InputMode::Coefficient
@@ -132,7 +142,7 @@ impl Canonicalize for atoms::MatMul {
             .try_matmul(&b.shape)
             .unwrap_or_else(|e| panic!("{e}"));
         // Each output entry sums products of the two operands.
-        let accuracy = a.sum_accuracy().max(b.sum_accuracy());
+        let may_cancel = a.sum_may_cancel() || b.sum_may_cancel();
         let mut result = if a.coeffs.is_empty() {
             let left = if a.shape.is_vector() {
                 a.constant.transpose()
@@ -145,12 +155,17 @@ impl Canonicalize for atoms::MatMul {
         } else {
             panic!("cannot canonicalize matrix product of two non-constant expressions")
         };
-        result.accuracy = accuracy;
+        result.may_cancel = may_cancel;
+        result.rounded_coeffs = true;
         CanonExpr::Linear(result)
     }
 }
 
 impl Canonicalize for atoms::Sum {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        values.iter().any(Array::has_mixed_signs)
+    }
+
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let ca = args.linear();
         CanonExpr::Linear(match self.1 {
@@ -161,6 +176,10 @@ impl Canonicalize for atoms::Sum {
 }
 
 impl Canonicalize for atoms::Trace {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        values.iter().any(Array::has_mixed_signs)
+    }
+
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let ca = args.linear();
         // Trace: sum of diagonal elements
@@ -195,19 +214,24 @@ impl Canonicalize for atoms::Trace {
             coeffs: new_coeffs,
             constant: DMatrix::from_element(1, 1, trace_const),
             shape: Shape::scalar(),
-            accuracy: ca.sum_accuracy(),
+            may_cancel: ca.sum_may_cancel(),
+            rounded_coeffs: true,
         })
     }
 }
 
 impl Canonicalize for atoms::Cumsum {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        values.iter().any(Array::has_mixed_signs)
+    }
+
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let axis = self.1.unwrap_or(0);
         assert!(axis <= 1, "cumsum axis must be 0 or 1");
 
         let mut cx = args.linear();
         if cx.is_constant() {
-            cx.accuracy = cx.sum_accuracy();
+            cx.may_cancel = cx.sum_may_cancel();
             if axis == 0 {
                 for j in 0..cx.constant.ncols() {
                     for i in 1..cx.constant.nrows() {

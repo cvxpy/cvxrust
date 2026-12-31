@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use nalgebra::DMatrix;
 
-use super::{LinExpr, SignAccuracy};
+use super::LinExpr;
 use crate::expr::Shape;
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
@@ -63,10 +63,8 @@ impl LinExpr {
             coeffs,
             constant: c_shaped.component_mul(&self.constant),
             shape: self.shape.clone(),
-            accuracy: self
-                .accuracy
-                .max(factor.accuracy)
-                .max(SignAccuracy::Rounded),
+            may_cancel: self.may_cancel || factor.may_cancel,
+            rounded_coeffs: true,
         }
     }
 
@@ -96,7 +94,7 @@ impl LinExpr {
             constant: (a * &self.constant)
                 .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols())),
             shape,
-            accuracy: self.accuracy,
+            ..*self
         }
     }
 
@@ -132,7 +130,7 @@ impl LinExpr {
             constant: (left * b)
                 .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols())),
             shape,
-            accuracy: self.accuracy,
+            ..*self
         }
     }
 }

@@ -104,6 +104,10 @@ impl Array {
         }
     }
 
+    pub(crate) fn has_mixed_signs(&self) -> bool {
+        !self.is_nonneg() && !self.is_nonpos()
+    }
+
     /// Check positive semidefiniteness within floating-point roundoff.
     ///
     /// Returns `None` for nonsquare, nonsymmetric, or nonfinite inputs, or if

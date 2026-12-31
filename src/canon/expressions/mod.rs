@@ -14,5 +14,4 @@ mod stacking;
 mod tests;
 
 pub use linear::LinExpr;
-pub(super) use linear::SignAccuracy;
 pub use quadratic::QuadExpr;
