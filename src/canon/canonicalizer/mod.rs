@@ -12,6 +12,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::collections::{HashMap, HashSet};
 
+use super::expressions::SignAccuracy;
 use super::{LinExpr, QuadExpr};
 use crate::dcp::Sign;
 use crate::dcp::sign::{add_sign, mul_sign};
@@ -201,6 +202,11 @@ impl CanonArgs<'_> {
 
 /// Each atom reduces its completed operands without descending into them.
 pub(crate) trait Canonicalize {
+    /// Identify an exact additive inverse before relying on rounded data.
+    fn negates(&self, _id: ExprId) -> bool {
+        false
+    }
+
     fn input_mode(&self, _index: usize) -> InputMode {
         InputMode::Linear
     }
@@ -256,8 +262,9 @@ impl<'a> CanonContext<'a> {
             )
         }
 
-        // Leave nonfinite inputs in the cone for validation.
-        if !x.is_finite() {
+        // A rounded residual cannot certify a bound. Leave nonfinite
+        // inputs in the cone for validation.
+        if x.accuracy == SignAccuracy::Uncertain || !x.is_finite() {
             return Sign::Unknown;
         }
         let mut result = sign(x.constant.as_slice());
@@ -274,11 +281,11 @@ impl<'a> CanonContext<'a> {
         result
     }
 
-    /// A fixed nonzero entry or a strictly signed term without cancellation
-    /// rules out the all-zero vector. Other entries may still be zero.
+    /// A nonzero constant vector or a strictly signed term without
+    /// cancellation rules out the all-zero vector.
     fn excludes_zero(&self, x: &LinExpr) -> bool {
         let nonzero_offset = x.constant.iter().any(|&v| v != 0.0);
-        if x.is_constant() {
+        if x.is_reliable_constant() {
             return nonzero_offset && x.is_finite();
         }
         let strict_term = nonzero_offset
@@ -299,17 +306,28 @@ impl<'a> CanonContext<'a> {
         self.new_aux_var(Shape::scalar(), sign)
     }
 
-    fn canonicalize_folded(&mut self, value: ConstantEvaluation, shape: Shape) -> CanonExpr {
-        let lin = match value {
-            ConstantEvaluation::Value(value) => LinExpr::from_array(value, shape),
-            ConstantEvaluation::InvalidDomain => {
-                self.constraints.push(ConeConstraint::Zero {
-                    a: LinExpr::scalar(1.0),
-                });
-                LinExpr::zeros(shape)
-            }
+    fn invalid_domain(&mut self, shape: Shape) -> CanonExpr {
+        self.constraints.push(ConeConstraint::Zero {
+            a: LinExpr::scalar(1.0),
+        });
+        CanonExpr::Linear(LinExpr::zeros(shape))
+    }
+
+    fn canonicalize_folded(&mut self, expr: &Expr, value: ConstantEvaluation) -> CanonExpr {
+        let ConstantEvaluation::Value(value) = value else {
+            return self.invalid_domain(expr.shape());
         };
-        CanonExpr::Linear(lin)
+        // A single operation on literals rounds only the offset. After a
+        // compound fold, be conservative about subsequent cancellation.
+        let accuracy = if expr.kind().args().iter().all(Expr::is_constant) {
+            SignAccuracy::RoundedOffset
+        } else {
+            SignAccuracy::Rounded
+        };
+        CanonExpr::Linear(LinExpr {
+            accuracy,
+            ..LinExpr::from_array(value, expr.shape())
+        })
     }
 
     fn canonicalize_variable(
@@ -377,7 +395,7 @@ impl<'a> CanonContext<'a> {
                 ExprKind::Atom(atom) => {
                     // Fold before scheduling operands, including sparse reductions.
                     if let Some(value) = evaluate_for_canonicalization(expr) {
-                        results.push(self.canonicalize_folded(value, expr.shape()));
+                        results.push(self.canonicalize_folded(expr, value));
                         continue;
                     }
                     pending.push(Step::Reduce(atom.as_ref(), objective, results.len()));

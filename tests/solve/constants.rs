@@ -172,8 +172,19 @@ fn negative_denominators_exclude_even_a_zero_numerator() {
 #[test]
 fn quadratic_ratios_check_nonzero_constants_exactly_at_zero() {
     let z = variable(());
+    let scaled = 2.0 * &z;
+    let total = sum(&variable(2));
+    let accumulated = cumsum(&z);
     let tiny = constant(vec![0.0, 1e-20]);
-    for y in [constant(0.0), &z - &z, 0.0 * &z, -norm2(&z)] {
+    for y in [
+        constant(0.0),
+        &z - &z,
+        &scaled - &scaled,
+        &total - &total,
+        &accumulated - &accumulated,
+        0.0 * &z,
+        -norm2(&z),
+    ] {
         let ratio = quad_over_lin(&tiny, &y);
         assert_infeasible(Problem::minimize(ratio.clone()));
         assert_infeasible(Problem::minimize(0.0 * &ratio));
@@ -226,6 +237,81 @@ fn quadratic_ratios_respect_indexed_bounds_and_minima() -> Result<()> {
     assert_eq!(solution.status, SolveStatus::Optimal);
     assert_abs_diff_eq!(solution.value.unwrap(), 1.0, epsilon = 1e-7);
     Ok(())
+}
+
+#[test]
+fn quadratic_ratios_allow_affine_cancellation_at_the_origin() -> Result<()> {
+    let x = VariableBuilder::new(()).nonneg().build();
+    let v = &x + constant(1.0);
+    // At x = 9 these terms are 10, 1, -10, -1. Combining coefficients
+    // first can leave a residual in both the coefficient and the offset.
+    let z = &v + &v / 10.0 - &v - &v / 10.0;
+    let zero = constant(0.0);
+    let one = constant(1.0);
+    let selected = index(&vstack(vec![-&z, one.clone()]), 0);
+    let parts = vstack(vec![v.clone(), &v / 10.0, -&v, -&v / 10.0]);
+    let weights = constant(DMatrix::from_row_slice(1, 4, &[1.0, 0.1, -1.0, -0.1]));
+    for ratio in [
+        quad_over_lin(&z, &zero),
+        quad_over_lin(&norm2(&z), &zero),
+        quad_over_lin(&sum_squares(&z), &zero),
+        quad_over_lin(&quad_over_lin(&z, &one), &zero),
+        quad_over_lin(&zero, &(-&z)),
+        quad_over_lin(&zero, &selected),
+        quad_over_lin(&sum(&parts), &zero),
+        quad_over_lin(&matmul(&weights, &promote(&v, 4)), &zero),
+    ] {
+        let solution = Problem::minimize(one.clone())
+            .subject_to([x.eq(9.0), ratio.le(1.0)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal, "{ratio:?}");
+    }
+
+    // A residual in z must not turn a positive denominator negative.
+    let ratio = quad_over_lin(&constant(1e-10), &(constant(1e-17) - &z));
+    let solution = Problem::minimize(ratio).subject_to([x.eq(9.0)]).solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    Ok(())
+}
+
+#[test]
+fn quadratic_ratios_check_cancelled_variable_offsets() -> Result<()> {
+    let x = variable(());
+    // The variable coefficients cancel exactly, but the offset may round.
+    let z = &x + constant(0.1) + constant(0.2) - constant(0.1) - constant(0.2) - &x;
+    let folded = constant(0.1) + constant(0.2) - constant(0.1);
+    let difference = (&x + &folded) - (&x + constant(0.2));
+    let grouped = (&x + (folded - constant(0.2))) - &x;
+    let zero = constant(0.0);
+    for offset in [z, difference, grouped] {
+        for ratio in [
+            quad_over_lin(&offset, &zero),
+            quad_over_lin(&zero, &(-&offset)),
+        ] {
+            let solution = Problem::minimize(ratio).subject_to([x.eq(1.0)]).solve()?;
+            assert_eq!(solution.status, SolveStatus::Optimal);
+        }
+    }
+
+    // Cancelling identical variable columns preserves a tiny fixed offset.
+    for offset in [constant(1e-20), exp(&constant(-50.0))] {
+        let nonzero = &x + offset - &x;
+        assert_infeasible(Problem::minimize(quad_over_lin(&nonzero, &zero)));
+    }
+    Ok(())
+}
+
+#[test]
+fn subtracting_a_shared_expression_preserves_domains_and_validation() {
+    let x = variable(());
+    let restricted = &x + log(&constant(-1.0));
+    assert_infeasible(Problem::minimize(&restricted - &restricted));
+
+    let nonfinite = f64::INFINITY * &x;
+    assert!(matches!(
+        Problem::minimize(&nonfinite - &nonfinite).compile(),
+        Err(CvxError::InvalidProblem(_))
+    ));
 }
 
 #[test]

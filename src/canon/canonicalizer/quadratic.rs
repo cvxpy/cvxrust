@@ -7,11 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{
-    AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, ConstantEvaluation,
-    InputMode,
-};
+use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
+use crate::canon::expressions::SignAccuracy;
 use crate::canon::{LinExpr, QuadExpr};
 use crate::expr::Shape;
 use crate::expr::semidefinite::{self, Definiteness};
@@ -77,6 +75,7 @@ impl Canonicalize for atoms::QuadForm {
                     coeffs: linear_coeffs,
                     constant: DMatrix::zeros(1, 1),
                     shape: Shape::scalar(),
+                    accuracy: SignAccuracy::Uncertain,
                 },
                 constant: cx.constant.dot(&pb),
             });
@@ -92,10 +91,10 @@ impl Canonicalize for atoms::QuadForm {
                 .collect(),
             constant: &factor * &cx.constant,
             shape: Shape::vector(factor.nrows()),
+            // A numerical factor can leave a residual on the exact nullspace of P.
+            accuracy: SignAccuracy::Uncertain,
         };
-        // A numerical factor can leave a residual on the exact nullspace of P.
-        let t = ctx.new_aux_var(Shape::scalar(), AuxSign::Nonnegative);
-        ctx.add_squared_norm_cone(&weighted_x, &LinExpr::scalar(1.0), &t);
+        let t = ctx.squared_norm_epigraph(&weighted_x, &LinExpr::scalar(1.0));
         CanonExpr::Linear(t.scale(sign))
     }
 }
@@ -114,7 +113,7 @@ impl Canonicalize for atoms::QuadOverLin {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let cx = args.linear().flatten();
         let cy = args.linear();
-        let fixed_y = cy.is_constant();
+        let fixed_y = cy.is_reliable_constant();
         let nonpositive = if fixed_y {
             cy.constant[(0, 0)] <= 0.0
         } else {
@@ -123,14 +122,14 @@ impl Canonicalize for atoms::QuadOverLin {
         };
         // Keep nonfinite data in the cone for validation before solving.
         if !nonpositive || !cx.is_finite() || !cy.is_finite() {
-            return ctx.squared_norm_epigraph(&cx, &cy);
+            return CanonExpr::Linear(ctx.squared_norm_epigraph(&cx, &cy));
         }
 
         // For y <= 0 the only point in the domain is x = 0, y = 0.
         if ctx.excludes_zero(&cx) || ctx.excludes_zero(&cy) {
-            return ctx.canonicalize_folded(ConstantEvaluation::InvalidDomain, Shape::scalar());
+            return ctx.invalid_domain(Shape::scalar());
         }
-        if !cx.is_constant() {
+        if !cx.is_reliable_constant() {
             ctx.constraints.push(ConeConstraint::Zero { a: cx });
         }
         if !fixed_y {
@@ -170,29 +169,26 @@ impl CanonContext<'_> {
                     coeffs: linear_coeffs,
                     constant: DMatrix::zeros(1, 1),
                     shape: Shape::scalar(),
+                    accuracy: SignAccuracy::Uncertain,
                 },
                 constant,
             });
         }
 
-        self.squared_norm_epigraph(x, &LinExpr::scalar(1.0))
+        CanonExpr::Linear(self.squared_norm_epigraph(x, &LinExpr::scalar(1.0)))
     }
 
     // An upper bound on a nonnegative convex input or a lower bound on a
     // nonpositive concave input can only increase the squared norm.
-    fn squared_norm_epigraph(&mut self, x: &LinExpr, y: &LinExpr) -> CanonExpr {
+    fn squared_norm_epigraph(&mut self, x: &LinExpr, y: &LinExpr) -> LinExpr {
         let t = self.norm_bound(x);
-        self.add_squared_norm_cone(x, y, &t);
-        CanonExpr::Linear(t)
-    }
-
-    // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2 with t, y >= 0.
-    // At y = 0 this forces x = 0 and permits t = 0.
-    fn add_squared_norm_cone(&mut self, x: &LinExpr, y: &LinExpr, t: &LinExpr) {
+        // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2 with t, y >= 0.
+        // At y = 0 this forces x = 0 and permits t = 0.
         let soc_t = t.add(y);
         let soc_x = t.add(&y.neg()).vstack(&x.scale(2.0));
         self.constraints
             .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
+        t
     }
 }
 

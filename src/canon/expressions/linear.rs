@@ -16,6 +16,47 @@ use crate::sparse::{
     csc_add, csc_from_triplets, csc_matmul, csc_neg, csc_repeat_rows, csc_scale, dense_to_csc,
 };
 
+/// Whether the signs of the stored coefficients and offset can prove bounds.
+/// Combining independent blocks takes the less reliable of the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::canon) enum SignAccuracy {
+    /// Input data, including exact copies and negations.
+    Exact,
+    /// A folded constant affected only the offset. Variable columns are exact.
+    RoundedOffset,
+    /// Arithmetic may have rounded magnitudes but preserved signs.
+    Rounded,
+    /// Cancellation may have changed a sign or left a spurious nonzero.
+    Uncertain,
+}
+
+impl SignAccuracy {
+    fn coefficients(self) -> Self {
+        match self {
+            Self::RoundedOffset => Self::Exact,
+            other => other,
+        }
+    }
+
+    fn add_blocks(self, a: &[f64], b: &[f64]) -> Self {
+        if self == Self::Uncertain || a.iter().all(|&v| v == 0.0) || b.iter().all(|&v| v == 0.0) {
+            return self;
+        }
+        // One addition of exact inputs preserves the sign, including x - x.
+        // Opposing terms after earlier rounding can cancel to a residual.
+        if self != Self::Exact && opposing_signs(a, b) {
+            Self::Uncertain
+        } else {
+            Self::Rounded
+        }
+    }
+}
+
+fn opposing_signs(a: &[f64], b: &[f64]) -> bool {
+    (a.iter().any(|&v| v > 0.0) && b.iter().any(|&v| v < 0.0))
+        || (a.iter().any(|&v| v < 0.0) && b.iter().any(|&v| v > 0.0))
+}
+
 /// A linear expression in standard form: `sum_i(A_i x_i) + b`.
 ///
 /// Each term is a sparse coefficient matrix multiplied by a variable.
@@ -30,6 +71,7 @@ pub struct LinExpr {
     pub constant: DMatrix<f64>,
     /// Output shape of this expression.
     pub shape: Shape,
+    pub(in crate::canon) accuracy: SignAccuracy,
 }
 
 impl LinExpr {
@@ -41,6 +83,7 @@ impl LinExpr {
             coeffs: HashMap::new(),
             constant: DMatrix::zeros(rows, cols),
             shape,
+            accuracy: SignAccuracy::Exact,
         }
     }
 
@@ -55,6 +98,7 @@ impl LinExpr {
             coeffs,
             constant: DMatrix::zeros(shape.rows(), shape.cols()),
             shape,
+            accuracy: SignAccuracy::Exact,
         }
     }
 
@@ -65,6 +109,7 @@ impl LinExpr {
             coeffs: HashMap::new(),
             constant: value,
             shape,
+            accuracy: SignAccuracy::Exact,
         }
     }
 
@@ -84,6 +129,7 @@ impl LinExpr {
             coeffs: HashMap::new(),
             constant: DMatrix::from_element(1, 1, value),
             shape: Shape::scalar(),
+            accuracy: SignAccuracy::Exact,
         }
     }
 
@@ -92,6 +138,24 @@ impl LinExpr {
         self.coeffs
             .values()
             .all(|coefficient| coefficient.values().iter().all(|&value| value == 0.0))
+    }
+
+    /// Domain checks also need a reliable offset after the columns cancel.
+    pub(in crate::canon) fn is_reliable_constant(&self) -> bool {
+        self.accuracy != SignAccuracy::Uncertain && self.is_constant()
+    }
+
+    /// Sums can cancel within the offset or within a variable's block.
+    pub(in crate::canon) fn sum_accuracy(&self) -> SignAccuracy {
+        let mixed = |values: &[f64]| opposing_signs(values, values);
+        if self.accuracy == SignAccuracy::Uncertain
+            || mixed(self.constant.as_slice())
+            || self.coeffs.values().any(|a| mixed(a.values()))
+        {
+            SignAccuracy::Uncertain
+        } else {
+            SignAccuracy::Rounded
+        }
     }
 
     pub(crate) fn is_finite(&self) -> bool {
@@ -116,6 +180,7 @@ impl LinExpr {
                 .constant
                 .reshape_generic(nalgebra::Dyn(size), nalgebra::Dyn(1)),
             shape: Shape::vector(size),
+            accuracy: self.accuracy,
         }
     }
 
@@ -130,6 +195,7 @@ impl LinExpr {
                 .collect(),
             constant: DMatrix::from_element(shape.rows(), shape.cols(), self.constant[(0, 0)]),
             shape,
+            accuracy: self.accuracy,
         }
     }
 
@@ -158,6 +224,7 @@ impl LinExpr {
     /// Select a scalar by its column-major index.
     pub(crate) fn element(&self, index: usize) -> Self {
         let mut result = Self::scalar(self.constant[index]);
+        result.accuracy = self.accuracy;
         for (&id, coeff) in &self.coeffs {
             let mut row = DMatrix::zeros(1, coeff.ncols());
             for (i, j, value) in coeff.triplet_iter() {
@@ -173,6 +240,7 @@ impl LinExpr {
     /// Sum all entries without materializing dense coefficient matrices.
     pub(crate) fn sum(&self) -> Self {
         let mut result = Self::scalar(self.constant.sum());
+        result.accuracy = self.sum_accuracy();
         for (&id, coeff) in &self.coeffs {
             let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
             let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
@@ -218,6 +286,7 @@ impl LinExpr {
                 .collect(),
             constant: &selector * &flat,
             shape,
+            accuracy: self.sum_accuracy(),
         }
     }
 
@@ -240,6 +309,8 @@ impl LinExpr {
             )
         };
         let new_size = new_shape.size();
+        let inputs = self.accuracy.max(other.accuracy);
+        let mut accuracy = inputs.add_blocks(self.constant.as_slice(), other.constant.as_slice());
 
         // Optimization: if self has no coefficients, just clone other's
         let coeffs = if self.coeffs.is_empty() {
@@ -264,7 +335,11 @@ impl LinExpr {
                 let coeff = coeff_for_size(coeff, other.size(), new_size);
                 coeffs
                     .entry(*var_id)
-                    .and_modify(|c| *c = csc_add(c, &coeff))
+                    .and_modify(|c| {
+                        let block = inputs.coefficients().add_blocks(c.values(), coeff.values());
+                        accuracy = accuracy.max(block);
+                        *c = csc_add(c, &coeff);
+                    })
                     .or_insert(coeff);
             }
             coeffs
@@ -304,6 +379,7 @@ impl LinExpr {
             coeffs,
             constant: new_constant,
             shape: new_shape,
+            accuracy,
         }
     }
 
@@ -314,6 +390,7 @@ impl LinExpr {
             coeffs,
             constant: -&self.constant,
             shape: self.shape.clone(),
+            accuracy: self.accuracy,
         }
     }
 
@@ -328,6 +405,11 @@ impl LinExpr {
             coeffs,
             constant: &self.constant * scalar,
             shape: self.shape.clone(),
+            accuracy: match scalar {
+                0.0 => SignAccuracy::Exact,
+                1.0 | -1.0 => self.accuracy,
+                _ => self.accuracy.max(SignAccuracy::Rounded),
+            },
         }
     }
 

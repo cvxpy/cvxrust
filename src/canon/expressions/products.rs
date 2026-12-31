@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use nalgebra::DMatrix;
 
-use super::LinExpr;
+use super::{LinExpr, SignAccuracy};
 use crate::expr::Shape;
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
@@ -31,9 +31,9 @@ impl LinExpr {
     }
 
     /// Multiply elementwise by a constant after broadcasting.
-    pub(crate) fn mul_elementwise(&self, c: &DMatrix<f64>) -> Self {
+    pub(crate) fn mul_elementwise(&self, factor: &Self) -> Self {
         // Each entry of c scales one row of every coefficient matrix.
-        let c_flat: Vec<f64> = c.iter().copied().collect();
+        let c_flat: Vec<f64> = factor.constant.iter().copied().collect();
         let size = self.size();
         assert_eq!(
             c_flat.len(),
@@ -63,6 +63,10 @@ impl LinExpr {
             coeffs,
             constant: c_shaped.component_mul(&self.constant),
             shape: self.shape.clone(),
+            accuracy: self
+                .accuracy
+                .max(factor.accuracy)
+                .max(SignAccuracy::Rounded),
         }
     }
 
@@ -92,6 +96,7 @@ impl LinExpr {
             constant: (a * &self.constant)
                 .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols())),
             shape,
+            accuracy: self.accuracy,
         }
     }
 
@@ -127,6 +132,7 @@ impl LinExpr {
             constant: (left * b)
                 .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols())),
             shape,
+            accuracy: self.accuracy,
         }
     }
 }

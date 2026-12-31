@@ -10,7 +10,7 @@ use nalgebra::DMatrix;
 use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
 use crate::canon::LinExpr;
-use crate::expr::{ExprKind, Shape};
+use crate::expr::{ExprId, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
 impl Canonicalize for atoms::Add {
@@ -19,11 +19,29 @@ impl Canonicalize for atoms::Add {
     }
 
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        args.take().add(args.take())
+        let (left, right) = (args.take(), args.take());
+        // A shared expression minus itself is zero even if its two
+        // occurrences introduced distinct auxiliaries. Keep both domains
+        // and leave nonfinite data visible for validation.
+        let [a, b] = &self.0;
+        let opposites = matches!(b.kind(), ExprKind::Atom(op) if op.negates(a.id()))
+            || matches!(a.kind(), ExprKind::Atom(op) if op.negates(b.id()));
+        match (&left, &right) {
+            (CanonExpr::Linear(x), CanonExpr::Linear(y))
+                if opposites && x.is_finite() && y.is_finite() =>
+            {
+                CanonExpr::Linear(LinExpr::zeros(x.shape.clone()))
+            }
+            _ => left.add(right),
+        }
     }
 }
 
 impl Canonicalize for atoms::Neg {
+    fn negates(&self, id: ExprId) -> bool {
+        self.0.id() == id
+    }
+
     fn input_mode(&self, _: usize) -> InputMode {
         InputMode::Inherit
     }
@@ -73,10 +91,14 @@ impl Canonicalize for atoms::Mul {
             _ => panic!("cannot canonicalize product of two non-constant expressions"),
         };
         if factor.shape.is_scalar_like() {
-            return scale(other, factor.constant[(0, 0)], &factor.shape);
+            let mut result = scale(other, factor.constant[(0, 0)], &factor.shape);
+            if let CanonExpr::Linear(l) = &mut result {
+                l.accuracy = l.accuracy.max(factor.accuracy);
+            }
+            return result;
         }
         let (factor, other) = factor.broadcast_pair(other.into_linear());
-        CanonExpr::Linear(other.mul_elementwise(&factor.constant))
+        CanonExpr::Linear(other.mul_elementwise(&factor))
     }
 }
 
@@ -109,18 +131,22 @@ impl Canonicalize for atoms::MatMul {
             .shape
             .try_matmul(&b.shape)
             .unwrap_or_else(|e| panic!("{e}"));
-        if a.coeffs.is_empty() {
+        // Each output entry sums products of the two operands.
+        let accuracy = a.sum_accuracy().max(b.sum_accuracy());
+        let mut result = if a.coeffs.is_empty() {
             let left = if a.shape.is_vector() {
                 a.constant.transpose()
             } else {
                 a.constant
             };
-            CanonExpr::Linear(b.left_multiply(&left, shape))
+            b.left_multiply(&left, shape)
         } else if b.coeffs.is_empty() {
-            CanonExpr::Linear(a.right_multiply(&b.constant, shape))
+            a.right_multiply(&b.constant, shape)
         } else {
             panic!("cannot canonicalize matrix product of two non-constant expressions")
-        }
+        };
+        result.accuracy = accuracy;
+        CanonExpr::Linear(result)
     }
 }
 
@@ -169,6 +195,7 @@ impl Canonicalize for atoms::Trace {
             coeffs: new_coeffs,
             constant: DMatrix::from_element(1, 1, trace_const),
             shape: Shape::scalar(),
+            accuracy: ca.sum_accuracy(),
         })
     }
 }
@@ -180,6 +207,7 @@ impl Canonicalize for atoms::Cumsum {
 
         let mut cx = args.linear();
         if cx.is_constant() {
+            cx.accuracy = cx.sum_accuracy();
             if axis == 0 {
                 for j in 0..cx.constant.ncols() {
                     for i in 1..cx.constant.nrows() {

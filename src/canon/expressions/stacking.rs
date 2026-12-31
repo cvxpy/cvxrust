@@ -57,6 +57,7 @@ impl LinExpr {
             coeffs,
             shape: Shape::matrix(constant.nrows(), constant.ncols()),
             constant,
+            accuracy: self.accuracy.max(other.accuracy),
         }
     }
 }
