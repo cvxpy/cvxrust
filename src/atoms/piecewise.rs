@@ -89,7 +89,7 @@ impl Atom for Maximum {
     }
 
     fn shape(&self) -> ShapeRule<'_> {
-        ShapeRule::Elementwise(&self.0)
+        ShapeRule::Broadcast(&self.0)
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
@@ -130,7 +130,7 @@ impl Atom for Minimum {
     }
 
     fn shape(&self) -> ShapeRule<'_> {
-        ShapeRule::Elementwise(&self.0)
+        ShapeRule::Broadcast(&self.0)
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
@@ -296,6 +296,7 @@ mod tests {
         ] {
             let expected = DMatrix::from_vec(2, 3, expected);
             for expression in [direct, nested] {
+                assert_eq!(expression.shape(), Shape::matrix(2, 3));
                 let actual = arr_to_dense(expression.value(&ctx).unwrap());
                 assert_eq!(actual.shape(), expected.shape());
                 assert!((actual - &expected).norm() < 1e-12);

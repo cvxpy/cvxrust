@@ -62,8 +62,8 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
         Some(true)
     }
 
-    /// A scalar reduction can read its first input without dense storage.
-    fn sparse_input(&self) -> Option<&Expr> {
+    /// Return the first input if this reduction can read it without dense storage.
+    fn sparse_reduction_input(&self) -> Option<&Expr> {
         None
     }
 
@@ -74,7 +74,8 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
         false
     }
 
-    fn allow_nonfinite(&self, parent: bool) -> bool {
+    /// Allow overflow in inputs when a later selection can discard it.
+    fn allow_nonfinite_inputs(&self, parent: bool) -> bool {
         parent && self.is_arithmetic_or_structural()
     }
 
@@ -101,11 +102,10 @@ pub(crate) enum ShapeRule<'a> {
     Fixed(&'a Shape),
     Scalar,
     Same(&'a Expr),
-    Broadcast(&'a Expr, &'a Expr),
+    Broadcast(&'a [Expr]),
     MatMul(&'a Expr, &'a Expr),
     Sum(&'a Expr, usize),
     Index(&'a Expr, &'a IndexSpec),
     Transform(&'a Expr, fn(&Shape) -> Shape),
-    Elementwise(&'a [Expr]),
     Stack(&'a [Expr], fn(&Shape, &Shape) -> crate::Result<Shape>),
 }
