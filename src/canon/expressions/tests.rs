@@ -33,7 +33,7 @@ fn elements_select_matching_coefficients_and_offsets_in_column_major_order() {
     let offset = DMatrix::from_row_slice(2, 3, &[1., 2., 3., 4., 5., 6.]);
     let b = LinExpr::from_array(Array::Sparse(dense_to_csc(&offset)), shape);
     let shifted = x.scale(2.0).add(&b);
-    let flat = shifted.flatten();
+    let flat = shifted.clone().flatten();
     assert_eq!(flat.shape, Shape::vector(6));
     for expr in [&shifted, &flat] {
         let entry = expr.element(3);

@@ -100,13 +100,12 @@ impl LinExpr {
     }
 
     /// Flatten in column-major order, which already matches the coefficient rows.
-    pub(crate) fn flatten(&self) -> Self {
+    pub(crate) fn flatten(self) -> Self {
         let size = self.size();
         Self {
-            coeffs: self.coeffs.clone(),
+            coeffs: self.coeffs,
             constant: self
                 .constant
-                .clone()
                 .reshape_generic(nalgebra::Dyn(size), nalgebra::Dyn(1)),
             shape: Shape::vector(size),
         }
@@ -124,6 +123,28 @@ impl LinExpr {
             constant: DMatrix::from_element(shape.rows(), shape.cols(), self.constant[(0, 0)]),
             shape,
         }
+    }
+
+    /// Broadcast a lowered operand without rebuilding the expression tree.
+    pub(crate) fn broadcast_to(mut self, shape: &Shape) -> Self {
+        if self.shape.rows() == shape.rows() && self.shape.cols() == shape.cols() {
+            self.shape = shape.clone();
+            self
+        } else if self.shape.is_scalar_like() {
+            self.expand_scalar(shape.clone())
+        } else if self.shape.rows() == 1 {
+            self.left_multiply(&DMatrix::from_element(shape.rows(), 1, 1.0), shape.clone())
+        } else {
+            self.right_multiply(&DMatrix::from_element(1, shape.cols(), 1.0), shape.clone())
+        }
+    }
+
+    pub(crate) fn broadcast_pair(self, other: Self) -> (Self, Self) {
+        let shape = self
+            .shape
+            .try_broadcast(&other.shape)
+            .unwrap_or_else(|e| panic!("{e}"));
+        (self.broadcast_to(&shape), other.broadcast_to(&shape))
     }
 
     /// Select a scalar by its column-major index.

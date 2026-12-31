@@ -819,6 +819,40 @@ fn test_canonicalize_constant_matmul_preserves_shapes_and_values() {
 }
 
 #[test]
+fn products_of_zero_expressions_release_variable_columns() {
+    let x = 0.0 * variable(32);
+    let y = 0.0 * variable(32);
+    for product in [&x * &y, matmul(&x, &y)] {
+        let result = canonicalize(&product, false, &mut VariableDomains::default());
+        let value = result.expr.as_linear();
+        assert!(value.coeffs.is_empty());
+        assert_eq!(value.shape, product.shape());
+        assert!(value.constant.iter().all(|v| v.abs() < 1e-12));
+    }
+}
+
+#[test]
+fn products_preserve_overflow_in_zero_weighted_coefficients() {
+    use crate::{CvxError, Problem};
+    let x = variable(());
+    let y = variable(());
+    let large = f64::MAX * &x;
+    let coefficient = 0.0 * (&large + &large);
+    for product in [
+        &coefficient * &y,
+        &y * &coefficient,
+        matmul(&promote(&coefficient, 1), &promote(&y, 1)),
+    ] {
+        let problem = Problem::minimize(product);
+        assert!(problem.is_dcp());
+        assert!(matches!(
+            problem.compile(),
+            Err(CvxError::InvalidProblem(_))
+        ));
+    }
+}
+
+#[test]
 fn test_canonicalize_mul_sees_promoted_scalar_constant_privately() {
     let x = variable((2, 2));
     let x_id = x.id();

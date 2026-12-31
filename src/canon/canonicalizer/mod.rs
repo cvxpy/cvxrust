@@ -91,9 +91,19 @@ pub enum CanonExpr {
 }
 
 impl CanonExpr {
+    fn into_linear(self) -> LinExpr {
+        match self {
+            Self::Linear(l) => l,
+            Self::Quadratic(_) => panic!("Expected linear expression, got quadratic"),
+        }
+    }
+
     fn add(self, other: Self) -> Self {
         match (self, other) {
-            (Self::Linear(a), Self::Linear(b)) => Self::Linear(a.add(&b)),
+            (Self::Linear(a), Self::Linear(b)) => {
+                let (a, b) = a.broadcast_pair(b);
+                Self::Linear(a.add(&b))
+            }
             (a, b) => Self::Quadratic(a.into_quadratic().add(&b.into_quadratic())),
         }
     }
@@ -159,10 +169,41 @@ pub fn canonicalize(
     }
 }
 
-/// Each operation supplies a typed conversion, implemented alongside the
-/// cone and quadratic reductions.
+/// How to lower one operand before applying its parent.
+pub(crate) enum InputMode {
+    /// Represent nonlinear terms by affine bounds and cones.
+    Linear,
+    /// Preserve quadratic terms if the parent is part of the objective.
+    Inherit,
+    /// Enforce child domains before extracting a constant multiplier.
+    Coefficient,
+    /// The reduction reads this literal parameter directly.
+    Skip,
+}
+
+/// Completed operands in expression order, owned by this reduction.
+pub(crate) struct CanonArgs<'a> {
+    values: std::vec::Drain<'a, CanonExpr>,
+    for_objective: bool,
+}
+
+impl CanonArgs<'_> {
+    fn take(&mut self) -> CanonExpr {
+        self.values.next().expect("operand was canonicalized")
+    }
+
+    fn linear(&mut self) -> LinExpr {
+        self.take().into_linear()
+    }
+}
+
+/// Each atom reduces its completed operands without descending into them.
 pub(crate) trait Canonicalize {
-    fn canonicalize(&self, context: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr;
+    fn input_mode(&self, _index: usize) -> InputMode {
+        InputMode::Linear
+    }
+
+    fn canonicalize(&self, context: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr;
 }
 
 /// Context for canonicalization, tracking auxiliary variables and constraints.
@@ -229,19 +270,71 @@ impl<'a> CanonContext<'a> {
         CanonExpr::Linear(lin)
     }
 
-    // Keep arithmetic and constraint temporaries out of the recursive frame.
+    // Visit operands from left to right and reduce their parent last.
+    // Each pending reduction owns the suffix starting at its result offset.
     fn canonicalize_expr(&mut self, expr: &Expr, for_objective: bool) -> CanonExpr {
-        if let Some(value) = evaluate_for_canonicalization(expr) {
-            return self.canonicalize_folded(value, expr.shape());
+        enum Step<'a> {
+            Visit(&'a Expr, bool),
+            Reduce(&'a dyn crate::atoms::Atom, bool, usize),
+            Coefficient,
         }
-        match expr.kind() {
-            ExprKind::Variable(v) => {
-                self.canonicalize_variable(expr.id(), v.shape.clone(), v.nonneg, v.nonpos)
+
+        let mut pending = vec![Step::Visit(expr, for_objective)];
+        let mut results = Vec::<CanonExpr>::new();
+        while let Some(step) = pending.pop() {
+            let (expr, objective) = match step {
+                Step::Visit(expr, objective) => (expr, objective),
+                Step::Reduce(atom, for_objective, start) => {
+                    let args = CanonArgs {
+                        values: results.drain(start..),
+                        for_objective,
+                    };
+                    let result = atom.canonicalize(self, args);
+                    results.push(result);
+                    continue;
+                }
+                Step::Coefficient => {
+                    let value = results
+                        .pop()
+                        .expect("coefficient was canonicalized")
+                        .into_linear();
+                    results.push(CanonExpr::Linear(value.into_coefficient()));
+                    continue;
+                }
+            };
+            match expr.kind() {
+                ExprKind::Variable(v) => results.push(self.canonicalize_variable(
+                    expr.id(),
+                    v.shape.clone(),
+                    v.nonneg,
+                    v.nonpos,
+                )),
+                ExprKind::Constant(c) => results.push(CanonExpr::Linear(LinExpr::from_array(
+                    c.value.clone(),
+                    c.shape.clone(),
+                ))),
+                ExprKind::Atom(atom) => {
+                    // Fold before scheduling operands, including sparse reductions.
+                    if let Some(value) = evaluate_for_canonicalization(expr) {
+                        results.push(self.canonicalize_folded(value, expr.shape()));
+                        continue;
+                    }
+                    pending.push(Step::Reduce(atom.as_ref(), objective, results.len()));
+                    for (i, arg) in atom.args().iter().enumerate().rev() {
+                        let mode = match atom.input_mode(i) {
+                            InputMode::Linear => false,
+                            InputMode::Inherit => objective,
+                            InputMode::Coefficient => {
+                                pending.push(Step::Coefficient);
+                                false
+                            }
+                            InputMode::Skip => continue,
+                        };
+                        pending.push(Step::Visit(arg, mode));
+                    }
+                }
             }
-            ExprKind::Constant(c) => {
-                CanonExpr::Linear(LinExpr::from_array(c.value.clone(), c.shape.clone()))
-            }
-            ExprKind::Atom(atom) => atom.canonicalize(self, for_objective),
         }
+        results.pop().expect("root was canonicalized")
     }
 }

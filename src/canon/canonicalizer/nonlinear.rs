@@ -5,166 +5,132 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Nonlinear atoms expressed with auxiliary variables and cone constraints.
 
-use super::{CanonContext, CanonExpr, Canonicalize, ConeConstraint};
-use crate::atoms::broadcast::broadcast_elementwise_exprs;
+use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms::{self, Atom};
 use crate::canon::LinExpr;
 use crate::expr::power::PowerKind;
-use crate::expr::{Expr, InducedNorm, Shape};
+use crate::expr::{InducedNorm, Shape};
 
 impl Canonicalize for atoms::Norm1 {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
-        // ||x||_1 = sum(|x_i|)
-        // Introduce t_i >= 0, -t_i <= x_i <= t_i
-        // Then ||x||_1 = sum(t_i)
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().flatten();
-        let size = cx.size();
-        let t = ctx.new_nonneg_aux_var(Shape::vector(size));
-
-        // Constraints: t >= x, t >= -x
-        // i.e., t - x >= 0, t + x >= 0
-        ctx.constraints.push(ConeConstraint::Nonnegative {
-            a: t.add(&cx.neg()),
-        });
-        ctx.constraints
-            .push(ConeConstraint::Nonnegative { a: t.add(&cx) });
-
-        // Return sum(t)
-        CanonExpr::Linear(t.sum())
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        CanonExpr::Linear(ctx.absolute_value(&args.linear().flatten()).sum())
     }
 }
 
 impl Canonicalize for atoms::Norm2 {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
-        // ||x||_2: Introduce t >= 0, SOC(t, x)
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let t = ctx.new_nonneg_aux_var(Shape::scalar());
-
-        // SOC constraint: ||x||_2 <= t
         ctx.constraints.push(ConeConstraint::SecondOrder {
             t: t.clone(),
-            x: cx,
+            x: args.linear(),
         });
-
         CanonExpr::Linear(t)
     }
 }
 
 impl Canonicalize for atoms::NormInf {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
-        // ||x||_{inf} = max(|x_i|)
-        // Introduce t >= 0, -t <= x_i <= t for all i
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().flatten();
-        let size = cx.size();
-        let t = ctx.new_nonneg_aux_var(Shape::scalar());
-
-        // Expand t to match x's size
-        let t_expanded = t.expand_scalar(Shape::vector(size));
-
-        // Constraints: t >= x_i, t >= -x_i for all i
-        ctx.constraints.push(ConeConstraint::Nonnegative {
-            a: t_expanded.add(&cx.neg()),
-        });
-        ctx.constraints.push(ConeConstraint::Nonnegative {
-            a: t_expanded.add(&cx),
-        });
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        CanonExpr::Linear(ctx.norm_inf(&args.linear()))
     }
 }
 
 impl Canonicalize for atoms::MatrixNorm {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let axis = match self.1 {
             InducedNorm::One => 0,
             InducedNorm::Infinity => 1,
         };
-        let sums = atoms::sum_axis(&atoms::abs(&self.0), axis);
-        atoms::NormInf(sums).canonicalize(ctx, false)
+        let sums = ctx.absolute_value(&args.linear()).sum_axis(axis);
+        CanonExpr::Linear(ctx.norm_inf(&sums))
     }
 }
 
 impl Canonicalize for atoms::Abs {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
-        // |x| element-wise: same as norm1 but keeping element-wise
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
-        let shape = cx.shape.clone();
-        let t = ctx.new_nonneg_aux_var(shape);
-
-        // Constraints: t >= x, t >= -x
-        ctx.constraints.push(ConeConstraint::Nonnegative {
-            a: t.add(&cx.neg()),
-        });
-        ctx.constraints
-            .push(ConeConstraint::Nonnegative { a: t.add(&cx) });
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        CanonExpr::Linear(ctx.absolute_value(&args.linear()))
     }
 }
 
 impl Canonicalize for atoms::Pos {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
-        // pos(x) = max(x, 0)
-        // Introduce t >= 0, t >= x
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
-        let shape = cx.shape.clone();
-        let t = ctx.new_nonneg_aux_var(shape);
-
-        // Constraint: t >= x, i.e., t - x >= 0
-        ctx.constraints.push(ConeConstraint::Nonnegative {
-            a: t.add(&cx.neg()),
-        });
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        CanonExpr::Linear(ctx.positive_part(&args.linear()))
     }
 }
 
 impl Canonicalize for atoms::NegPart {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
-        // neg(x) = max(-x, 0) = pos(-x)
-        let neg_x = Expr::atom(atoms::Neg(self.0.clone()));
-        atoms::Pos(neg_x).canonicalize(ctx, false)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        CanonExpr::Linear(ctx.positive_part(&args.linear().neg()))
     }
 }
 
 impl Canonicalize for atoms::Maximum {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
         // t >= x_i for every argument.
-        ctx.extremum(self, |t, x| t.add(&x.neg()))
+        ctx.extremum(self.name(), args, |t, x| t.add(&x.neg()))
     }
 }
 
 impl Canonicalize for atoms::Minimum {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
         // t <= x_i for every argument.
-        ctx.extremum(self, |t, x| x.add(&t.neg()))
+        ctx.extremum(self.name(), args, |t, x| x.add(&t.neg()))
     }
 }
 
 impl CanonContext<'_> {
-    fn extremum(&mut self, atom: &dyn Atom, slack: fn(&LinExpr, &LinExpr) -> LinExpr) -> CanonExpr {
-        let args = atom.args();
-        assert!(
-            !args.is_empty(),
-            "{} requires at least one expression",
-            atom.name()
-        );
-        let (shape, operands) = broadcast_elementwise_exprs(args.iter().cloned());
+    fn positive_part(&mut self, x: &LinExpr) -> LinExpr {
+        let t = self.new_nonneg_aux_var(x.shape.clone());
+        self.constraints
+            .push(ConeConstraint::Nonnegative { a: t.add(&x.neg()) });
+        t
+    }
+
+    fn absolute_value(&mut self, x: &LinExpr) -> LinExpr {
+        let t = self.positive_part(x);
+        self.constraints
+            .push(ConeConstraint::Nonnegative { a: t.add(x) });
+        t
+    }
+
+    fn norm_inf(&mut self, x: &LinExpr) -> LinExpr {
+        // One scalar bounds the absolute value of every entry.
+        let t = self.new_nonneg_aux_var(Shape::scalar());
+        let bound = t.expand_scalar(x.shape.clone());
+        self.constraints.push(ConeConstraint::Nonnegative {
+            a: bound.add(&x.neg()),
+        });
+        self.constraints
+            .push(ConeConstraint::Nonnegative { a: bound.add(x) });
+        t
+    }
+
+    fn extremum(
+        &mut self,
+        name: &str,
+        args: CanonArgs<'_>,
+        slack: fn(&LinExpr, &LinExpr) -> LinExpr,
+    ) -> CanonExpr {
+        let shape = args
+            .values
+            .as_slice()
+            .iter()
+            .map(|operand| operand.as_linear().shape.clone())
+            .reduce(|a, b| a.try_broadcast(&b).unwrap_or_else(|e| panic!("{e}")))
+            .unwrap_or_else(|| panic!("{name} requires at least one expression"));
         let t = self.new_aux_var(shape);
-        for operand in &operands {
-            let x = self.canonicalize_expr(operand, false);
-            self.constraints.push(ConeConstraint::Nonnegative {
-                a: slack(&t, x.as_linear()),
-            });
+        for operand in args.values {
+            let x = operand.into_linear().broadcast_to(&t.shape);
+            self.constraints
+                .push(ConeConstraint::Nonnegative { a: slack(&t, &x) });
         }
         CanonExpr::Linear(t)
     }
 }
 
 impl Canonicalize for atoms::Exp {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (x, 1, t) in the exponential cone to enforce t >= exp(x).
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
+        let cx = args.linear();
 
         // Create auxiliary variable t for the result
         let t = ctx.new_nonneg_aux_var(cx.shape.clone());
@@ -189,9 +155,9 @@ impl Canonicalize for atoms::Exp {
 }
 
 impl Canonicalize for atoms::Log {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (t, 1, x) in the exponential cone to enforce t <= log(x).
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
+        let cx = args.linear();
 
         // Create auxiliary variable t for the result
         let t = ctx.new_aux_var(cx.shape.clone());
@@ -217,11 +183,11 @@ impl Canonicalize for atoms::Log {
 }
 
 impl Canonicalize for atoms::Entropy {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // entropy(x) = -x * log(x)
         // Using exp cone: (t, x, 1) in K_{exp} means x * exp(t/x) <= 1
         // which gives t <= -x * log(x) = entropy(x) (hypograph)
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
+        let cx = args.linear();
 
         // Create auxiliary variable t for the result
         let t = ctx.new_aux_var(cx.shape.clone());
@@ -248,15 +214,23 @@ impl Canonicalize for atoms::Entropy {
 }
 
 impl Canonicalize for atoms::Power {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
-        let (x, p) = (&self.0, self.1);
+    fn input_mode(&self, _: usize) -> InputMode {
+        if self.1 == 1.0 {
+            InputMode::Inherit
+        } else {
+            InputMode::Linear
+        }
+    }
+
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let p = self.1;
         let kind = PowerKind::classify(p).expect("power exponent must be finite");
         if kind == PowerKind::Identity {
-            return ctx.canonicalize_expr(x, for_objective);
+            return args.take();
         }
 
         // Lower the operand even for x^0 to preserve its domain constraints.
-        let cx = ctx.canonicalize_expr(x, false).as_linear().clone();
+        let cx = args.linear();
         if kind == PowerKind::Zero {
             let mut ones = LinExpr::zeros(cx.shape);
             ones.constant.fill(1.0);
