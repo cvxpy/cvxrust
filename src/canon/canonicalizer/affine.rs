@@ -80,12 +80,34 @@ impl Canonicalize for atoms::Neg {
 }
 
 fn product_input_mode(args: &[Expr; 2], index: usize, default_mode: InputMode) -> InputMode {
-    // A literal already supplies the coefficient. Only inspect curvature
-    // when neither operand is a literal, as in (0 * x + 1) * y.
+    // A literal already supplies the coefficient. Otherwise identify a
+    // computed coefficient before lowering, as in (0 * x + 1) * y.
     if args.iter().any(Expr::is_constant) || !args[index].curvature().is_constant() {
         default_mode
     } else {
         InputMode::Coefficient
+    }
+}
+
+impl CanonArgs<'_> {
+    fn product_operand(&mut self, expr: &Expr) -> CanonExpr {
+        let value = self.take();
+        let CanonExpr::Linear(mut x) = value else {
+            return value;
+        };
+        // After enforcing domains, drop zero blocks before products densify them.
+        x.coeffs
+            .retain(|_, block| block.values().iter().any(|&v| v != 0.0));
+        // Overflow can hide a zero multiplier. Only then revisit curvature
+        // to keep a computed constant's overflow in the affected entries.
+        if x.coeffs
+            .values()
+            .any(|block| block.values().iter().any(|v| !v.is_finite()))
+            && expr.curvature().is_constant()
+        {
+            x = x.into_coefficient();
+        }
+        CanonExpr::Linear(x)
     }
 }
 
@@ -118,7 +140,8 @@ impl Canonicalize for atoms::Mul {
         if let Some((i, scalar)) = self.scalar_factor() {
             return scale(args.take(), scalar, &self.0[i].shape());
         }
-        let (a, b) = (args.take(), args.take());
+        let a = args.product_operand(&self.0[0]);
+        let b = args.product_operand(&self.0[1]);
         let (factor, other) = match (a, b) {
             (CanonExpr::Linear(c), other) if c.coeffs.is_empty() => (c, other),
             (other, CanonExpr::Linear(c)) if c.coeffs.is_empty() => (c, other),
@@ -161,8 +184,8 @@ impl Canonicalize for atoms::MatMul {
     }
 
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        let a = args.linear();
-        let b = args.linear();
+        let a = args.product_operand(&self.0[0]).into_linear();
+        let b = args.product_operand(&self.0[1]).into_linear();
         let shape = a
             .shape
             .try_matmul(&b.shape)
@@ -323,6 +346,33 @@ mod tests {
     use crate::prelude::*;
     use crate::problem::tests::{assert_infeasible, solve};
     use nalgebra::DMatrix;
+
+    #[test]
+    fn literal_products_drop_zero_coefficient_blocks() {
+        let x = variable(3);
+        let a = 0.0 * &x + ones(3);
+        let w = ones(3);
+        for product in [&w * &a, &a * &w, matmul(&ones((1, 3)), &a), dot(&a, &w)] {
+            let result = canonicalize(&product, false, &mut VariableDomains::default());
+            assert!(result.expr.as_linear().coeffs.is_empty());
+        }
+    }
+
+    #[test]
+    fn literal_products_keep_overflow_local_to_its_entry() {
+        let x = variable(());
+        let a = f64::MAX * &x;
+        let v = vstack(vec![constant(4.0), 0.0 * (&a + &a)]);
+        for product in [&v * ones(2), ones(2) * &v, matmul(&v, &ones((1, 1)))] {
+            let sums = cumsum(&product);
+            let prefix = |i| Problem::minimize(index(&sums, i)).subject_to([x.eq(0.0)]);
+            solve(&prefix(0), 4.0);
+            assert!(matches!(
+                prefix(1).compile(),
+                Err(CvxError::InvalidProblem(_))
+            ));
+        }
+    }
 
     #[test]
     fn literal_products_preserve_computed_coefficient_domains() {
