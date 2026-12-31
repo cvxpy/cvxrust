@@ -210,6 +210,7 @@ pub(crate) trait Canonicalize {
 pub(crate) struct CanonContext<'a> {
     constraints: Vec<ConeConstraint>,
     aux_vars: Vec<(ExprId, Shape)>,
+    positive_aux: HashSet<ExprId>,
     domains: &'a mut VariableDomains,
 }
 
@@ -218,6 +219,7 @@ impl<'a> CanonContext<'a> {
         CanonContext {
             constraints: Vec::new(),
             aux_vars: Vec::new(),
+            positive_aux: HashSet::new(),
             domains,
         }
     }
@@ -236,6 +238,13 @@ impl<'a> CanonContext<'a> {
         self.constraints
             .push(ConeConstraint::Nonnegative { a: lin_var.clone() });
         lin_var
+    }
+
+    /// The caller's cone must guarantee strict positivity of every entry.
+    fn new_positive_aux_var(&mut self, shape: Shape) -> LinExpr {
+        let t = self.new_nonneg_aux_var(shape);
+        self.positive_aux.extend(t.coeffs.keys().copied());
+        t
     }
 
     fn canonicalize_folded(&mut self, value: ConstantEvaluation, shape: Shape) -> CanonExpr {

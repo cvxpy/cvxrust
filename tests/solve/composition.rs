@@ -158,11 +158,21 @@ fn quadratic_ratio_rejects_an_unattainable_origin() {
     let x = variable(());
     let y = VariableBuilder::new(()).nonpos().build();
     let zero = constant(0.0);
+    let e = exp(&x);
+    let vector = exp(&variable(2));
     // With x unbounded below, exp(x) approaches zero but never reaches it.
     for ratio in [
-        quad_over_lin(&exp(&x), &zero),
-        quad_over_lin(&(-exp(&variable(2))), &y),
-        quad_over_lin(&zero, &(-exp(&x))),
+        quad_over_lin(&e, &zero),
+        quad_over_lin(&(&e + &zero), &zero),
+        quad_over_lin(&(1.0 * &e), &zero),
+        quad_over_lin(&reshape(&e, 1), &zero),
+        quad_over_lin(&power(&e, 1.0), &zero),
+        quad_over_lin(&(-&vector), &y),
+        quad_over_lin(&sum(&vector), &zero),
+        quad_over_lin(&index(&vector, 0), &zero),
+        quad_over_lin(&vstack(vec![zero.clone(), e.clone()]), &zero),
+        quad_over_lin(&zero, &(-&e)),
+        quad_over_lin(&zero, &(-1.0 * &e)),
     ] {
         assert_infeasible(Problem::minimize(ratio.clone()));
         assert_infeasible(Problem::minimize(0.0 * &ratio));
@@ -171,10 +181,25 @@ fn quadratic_ratio_rejects_an_unattainable_origin() {
 }
 
 #[test]
+fn quadratic_ratio_with_negative_powers_cannot_reach_the_origin() {
+    let x = variable(());
+    let zero = constant(0.0);
+    // Both orientations of the power cone require a strictly positive result.
+    for p in [-0.5, -2.0] {
+        let value = power(&x, p);
+        assert_infeasible(Problem::minimize(quad_over_lin(&value, &zero)));
+        let ratio = quad_over_lin(&zero, &(-value));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
+}
+
+#[test]
 fn quadratic_ratio_allows_exponential_expressions_that_can_vanish() -> Result<()> {
     let x = variable(());
     let shifted = pos(&(exp(&x) - constant(1.0)));
-    for numerator in [exp(&variable(0)), 0.0 * exp(&x), shifted] {
+    let empty = exp(&variable(0));
+    let off_diagonal = index(&flatten(&diag(&exp(&variable(2)))), 1);
+    for numerator in [sum(&empty), empty, off_diagonal, 0.0 * exp(&x), shifted] {
         let ratio = quad_over_lin(&numerator, &constant(0.0));
         let solution = Problem::minimize(ratio).subject_to([x.le(-1.0)]).solve()?;
         assert_eq!(solution.status, SolveStatus::Optimal);

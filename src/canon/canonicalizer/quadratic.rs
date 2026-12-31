@@ -109,14 +109,13 @@ impl Canonicalize for atoms::SumSquares {
 
 impl Canonicalize for atoms::QuadOverLin {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        let [x, y] = &self.0;
         let cx = args.linear().flatten();
         let cy = args.linear();
         let fixed_y = cy.is_constant();
         let nonpositive = if fixed_y {
             cy.constant[(0, 0)] <= 0.0
         } else {
-            y.is_nonpos()
+            self.0[1].is_nonpos()
         };
         // Keep nonfinite data in the cone for validation before solving.
         if !nonpositive || !cx.is_finite() || !cy.is_finite() {
@@ -124,20 +123,8 @@ impl Canonicalize for atoms::QuadOverLin {
         }
 
         // For y <= 0 the only point in the domain is x = 0, y = 0.
-        // Check fixed entries exactly. A variable expression such as exp(z)
-        // can approach zero within solver tolerance without attaining it.
         let fixed_x = cx.is_constant();
-        let x_excludes_zero = if fixed_x {
-            cx.constant.iter().any(|&v| v != 0.0)
-        } else {
-            x.entries_are_nonzero()
-        };
-        let y_excludes_zero = if fixed_y {
-            cy.constant[(0, 0)] < 0.0
-        } else {
-            y.entries_are_nonzero()
-        };
-        if x_excludes_zero || y_excludes_zero {
+        if ctx.excludes_zero(&cx, fixed_x) || ctx.excludes_zero(&cy, fixed_y) {
             return ctx.canonicalize_folded(ConstantEvaluation::InvalidDomain, Shape::scalar());
         }
         if !fixed_x {
@@ -151,6 +138,29 @@ impl Canonicalize for atoms::QuadOverLin {
 }
 
 impl CanonContext<'_> {
+    /// A finite affine expression cannot vanish if all active variables are
+    /// strictly positive and the nonzero coefficients and offsets share a sign.
+    fn excludes_zero(&self, x: &LinExpr, fixed: bool) -> bool {
+        if fixed {
+            // Even a single nonzero entry below solver tolerance rules out zero.
+            return x.constant.iter().any(|&v| v != 0.0);
+        }
+        if self.positive_aux.is_empty()
+            || x.coeffs.iter().any(|(id, a)| {
+                !self.positive_aux.contains(id) && a.values().iter().any(|&v| v != 0.0)
+            })
+        {
+            return false;
+        }
+
+        // A nonconstant expression has at least one nonzero coefficient.
+        let mut terms = x
+            .constant
+            .iter()
+            .chain(x.coeffs.values().flat_map(|a| a.values()));
+        terms.clone().all(|&v| v >= 0.0) || terms.all(|&v| v <= 0.0)
+    }
+
     fn canonicalize_sum_squares_lin(&mut self, x: &LinExpr, use_quadratic: bool) -> CanonExpr {
         if use_quadratic {
             // ||A x + c||_2^2 = x^T A^T A x + 2 c^T A x + ||c||_2^2.
@@ -212,6 +222,27 @@ mod tests {
     use crate::sparse::{csc_to_dense, dense_to_csc};
     use approx::assert_abs_diff_eq;
     use nalgebra::{DMatrix, DVector};
+
+    #[test]
+    fn zero_exclusion_allows_cancellation_and_ignores_zero_coefficients() {
+        let mut domains = VariableDomains::default();
+        let mut ctx = super::CanonContext::new(&mut domains);
+        let x = variable(());
+        let y = variable(());
+        let a = exp(&x);
+        let b = exp(&y);
+        for (expr, excludes_zero) in [
+            (&a + &b, true),
+            (&a - &b, false),
+            (&a - constant(1.0), false),
+            (&a + &y, false),
+            (&a + 0.0 * &y, true),
+            (0.0 * &a, false),
+        ] {
+            let lin = ctx.canonicalize_expr(&expr, false).into_linear();
+            assert_eq!(ctx.excludes_zero(&lin, lin.is_constant()), excludes_zero);
+        }
+    }
 
     #[test]
     fn signed_nonlinear_square_objectives_use_a_cone() {

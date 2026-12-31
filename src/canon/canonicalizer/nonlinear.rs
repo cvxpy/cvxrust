@@ -131,9 +131,7 @@ impl Canonicalize for atoms::Exp {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (x, 1, t) in the exponential cone to enforce t >= exp(x).
         let cx = args.linear();
-
-        // Create auxiliary variable t for the result
-        let t = ctx.new_nonneg_aux_var(cx.shape.clone());
+        let t = ctx.new_positive_aux_var(cx.shape.clone());
 
         // Add one exp cone constraint per element
         let n = cx.size();
@@ -242,8 +240,12 @@ impl Canonicalize for atoms::Power {
                 .push(ConeConstraint::Nonnegative { a: cx.clone() });
         }
 
-        // Create auxiliary variable t for the result
-        let t = ctx.new_nonneg_aux_var(cx.shape.clone());
+        // For p < 0, the cone enforces t * x^(-p) >= 1, so t > 0.
+        let t = if kind == PowerKind::Negative {
+            ctx.new_positive_aux_var(cx.shape.clone())
+        } else {
+            ctx.new_nonneg_aux_var(cx.shape.clone())
+        };
 
         // Add one power cone constraint per element
         let n = cx.size();

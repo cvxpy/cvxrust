@@ -84,10 +84,6 @@ impl Atom for Neg {
         Request::Operands(SignRule::Negate)
     }
 
-    fn nonzero_entries(&self) -> Request<bool, &Expr> {
-        Request::Operands(&self.0)
-    }
-
     fn curvature(&self) -> Curvature {
         Curvature::Affine
     }
