@@ -178,12 +178,17 @@ fn quadratic_ratios_preserve_signs_of_literal_differences() {
     let shared = exp(&one);
     let sparse =
         CscMatrix::try_from_csc_data(3, 1, vec![0, 2], vec![0, 2], vec![2.0, -1.0]).unwrap();
+    let explicit_zero =
+        CscMatrix::try_from_csc_data(3, 1, vec![0, 3], vec![0, 1, 2], vec![2.0, 0.0, -1.0])
+            .unwrap();
     for ratio in [
         quad_over_lin(&(&e + (&one - &one)), &zero),
         quad_over_lin(&(&e + (&shared - &shared)), &zero),
         quad_over_lin(&((constant(2.0) - &one) * &e), &zero),
         quad_over_lin(&(sum(&constant(vec![2.0, -1.0])) * &e), &zero),
+        quad_over_lin(&(sum(&constant(vec![2.0, 0.0, -1.0])) * &e), &zero),
         quad_over_lin(&(sum(&constant(sparse)) * &e), &zero),
+        quad_over_lin(&(sum(&constant(explicit_zero)) * &e), &zero),
         quad_over_lin(&zero, &((constant(-2.0) + &one) * &e)),
         quad_over_lin(&x, &(constant(1e-20) - constant(2e-20))),
     ] {

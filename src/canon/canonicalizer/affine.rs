@@ -10,6 +10,7 @@ use nalgebra::DMatrix;
 use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
 use crate::canon::LinExpr;
+use crate::expr::eval::numeric::stored_values;
 use crate::expr::{Array, Expr, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
@@ -185,15 +186,12 @@ impl Canonicalize for atoms::MatMul {
     }
 }
 
-// At most two literal terms require just one addition. Implicit sparse
-// zeros do not contribute, even when the dense shape is too large to store.
+// With at most two nonzero literals, only one addition can round.
+// Ignore both explicit and implicit zeros without densifying sparse inputs.
 fn folded_sum_may_cancel(input: &Expr, values: &[Array]) -> bool {
     if let Some(literal) = input.constant_value() {
-        let terms = match literal {
-            Array::Sparse(matrix) => matrix.nnz(),
-            _ => literal.size(),
-        };
-        if terms <= 2 {
+        let mut terms = stored_values(literal).iter().filter(|&&v| v != 0.0);
+        if terms.nth(2).is_none() {
             return false;
         }
     }
