@@ -7,7 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonContext, CanonExpr, Canonicalize, ConeConstraint, ConstantEvaluation};
+use super::{
+    CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, ConstantEvaluation, InputMode,
+};
 use crate::atoms;
 use crate::canon::{LinExpr, QuadExpr};
 use crate::expr::Shape;
@@ -15,10 +17,19 @@ use crate::expr::semidefinite::{self, Definiteness};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
 impl Canonicalize for atoms::QuadForm {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
-        let [x, p] = &self.0;
+    fn input_mode(&self, index: usize) -> InputMode {
+        // The matrix is a literal parameter used directly below.
+        if index == 0 {
+            InputMode::Linear
+        } else {
+            InputMode::Skip
+        }
+    }
+
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let [_, p] = &self.0;
         // Retain x's bounds when P = 0.
-        let cx = ctx.canonicalize_expr(x, false).as_linear().clone();
+        let cx = args.linear();
         let p_value = p
             .constant_value()
             .expect("quad_form requires a constant matrix");
@@ -38,7 +49,7 @@ impl Canonicalize for atoms::QuadForm {
             _ => panic!("quad_form requires a PSD or NSD matrix"),
         };
 
-        if for_objective {
+        if args.for_objective {
             // x = sum_i A_i v_i + b gives Q_{ij} = A_i^T P A_j,
             // q_i = 2 A_i^T P b, and r = b^T P b.
             let coeffs: Vec<_> = cx
@@ -87,20 +98,19 @@ impl Canonicalize for atoms::QuadForm {
 }
 
 impl Canonicalize for atoms::SumSquares {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
-        // Test the original input before a nonlinear atom is replaced by
-        // its affine bound. Only affine inputs give native QP objectives.
-        let use_quadratic = for_objective && self.0.is_affine();
-        let cx = ctx.canonicalize_expr(&self.0, false).as_linear().flatten();
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        // Only affine inputs give native QP objectives. Check the original
+        // input since a nonlinear atom has already become an affine bound.
+        let use_quadratic = args.for_objective && self.0.is_affine();
+        let cx = args.linear().flatten();
         ctx.canonicalize_sum_squares_lin(&cx, use_quadratic)
     }
 }
 
 impl Canonicalize for atoms::QuadOverLin {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
-        let [x, y] = &self.0;
-        let cx = ctx.canonicalize_expr(x, false).as_linear().flatten();
-        let cy = ctx.canonicalize_expr(y, false).as_linear().clone();
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let cx = args.linear().flatten();
+        let cy = args.linear();
         if cy.is_constant() {
             let denominator = cy.constant[(0, 0)];
             // Even a negative value within solver tolerance is outside the domain.
@@ -161,7 +171,7 @@ impl CanonContext<'_> {
     // An upper bound on a nonnegative convex input or a lower bound on a
     // nonpositive concave input can only increase the squared norm.
     fn squared_norm_epigraph(&mut self, x: &LinExpr, y: &LinExpr) -> CanonExpr {
-        let (_, t) = self.new_nonneg_aux_var(Shape::scalar());
+        let t = self.new_nonneg_aux_var(Shape::scalar());
         let soc_t = t.add(y);
         let soc_x = t.add(&y.neg()).vstack(&x.scale(2.0));
         self.constraints

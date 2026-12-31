@@ -3,10 +3,52 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
+use approx::assert_abs_diff_eq;
+use cvxrust::Cone;
 use cvxrust::prelude::*;
 use nalgebra::DMatrix;
 
 const TOL: f64 = 1e-4;
+
+#[test]
+fn nested_norms_compile_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let x = variable(2);
+            let depth = 20_000;
+            let nested = (0..depth).fold(exp(&x), |e, _| norm2(&e));
+            let problem = Problem::minimize(nested);
+            assert!(problem.is_dcp());
+            let compiled = problem.compile().unwrap();
+            let norms = compiled
+                .cones()
+                .iter()
+                .filter(|c| matches!(c, Cone::SecondOrder(_)));
+            assert_eq!(norms.count(), depth);
+            assert_eq!(compiled.variable_columns(x.id()), Some(0..2));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn shared_square_uses_native_and_conic_forms_in_one_objective() -> Result<()> {
+    let x = variable(());
+    let q = sum_squares(&x);
+    // The first occurrence contributes 2 x^2 to the objective. Inside
+    // abs, the same square needs a linear epigraph and a cone.
+    let compiled = Problem::minimize(2.0 * &q + abs(&q))
+        .subject_to([x.ge(1.0)])
+        .compile()?;
+    assert_abs_diff_eq!(DMatrix::from(compiled.p())[(0, 0)], 4.0, epsilon = 1e-12);
+    assert!(compiled.cones().contains(&Cone::SecondOrder(3)));
+    let solution = compiled.solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert_abs_diff_eq!(solution.value.unwrap(), 3.0, epsilon = TOL);
+    Ok(())
+}
 
 /// `sum_squares(A x - b)` must be canonicalized as `||r||^2`, not `||r||_2`.
 /// The old bug used a plain SOC `||r||_2 <= t`, which minimized the L2 norm

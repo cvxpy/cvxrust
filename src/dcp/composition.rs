@@ -47,7 +47,7 @@ pub(crate) fn compose<A: Atom + ?Sized>(
 mod tests {
     use super::*;
     use crate::atoms::{Norm2, ShapeRule};
-    use crate::canon::canonicalizer::{CanonContext, CanonExpr, Canonicalize};
+    use crate::canon::canonicalizer::{CanonArgs, CanonContext, CanonExpr, Canonicalize};
     use crate::dcp::{Request, monotonicity::Monotonicity, sign::SignRule};
     use crate::expr::eval::{Operand, Values};
     use crate::expr::variable;
@@ -95,7 +95,7 @@ mod tests {
     }
 
     impl Canonicalize for Probe<'_> {
-        fn canonicalize(&self, _: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        fn canonicalize(&self, _: &mut CanonContext<'_>, _: CanonArgs<'_>) -> CanonExpr {
             unreachable!()
         }
     }

@@ -24,6 +24,10 @@ impl Atom for Sum {
         "sum"
     }
 
+    fn debug_fields(&self, node: &mut std::fmt::DebugStruct<'_, '_>) {
+        node.field("axis", &self.1);
+    }
+
     fn shape(&self) -> ShapeRule<'_> {
         match self.1 {
             None => ShapeRule::Scalar,
@@ -72,6 +76,10 @@ impl Atom for Cumsum {
 
     fn name(&self) -> &'static str {
         "cumsum"
+    }
+
+    fn debug_fields(&self, node: &mut std::fmt::DebugStruct<'_, '_>) {
+        node.field("axis", &self.1);
     }
 
     fn shape(&self) -> ShapeRule<'_> {

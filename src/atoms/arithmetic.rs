@@ -226,6 +226,10 @@ impl Atom for Promote {
         "promote"
     }
 
+    fn debug_fields(&self, node: &mut std::fmt::DebugStruct<'_, '_>) {
+        node.field("shape", &self.1);
+    }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Fixed(&self.1)
     }

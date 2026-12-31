@@ -121,11 +121,18 @@ impl fmt::Debug for Expr {
         let mut node = f.debug_struct("Expr");
         node.field("id", &self.id());
         match self.kind() {
-            Variable(v) => node.field("variable", v),
-            Constant(c) => node.field("constant", c),
-            Atom(atom) => node.field(atom.name(), &ids(atom.args())),
+            Variable(v) => {
+                node.field("variable", v);
+            }
+            Constant(c) => {
+                node.field("constant", c);
+            }
+            Atom(atom) => {
+                node.field(atom.name(), &ids(atom.args()));
+                atom.debug_fields(&mut node);
+            }
         }
-        .finish()
+        node.finish()
     }
 }
 
@@ -381,6 +388,25 @@ mod tests {
         let x = crate::expr::variable(());
         let expr = (0..20_000).fold(x, |v, _| -v);
         assert!(format!("{expr:?}").len() < 256);
+    }
+
+    #[test]
+    fn debug_output_includes_atom_parameters() {
+        use crate::prelude::*;
+
+        fn check(expr: Expr, parameter: impl fmt::Debug) {
+            let output = format!("{expr:?}");
+            assert!(output.contains(&format!("{parameter:?}")), "{output}");
+        }
+
+        let x = variable((2, 3));
+        check(power(&x, 2.5), 2.5);
+        check(sum_axis(&x, 0), Some(0));
+        check(cumsum_axis(&x, 1), Some(1));
+        check(reshape(&x, (3, 2)), Shape::matrix(3, 2));
+        check(promote(&variable(()), 3), Shape::vector(3));
+        check(index(&variable(3), 1), IndexSpec::element(vec![1]));
+        check(norm(&x, f64::INFINITY), InducedNorm::Infinity);
     }
 
     #[test]

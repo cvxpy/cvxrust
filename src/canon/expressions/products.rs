@@ -14,6 +14,22 @@ use crate::expr::Shape;
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
 impl LinExpr {
+    /// A DCP constant such as 0 * x may still have variable columns.
+    /// Drop them after lowering the operand and enforcing its domains.
+    pub(crate) fn into_coefficient(mut self) -> Self {
+        for block in self.coeffs.values() {
+            for (row, _, value) in block.triplet_iter() {
+                // Keep overflow visible in each affected entry until
+                // indexing and final validation of the conic data.
+                if !value.is_finite() {
+                    self.constant[row] = *value;
+                }
+            }
+        }
+        self.coeffs.clear();
+        self
+    }
+
     /// Multiply elementwise by a constant after broadcasting.
     pub(crate) fn mul_elementwise(&self, c: &DMatrix<f64>) -> Self {
         // Each entry of c scales one row of every coefficient matrix.
