@@ -88,7 +88,7 @@ impl Atom for SumSquares {
         Monotonicity::signed(sign(&self.0))
     }
 
-    fn sparse_input(&self) -> Option<&Expr> {
+    fn sparse_reduction_input(&self) -> Option<&Expr> {
         Some(&self.0)
     }
 
@@ -128,7 +128,7 @@ impl Atom for QuadOverLin {
         }
     }
 
-    fn sparse_input(&self) -> Option<&Expr> {
+    fn sparse_reduction_input(&self) -> Option<&Expr> {
         Some(&self.0[0])
     }
 

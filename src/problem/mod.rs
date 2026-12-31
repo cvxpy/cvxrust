@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use crate::constraints::{Constraint, ConstraintId, ConstraintKind};
 use crate::dcp::Analysis;
 use crate::error::{CvxError, Result};
-use crate::expr::eval::{evaluate_constant, sparse_reduction_input};
+use crate::expr::eval::{evaluate_constant, sparse_reduction_literal};
 use crate::expr::{Expr, ExprId, ExprKind, Shape};
 use crate::solver::{Settings, Solution, SolveStatus};
 
@@ -80,7 +80,7 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
         // Sparse reductions read the literal directly. Only the denominator
         // needs a visit, and only an oversized numerator requires proof that
         // the ratio can be folded without building a dense cone.
-        if let Some(input) = sparse_reduction_input(node) {
+        if let Some(input) = sparse_reduction_literal(node) {
             for y in node.kind().args()[1..].iter().rev() {
                 let mut fold = inside_fold;
                 if !inside_fold {

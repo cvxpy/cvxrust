@@ -21,12 +21,12 @@ pub(crate) enum ConstantEvaluation {
 /// Scalar reductions that can consume a sparse operand without dense storage.
 pub(super) fn reduction_input(expr: &Expr) -> Option<&Expr> {
     match expr.kind() {
-        ExprKind::Atom(atom) => atom.sparse_input(),
+        ExprKind::Atom(atom) => atom.sparse_reduction_input(),
         _ => None,
     }
 }
 
-pub(crate) fn sparse_reduction_input(expr: &Expr) -> Option<&Array> {
+pub(crate) fn sparse_reduction_literal(expr: &Expr) -> Option<&Array> {
     reduction_input(expr)?
         .constant_value()
         .filter(|v| matches!(v, Array::Sparse(_)))
@@ -160,7 +160,7 @@ fn fold_constant(
         // Let indexing discard nonfinite entries through affine operations.
         // Domain violations always propagate, even from an unselected entry.
         let allow_child = match expr.kind() {
-            ExprKind::Atom(atom) => atom.allow_nonfinite(allow_nonfinite),
+            ExprKind::Atom(atom) => atom.allow_nonfinite_inputs(allow_nonfinite),
             _ => false,
         };
         expr.kind()
@@ -501,6 +501,19 @@ mod tests {
         ] {
             assert!(evaluate_constant(&expression).is_none());
         }
+    }
+
+    #[test]
+    fn invalid_child_domains_cannot_hide_indefinite_quadratic_forms() {
+        let x = log(&constant(vec![-1.0, 1.0]));
+        let identity = constant(nalgebra::DMatrix::identity(2, 2));
+        let indefinite = constant(nalgebra::DMatrix::from_vec(2, 2, vec![1.0, 0.0, 0.0, -1.0]));
+
+        assert!(matches!(
+            evaluate_constant(&quad_form(&x, &identity)),
+            Some(ConstantEvaluation::InvalidDomain)
+        ));
+        assert!(evaluate_constant(&quad_form(&x, &indefinite)).is_none());
     }
 
     #[test]

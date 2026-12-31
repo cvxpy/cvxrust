@@ -48,7 +48,7 @@ impl Atom for Index {
         self.1.validate_for(&self.0.try_shape()?)
     }
 
-    fn allow_nonfinite(&self, _: bool) -> bool {
+    fn allow_nonfinite_inputs(&self, _: bool) -> bool {
         true
     }
 

@@ -27,7 +27,7 @@ impl Atom for Add {
     }
 
     fn shape(&self) -> ShapeRule<'_> {
-        ShapeRule::Broadcast(&self.0[0], &self.0[1])
+        ShapeRule::Broadcast(&self.0)
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
@@ -119,7 +119,7 @@ impl Atom for Mul {
     }
 
     fn shape(&self) -> ShapeRule<'_> {
-        ShapeRule::Broadcast(&self.0[0], &self.0[1])
+        ShapeRule::Broadcast(&self.0)
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {

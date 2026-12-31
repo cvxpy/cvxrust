@@ -19,7 +19,7 @@ pub(crate) mod tests;
 
 pub(crate) use broadcast::{broadcast_arrays, broadcast_pair};
 pub(crate) use constant::{
-    ConstantEvaluation, ConstantEvaluator, all_entries, sparse_reduction_input,
+    ConstantEvaluation, ConstantEvaluator, all_entries, sparse_reduction_literal,
 };
 
 /// Evaluate a constant outside a shared analysis.

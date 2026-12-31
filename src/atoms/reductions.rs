@@ -47,7 +47,7 @@ impl Atom for Sum {
         true
     }
 
-    fn sparse_input(&self) -> Option<&Expr> {
+    fn sparse_reduction_input(&self) -> Option<&Expr> {
         self.1.is_none().then_some(&self.0)
     }
 

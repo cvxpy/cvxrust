@@ -250,11 +250,6 @@ impl Expr {
                         expr = a;
                         continue;
                     }
-                    ShapeRule::Broadcast(a, b) => {
-                        pending.push(Pending::Right(b, Shape::try_broadcast));
-                        expr = a;
-                        continue;
-                    }
                     ShapeRule::MatMul(a, b) => {
                         pending.push(Pending::Right(b, matmul));
                         expr = a;
@@ -275,7 +270,7 @@ impl Expr {
                         expr = a;
                         continue;
                     }
-                    ShapeRule::Elementwise(exprs) | ShapeRule::Stack(exprs, _) => {
+                    ShapeRule::Broadcast(exprs) | ShapeRule::Stack(exprs, _) => {
                         if let Some((first, rest)) = exprs.split_first() {
                             let combine: Combine = match rule {
                                 ShapeRule::Stack(_, combine) => combine,
