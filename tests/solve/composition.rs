@@ -154,6 +154,36 @@ fn quadratic_ratio_with_exponential_input_requires_a_positive_denominator() -> R
 }
 
 #[test]
+fn quadratic_ratio_rejects_an_unattainable_origin() {
+    let x = variable(());
+    let y = VariableBuilder::new(()).nonpos().build();
+    let zero = constant(0.0);
+    // With x unbounded below, exp(x) approaches zero but never reaches it.
+    for ratio in [
+        quad_over_lin(&exp(&x), &zero),
+        quad_over_lin(&(-exp(&variable(2))), &y),
+        quad_over_lin(&zero, &(-exp(&x))),
+    ] {
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(0.0 * &ratio));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
+}
+
+#[test]
+fn quadratic_ratio_allows_exponential_expressions_that_can_vanish() -> Result<()> {
+    let x = variable(());
+    let shifted = pos(&(exp(&x) - constant(1.0)));
+    for numerator in [exp(&variable(0)), 0.0 * exp(&x), shifted] {
+        let ratio = quad_over_lin(&numerator, &constant(0.0));
+        let solution = Problem::minimize(ratio).subject_to([x.le(-1.0)]).solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
 fn quadratic_ratio_accepts_equivalent_forms_of_the_origin() -> Result<()> {
     let y = variable(());
     let z = variable(());

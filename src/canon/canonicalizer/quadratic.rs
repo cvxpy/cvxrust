@@ -109,13 +109,14 @@ impl Canonicalize for atoms::SumSquares {
 
 impl Canonicalize for atoms::QuadOverLin {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let [x, y] = &self.0;
         let cx = args.linear().flatten();
         let cy = args.linear();
         let fixed_y = cy.is_constant();
         let nonpositive = if fixed_y {
             cy.constant[(0, 0)] <= 0.0
         } else {
-            self.0[1].is_nonpos()
+            y.is_nonpos()
         };
         // Keep nonfinite data in the cone for validation before solving.
         if !nonpositive || !cx.is_finite() || !cy.is_finite() {
@@ -123,11 +124,20 @@ impl Canonicalize for atoms::QuadOverLin {
         }
 
         // For y <= 0 the only point in the domain is x = 0, y = 0.
-        // Test fixed values exactly, even below the solver tolerance.
+        // Check fixed entries exactly. A variable expression such as exp(z)
+        // can approach zero within solver tolerance without attaining it.
         let fixed_x = cx.is_constant();
-        if (fixed_y && cy.constant[(0, 0)] < 0.0)
-            || (fixed_x && cx.constant.iter().any(|&v| v != 0.0))
-        {
+        let x_excludes_zero = if fixed_x {
+            cx.constant.iter().any(|&v| v != 0.0)
+        } else {
+            x.entries_are_nonzero()
+        };
+        let y_excludes_zero = if fixed_y {
+            cy.constant[(0, 0)] < 0.0
+        } else {
+            y.entries_are_nonzero()
+        };
+        if x_excludes_zero || y_excludes_zero {
             return ctx.canonicalize_folded(ConstantEvaluation::InvalidDomain, Shape::scalar());
         }
         if !fixed_x {

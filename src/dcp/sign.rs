@@ -108,6 +108,18 @@ impl Expr {
     pub fn is_nonpos(&self) -> bool {
         self.sign().is_nonpos()
     }
+
+    /// A weak sign alone cannot rule out zero. Follow unary rules iteratively.
+    pub(crate) fn entries_are_nonzero(&self) -> bool {
+        let mut expr = self;
+        while let ExprKind::Atom(atom) = expr.kind() {
+            match atom.nonzero_entries() {
+                Request::Known(nonzero) => return nonzero,
+                Request::Operands(input) => expr = input,
+            }
+        }
+        false
+    }
 }
 
 pub(super) fn array_sign(value: &crate::expr::Array) -> Sign {

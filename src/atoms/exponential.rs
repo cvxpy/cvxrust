@@ -30,6 +30,10 @@ impl Atom for Exp {
         Request::Known(Sign::Nonnegative)
     }
 
+    fn nonzero_entries(&self) -> Request<bool, &Expr> {
+        Request::Known(true)
+    }
+
     fn curvature(&self) -> Curvature {
         Curvature::Convex
     }

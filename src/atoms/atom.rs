@@ -28,6 +28,11 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
     fn shape(&self) -> ShapeRule<'_>;
     fn sign(&self) -> Request<Sign, SignRule>;
 
+    /// Can we prove that every entry is nonzero throughout the domain?
+    fn nonzero_entries(&self) -> Request<bool, &Expr> {
+        Request::Known(false)
+    }
+
     /// Intrinsic curvature on the domain of this atom.
     fn curvature(&self) -> Curvature;
 

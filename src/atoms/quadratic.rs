@@ -212,7 +212,8 @@ pub fn sum_squares(x: &Expr) -> Expr {
 ///
 /// For `y > 0`, the value is `sum_squares(x) / y`. At `y = 0`, the value
 /// is zero if every entry of `x` is zero. All other inputs are outside
-/// the domain and evaluate to positive infinity.
+/// the domain and evaluate to positive infinity. In particular,
+/// `quad_over_lin(&exp(&x), &y)` requires `y > 0` for nonempty `x`.
 ///
 /// The function is jointly convex and nonincreasing in `y`. The first
 /// argument follows the composition rules for [`sum_squares`]. The scalar
