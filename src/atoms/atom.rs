@@ -39,12 +39,7 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
     }
 
     fn compose(&self, inputs: &[Curvature], sign: &mut dyn FnMut(&Expr) -> Sign) -> Curvature {
-        composition::compose(
-            inputs,
-            |i| self.requires_affine(i),
-            || self.curvature(),
-            |i| self.monotonicity(i, sign),
-        )
+        composition::compose(self, inputs, sign)
     }
 
     /// Reject unsupported parameters before requesting child facts.

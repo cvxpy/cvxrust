@@ -5,24 +5,25 @@ SPDX-License-Identifier: Apache-2.0
 
 //! DCP composition after checking atom-specific input restrictions.
 
-use super::{Curvature, monotonicity::Monotonicity};
+use super::{Curvature, Sign};
+use crate::atoms::Atom;
+use crate::expr::Expr;
 
 /// Check input restrictions before computing intrinsic curvature. For a
 /// quadratic form, that avoids factoring a matrix for an invalid input.
-pub(crate) fn compose(
+pub(crate) fn compose<A: Atom + ?Sized>(
+    atom: &A,
     inputs: &[Curvature],
-    requires_affine: impl Fn(usize) -> bool,
-    curvature: impl FnOnce() -> Curvature,
-    mut direction: impl FnMut(usize) -> Monotonicity,
+    sign: &mut dyn FnMut(&Expr) -> Sign,
 ) -> Curvature {
     if inputs
         .iter()
         .enumerate()
-        .any(|(i, c)| *c == Curvature::Unknown || (requires_affine(i) && !c.is_affine()))
+        .any(|(i, c)| *c == Curvature::Unknown || (atom.requires_affine(i) && !c.is_affine()))
     {
         return Curvature::Unknown;
     }
-    let outer = curvature();
+    let outer = atom.curvature();
     let (increasing, decreasing) = match outer {
         Curvature::Convex => (Curvature::Convex, Curvature::Concave),
         Curvature::Concave => (Curvature::Concave, Curvature::Convex),
@@ -34,7 +35,7 @@ pub(crate) fn compose(
         if input.is_affine() {
             continue;
         }
-        let m = direction(i);
+        let m = atom.monotonicity(i, sign);
         if !(m.nondecreasing && input == increasing || m.nonincreasing && input == decreasing) {
             return Curvature::Unknown;
         }
@@ -45,37 +46,106 @@ pub(crate) fn compose(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atoms::{Norm2, ShapeRule};
+    use crate::canon::canonicalizer::{CanonContext, CanonExpr, Canonicalize};
+    use crate::dcp::{Request, monotonicity::Monotonicity, sign::SignRule};
+    use crate::expr::eval::{Operand, Values};
+    use crate::expr::variable;
     use Curvature::*;
+
+    // Omit properties that composition must never query for the given inputs.
+    struct Probe<'a> {
+        outer: Option<Curvature>,
+        directions: &'a [Monotonicity],
+        affine_input: Option<usize>,
+    }
+
+    impl Atom for Probe<'_> {
+        fn requires_affine(&self, index: usize) -> bool {
+            self.affine_input == Some(index)
+        }
+
+        fn curvature(&self) -> Curvature {
+            self.outer.expect("unexpected intrinsic curvature query")
+        }
+
+        fn monotonicity(&self, i: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
+            self.directions[i]
+        }
+
+        fn args(&self) -> &[Expr] {
+            unreachable!()
+        }
+
+        fn name(&self) -> &'static str {
+            "probe"
+        }
+
+        fn shape(&self) -> ShapeRule<'_> {
+            unreachable!()
+        }
+
+        fn sign(&self) -> Request<Sign, SignRule> {
+            unreachable!()
+        }
+
+        fn numeric(&self, _: &mut Values<'_>) -> crate::Result<Operand> {
+            unreachable!()
+        }
+    }
+
+    impl Canonicalize for Probe<'_> {
+        fn canonicalize(&self, _: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+            unreachable!()
+        }
+    }
+
+    fn check(atom: &dyn Atom, inputs: &[Curvature]) -> Curvature {
+        atom.compose(inputs, &mut |_| panic!("unexpected sign query"))
+    }
 
     #[test]
     fn composition_checks_each_argument() {
         let inc = Monotonicity::INCREASING;
         let dec = Monotonicity::DECREASING;
-        let check = |outer, directions: [Monotonicity; 2]| {
-            compose(&[Convex, Concave], |_| false, || outer, |i| directions[i])
-        };
-        assert_eq!(check(Convex, [inc, dec]), Convex);
-        assert_eq!(check(Concave, [inc, dec]), Unknown);
-        assert_eq!(check(Concave, [dec, inc]), Concave);
-        assert_eq!(check(Convex, [dec, inc]), Unknown);
+        for (outer, directions, expected) in [
+            (Convex, [inc, dec], Convex),
+            (Concave, [inc, dec], Unknown),
+            (Concave, [dec, inc], Concave),
+            (Convex, [dec, inc], Unknown),
+            (Convex, [inc, inc], Unknown),
+            (Concave, [dec, dec], Unknown),
+        ] {
+            let atom = Probe {
+                outer: Some(outer),
+                directions: &directions,
+                affine_input: None,
+            };
+            assert_eq!(check(&atom, &[Convex, Concave]), expected);
+        }
     }
 
     #[test]
-    fn invalid_inputs_skip_intrinsic_curvature_and_sign_queries() {
+    fn input_restrictions_precede_intrinsic_curvature_and_monotonicity() {
+        let atom = Probe {
+            outer: None,
+            directions: &[],
+            affine_input: Some(1),
+        };
         for input in [Convex, Concave, Unknown] {
-            assert_eq!(
-                compose(&[input], |_| true, || unreachable!(), |_| unreachable!()),
-                Unknown
-            );
+            assert_eq!(check(&atom, &[Convex, input]), Unknown);
         }
-        assert_eq!(
-            compose(
-                &[Affine, Constant],
-                |_| false,
-                || Convex,
-                |_| unreachable!()
-            ),
-            Convex
-        );
+        assert_eq!(check(&atom, &[Unknown, Affine]), Unknown);
+    }
+
+    #[test]
+    fn affine_inputs_skip_monotonicity_and_sign_queries() {
+        let atom = Probe {
+            outer: Some(Convex),
+            directions: &[],
+            affine_input: None,
+        };
+        assert_eq!(check(&atom, &[Affine, Constant]), Convex);
+        assert_eq!(check(&Norm2(variable(2)), &[Affine]), Convex);
     }
 }
