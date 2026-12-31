@@ -14,7 +14,7 @@ mod constants;
 mod division;
 mod domains;
 mod matrix;
-mod norm_composition;
+mod norms;
 mod objectives;
 mod power;
 mod statuses;
