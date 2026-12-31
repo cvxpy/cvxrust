@@ -3,19 +3,19 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Internal broadcasting helpers for atom construction and canonicalization.
+//! Broadcast operands when constructing arithmetic and elementwise atoms.
 
-use crate::atoms::arithmetic::{matmul, promote};
+use super::arithmetic::{matmul, promote};
 use crate::expr::{Expr, Shape, ones};
 
-pub(crate) fn broadcast_exprs(lhs: Expr, rhs: Expr) -> (Expr, Expr) {
-    let mut exprs = broadcast_elementwise_exprs([lhs, rhs]).1;
+pub(super) fn broadcast_exprs(lhs: Expr, rhs: Expr) -> (Expr, Expr) {
+    let mut exprs = broadcast_elementwise_exprs(vec![lhs, rhs]);
     let rhs = exprs.pop().expect("binary broadcast should return rhs");
     let lhs = exprs.pop().expect("binary broadcast should return lhs");
     (lhs, rhs)
 }
 
-pub(crate) fn broadcast_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Option<Expr> {
+fn broadcast_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Option<Expr> {
     if expr_shape == target_shape
         || (expr_shape.rows() == target_shape.rows() && expr_shape.cols() == target_shape.cols())
     {
@@ -29,10 +29,7 @@ pub(crate) fn broadcast_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape)
     broadcast_2d_to(expr, expr_shape, target_shape)
 }
 
-pub(crate) fn broadcast_elementwise_exprs(
-    exprs: impl IntoIterator<Item = Expr>,
-) -> (Shape, Vec<Expr>) {
-    let exprs: Vec<Expr> = exprs.into_iter().collect();
+pub(super) fn broadcast_elementwise_exprs(exprs: Vec<Expr>) -> Vec<Expr> {
     let target_shape = exprs
         .iter()
         .map(|expr| expr.shape())
@@ -42,7 +39,7 @@ pub(crate) fn broadcast_elementwise_exprs(
         })
         .expect("elementwise atom requires at least one expression");
 
-    let exprs = exprs
+    exprs
         .into_iter()
         .map(|expr| {
             let expr_shape = expr.shape();
@@ -50,9 +47,7 @@ pub(crate) fn broadcast_elementwise_exprs(
                 panic!("cannot broadcast shape {} to {}", expr_shape, target_shape)
             })
         })
-        .collect();
-
-    (target_shape, exprs)
+        .collect()
 }
 
 fn broadcast_2d_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Option<Expr> {

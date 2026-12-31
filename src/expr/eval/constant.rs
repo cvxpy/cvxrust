@@ -40,10 +40,16 @@ pub(crate) struct ConstantEvaluator {
     folds: FxHashMap<ExprId, usize>,
 }
 
+enum FoldMode {
+    Value,
+    Canonicalization,
+    Curvature,
+}
+
 impl ConstantEvaluator {
     /// Return None for variable-dependent or unsupported numerical expressions.
     pub(crate) fn evaluate_constant(&mut self, expr: &Expr) -> Option<ConstantEvaluation> {
-        fold_constant(self, expr, false)
+        fold_constant(self, expr, FoldMode::Value)
     }
 
     /// Keep overflowing reductions scalar. Indexing may discard them before we
@@ -52,19 +58,35 @@ impl ConstantEvaluator {
         &mut self,
         expr: &Expr,
     ) -> Option<ConstantEvaluation> {
-        fold_constant(self, expr, reduction_input(expr).is_some())
+        fold_constant(self, expr, FoldMode::Canonicalization)
+    }
+
+    /// Curvature uses the same overflow rules as canonicalization, but
+    /// only needs to know whether the expression folds.
+    pub(crate) fn folds_for_curvature(&mut self, expr: &Expr) -> bool {
+        fold_constant(self, expr, FoldMode::Curvature).is_some()
     }
 
     #[cfg(test)]
     pub(crate) fn fold_count(&self, id: ExprId) -> usize {
         self.folds.get(&id).copied().unwrap_or(0)
     }
+
+    #[cfg(test)]
+    pub(crate) fn has_cached_arrays(&self) -> bool {
+        self.shared.values().flatten().any(|value| {
+            matches!(
+                value,
+                ConstantEvaluation::Value(Array::Dense(_) | Array::Sparse(_))
+            )
+        })
+    }
 }
 
 fn fold_constant(
     evaluator: &mut ConstantEvaluator,
     expr: &Expr,
-    allow_nonfinite: bool,
+    mode: FoldMode,
 ) -> Option<ConstantEvaluation> {
     use ConstantEvaluation::{InvalidDomain, Value};
 
@@ -86,6 +108,7 @@ fn fold_constant(
 
     // Keep pending operations on the heap. Fold in operand order so domain
     // errors and nonfinite intermediate results retain their usual meaning.
+    let allow_nonfinite = !matches!(mode, FoldMode::Value) && reduction_input(expr).is_some();
     let mut pending = vec![Visit(expr, allow_nonfinite)];
     let mut results = Vec::new();
     while let Some(step) = pending.pop() {
@@ -110,11 +133,12 @@ fn fold_constant(
                     return None;
                 }
                 if let Entry::Occupied(mut entry) = evaluator.shared.entry((expr.id(), allow)) {
-                    // A fold root can itself be a single-use operand, such as a
-                    // promoted bound in x <= b. A shared standalone root has no
-                    // parent edges and can be requested directly by its clones.
+                    // A cloned constraint can share a root with no parent edges.
+                    // Analysis caches its curvature. Direct value queries can
+                    // still reuse the array through a cloned root.
+                    let uses = expr.constant_operand_count();
                     if matches!(result, Value(Array::Dense(_) | Array::Sparse(_)))
-                        && expr.constant_operand_count() == 1
+                        && (uses == 1 || (uses == 0 && matches!(mode, FoldMode::Curvature)))
                     {
                         entry.remove();
                     } else {
