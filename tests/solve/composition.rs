@@ -181,7 +181,7 @@ fn quadratic_ratio_rejects_an_unattainable_origin() {
 }
 
 #[test]
-fn quadratic_ratio_preserves_strict_positivity_through_parts_and_norms() {
+fn quadratic_ratio_preserves_strict_positivity_through_composition() {
     let zero = constant(0.0);
     let e = exp(&variable(()));
     let vector = exp(&variable(2));
@@ -197,6 +197,9 @@ fn quadratic_ratio_preserves_strict_positivity_through_parts_and_norms() {
         norm2(&vector),
         norm_inf(&vector),
         norm2(&abs(&mixed)),
+        sum_squares(&e),
+        sum_squares(&mixed),
+        quad_over_lin(&vector, &constant(1.0)),
         norm_fro(&matrix),
         norm(&matrix, 1.0),
         norm(&matrix, f64::INFINITY),
@@ -206,6 +209,26 @@ fn quadratic_ratio_preserves_strict_positivity_through_parts_and_norms() {
         assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
         assert_infeasible(Problem::minimize(quad_over_lin(&zero, &(-input))));
     }
+}
+
+#[test]
+fn quadratic_ratio_allows_the_nullspace_of_a_singular_form() -> Result<()> {
+    let x = VariableBuilder::new(()).nonneg().build();
+    let v = promote(&(&x + constant(1.0)), 2);
+    // v^T P v = 2 (v_1 - v_2)^2 = 0, even if a numerical factor leaves a residual.
+    let p = constant(nalgebra::DMatrix::from_row_slice(
+        2,
+        2,
+        &[2.0, -2.0, -2.0, 2.0],
+    ));
+    let q = quad_form(&v, &p);
+    let ratio = quad_over_lin(&q, &constant(0.0));
+    let solution = Problem::minimize(constant(1.0))
+        .subject_to([ratio.le(1.0)])
+        .solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert_abs_diff_eq!(q.value(&solution)?.as_scalar()?, 0.0, epsilon = 1e-8);
+    Ok(())
 }
 
 #[test]
@@ -235,6 +258,8 @@ fn quadratic_ratio_allows_exponential_expressions_that_can_vanish() -> Result<()
         norm2(&empty),
         norm_inf(&empty),
         norm2(&(0.0 * exp(&x))),
+        sum_squares(&(0.0 * exp(&x))),
+        quad_over_lin(&(0.0 * exp(&x)), &constant(1.0)),
         sum(&empty),
         empty,
         off_diagonal,

@@ -93,8 +93,10 @@ impl Canonicalize for atoms::QuadForm {
             constant: &factor * &cx.constant,
             shape: Shape::vector(factor.nrows()),
         };
-        let epigraph = ctx.canonicalize_sum_squares_lin(&weighted_x, false);
-        CanonExpr::Linear(epigraph.as_linear().scale(sign))
+        // A numerical factor can leave a residual on the exact nullspace of P.
+        let t = ctx.new_aux_var(Shape::scalar(), AuxSign::Nonnegative);
+        ctx.add_squared_norm_cone(&weighted_x, &LinExpr::scalar(1.0), &t);
+        CanonExpr::Linear(t.scale(sign))
     }
 }
 
@@ -176,18 +178,21 @@ impl CanonContext<'_> {
         self.squared_norm_epigraph(x, &LinExpr::scalar(1.0))
     }
 
-    // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2 with t, y >= 0.
-    // At y = 0 this forces x = 0 and permits t = 0.
     // An upper bound on a nonnegative convex input or a lower bound on a
     // nonpositive concave input can only increase the squared norm.
     fn squared_norm_epigraph(&mut self, x: &LinExpr, y: &LinExpr) -> CanonExpr {
-        let t = self.new_aux_var(Shape::scalar(), AuxSign::Nonnegative);
+        let t = self.norm_bound(x);
+        self.add_squared_norm_cone(x, y, &t);
+        CanonExpr::Linear(t)
+    }
+
+    // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2 with t, y >= 0.
+    // At y = 0 this forces x = 0 and permits t = 0.
+    fn add_squared_norm_cone(&mut self, x: &LinExpr, y: &LinExpr, t: &LinExpr) {
         let soc_t = t.add(y);
         let soc_x = t.add(&y.neg()).vstack(&x.scale(2.0));
         self.constraints
             .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
-
-        CanonExpr::Linear(t)
     }
 }
 

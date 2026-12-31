@@ -289,6 +289,16 @@ impl<'a> CanonContext<'a> {
         strict_term && matches!(self.affine_sign(x), Sign::Nonnegative | Sign::Nonpositive)
     }
 
+    /// A norm or squared norm bound is positive if its input cannot vanish.
+    fn norm_bound(&mut self, x: &LinExpr) -> LinExpr {
+        let sign = if self.excludes_zero(x) {
+            AuxSign::Positive
+        } else {
+            AuxSign::Nonnegative
+        };
+        self.new_aux_var(Shape::scalar(), sign)
+    }
+
     fn canonicalize_folded(&mut self, value: ConstantEvaluation, shape: Shape) -> CanonExpr {
         let lin = match value {
             ConstantEvaluation::Value(value) => LinExpr::from_array(value, shape),

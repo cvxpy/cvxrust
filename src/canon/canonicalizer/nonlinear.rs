@@ -9,8 +9,8 @@ use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConst
 use crate::atoms::{self, Atom};
 use crate::canon::LinExpr;
 use crate::dcp::Sign;
+use crate::expr::InducedNorm;
 use crate::expr::power::PowerKind;
-use crate::expr::{InducedNorm, Shape};
 
 impl Canonicalize for atoms::Norm1 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -104,15 +104,6 @@ impl CanonContext<'_> {
                 t
             }
         }
-    }
-
-    fn norm_bound(&mut self, x: &LinExpr) -> LinExpr {
-        let sign = if self.excludes_zero(x) {
-            AuxSign::Positive
-        } else {
-            AuxSign::Nonnegative
-        };
-        self.new_aux_var(Shape::scalar(), sign)
     }
 
     fn norm_inf(&mut self, x: &LinExpr) -> LinExpr {
