@@ -42,6 +42,17 @@ pub(crate) enum Request<T, Rule> {
     Operands(Rule),
 }
 
+fn folded_sign(expr: &Expr, value: &Array) -> Sign {
+    match (expr.kind(), value) {
+        // A promotion repeats one scalar. Empty arrays satisfy both sign predicates.
+        (ExprKind::Atom(atom), Array::Dense(m)) if atom.promoted_input().is_some() => m
+            .as_slice()
+            .first()
+            .map_or(Sign::Zero, |&x| array_sign(&Array::Scalar(x))),
+        _ => array_sign(value),
+    }
+}
+
 impl Analysis {
     pub(super) fn sign(&mut self, root: &Expr) -> Sign {
         self.analyze(
@@ -61,7 +72,7 @@ impl Analysis {
             return SignRule::of(expr.kind());
         }
         match self.constants.evaluate_constant(expr) {
-            Some(ConstantEvaluation::Value(value)) => Request::Known(array_sign(&value)),
+            Some(ConstantEvaluation::Value(value)) => Request::Known(folded_sign(expr, &value)),
             Some(ConstantEvaluation::InvalidDomain) => Request::Known(Sign::Unknown),
             None => SignRule::of(expr.kind()),
         }
@@ -97,7 +108,7 @@ impl Analysis {
             {
                 self.signs
                     .entry(expr.id())
-                    .or_insert_with(|| array_sign(&value));
+                    .or_insert_with(|| folded_sign(expr, &value));
             }
             return Request::Known(Curvature::Constant);
         }
@@ -191,6 +202,25 @@ impl Analysis {
 mod tests {
     use super::*;
     use crate::prelude::*;
+
+    #[test]
+    fn promoted_constants_keep_their_folded_sign() {
+        for (expr, expected) in [
+            (promote(&constant(2.0), 4), Sign::Nonnegative),
+            (
+                promote(&(constant(1.0) - constant(2.0)), (2, 3)),
+                Sign::Nonpositive,
+            ),
+            (promote(&constant(0.0), 3), Sign::Zero),
+            (promote(&constant(-1.0), (0, 3)), Sign::Zero),
+        ] {
+            assert_eq!(expr.sign(), expected);
+            let mut analysis = Analysis::default();
+            assert_eq!(analysis.curvature(&expr), Curvature::Constant);
+            assert_eq!(analysis.sign(&expr), expected);
+            assert_eq!(analysis.fold_count(expr.id()), 1);
+        }
+    }
 
     #[test]
     fn single_use_coefficients_keep_signs_without_retaining_arrays() {
