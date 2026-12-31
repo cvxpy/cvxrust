@@ -193,6 +193,44 @@ fn quadratic_ratios_preserve_signs_of_literal_differences() {
 }
 
 #[test]
+fn quadratic_ratios_preserve_exact_variable_cancellation() {
+    let x = variable(());
+    let y = variable(());
+    let v = variable(3);
+    let e = exp(&x);
+    let zero = constant(0.0);
+    let tiny = constant(1e-20);
+    let scaled = 2.0 * &x;
+    let m = variable((2, 2));
+
+    // Independent copies of a linear map must cancel just like shared ones.
+    for denominator in [
+        2.0 * &x - 2.0 * &x,
+        &x + 0.0 * &x - &x,
+        &x + &y - &x - &y,
+        sum(&v) - sum(&v),
+        trace(&m) - trace(&m),
+        index(&sum_axis(&m, 1), 0) - index(&sum_axis(&m, 1), 0),
+    ] {
+        let ratio = quad_over_lin(&e, &denominator);
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
+
+    // Cancelling the columns must leave the fixed nonzero offset intact.
+    for numerator in [
+        &scaled + &tiny - &scaled,
+        &x + &tiny + 0.0 * &x - &x,
+        &x + &tiny + &y - &x - &y,
+        sum(&v) + &tiny - sum(&v),
+    ] {
+        let ratio = quad_over_lin(&numerator, &zero);
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
+}
+
+#[test]
 fn quadratic_ratios_check_nonzero_constants_exactly_at_zero() {
     let z = variable(());
     let scaled = 2.0 * &z;

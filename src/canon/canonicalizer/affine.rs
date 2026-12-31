@@ -252,7 +252,7 @@ impl Canonicalize for atoms::Trace {
             constant: DMatrix::from_element(1, 1, trace_const),
             shape: Shape::scalar(),
             may_cancel: ca.sum_may_cancel(),
-            rounded_coeffs: true,
+            rounded_coeffs: ca.sum_rounds_coeffs(),
         })
     }
 }

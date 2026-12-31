@@ -21,6 +21,10 @@ fn opposing_signs(a: &[f64], b: &[f64]) -> bool {
         || (a.iter().any(|&v| v < 0.0) && b.iter().any(|&v| v > 0.0))
 }
 
+fn has_nonzero(block: &CscMatrix<f64>) -> bool {
+    block.values().iter().any(|&v| v != 0.0)
+}
+
 /// A linear expression in standard form: `sum_i(A_i x_i) + b`.
 ///
 /// Each term is a sparse coefficient matrix multiplied by a variable.
@@ -87,9 +91,7 @@ impl LinExpr {
 
     /// Indexing or scaling can leave a variable with an all-zero coefficient.
     pub fn is_constant(&self) -> bool {
-        self.coeffs
-            .values()
-            .all(|coefficient| coefficient.values().iter().all(|&value| value == 0.0))
+        !self.coeffs.values().any(has_nonzero)
     }
 
     /// Domain checks also need a reliable offset after the columns cancel.
@@ -103,6 +105,15 @@ impl LinExpr {
         self.may_cancel
             || mixed(self.constant.as_slice())
             || self.coeffs.values().any(|a| mixed(a.values()))
+    }
+
+    /// With at most one entry per column, a sum only copies coefficients.
+    pub(in crate::canon) fn sum_rounds_coeffs(&self) -> bool {
+        self.rounded_coeffs
+            || self
+                .coeffs
+                .values()
+                .any(|a| a.col_offsets().windows(2).any(|p| p[1] - p[0] > 1))
     }
 
     pub(crate) fn is_finite(&self) -> bool {
@@ -188,7 +199,7 @@ impl LinExpr {
     pub(crate) fn sum(&self) -> Self {
         let mut result = Self::scalar(self.constant.sum());
         result.may_cancel = self.sum_may_cancel();
-        result.rounded_coeffs = true;
+        result.rounded_coeffs = self.sum_rounds_coeffs();
         for (&id, coeff) in &self.coeffs {
             let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
             let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
@@ -235,7 +246,7 @@ impl LinExpr {
             constant: &selector * &flat,
             shape,
             may_cancel: self.sum_may_cancel(),
-            rounded_coeffs: true,
+            rounded_coeffs: self.sum_rounds_coeffs(),
         }
     }
 
@@ -288,11 +299,14 @@ impl LinExpr {
                 coeffs
                     .entry(*var_id)
                     .and_modify(|c| {
-                        // In x + c - x, the two identity columns cancel exactly
-                        // regardless of the arithmetic used to compute c.
+                        // Only previously rounded inputs can leave a residual.
+                        // Adding zero or cancelling an exact block introduces
+                        // no rounding in the remaining variable columns.
                         may_cancel |= rounded_inputs && opposing_signs(c.values(), coeff.values());
-                        rounded_coeffs = true;
-                        *c = csc_add(c, &coeff);
+                        let sum = csc_add(c, &coeff);
+                        rounded_coeffs = rounded_coeffs
+                            || (has_nonzero(c) && has_nonzero(&coeff) && has_nonzero(&sum));
+                        *c = sum;
                     })
                     .or_insert(coeff);
             }
@@ -351,6 +365,18 @@ impl LinExpr {
 
     /// Scale by a scalar.
     pub fn scale(&self, scalar: f64) -> LinExpr {
+        // Scaling an identity or selection matrix simply copies the factor.
+        let rounded_coeffs = match scalar {
+            0.0 => false,
+            1.0 | -1.0 => self.rounded_coeffs,
+            _ => {
+                self.rounded_coeffs
+                    || self
+                        .coeffs
+                        .values()
+                        .any(|a| a.values().iter().any(|&v| v != 0.0 && v.abs() != 1.0))
+            }
+        };
         let coeffs = self
             .coeffs
             .iter()
@@ -361,7 +387,7 @@ impl LinExpr {
             constant: &self.constant * scalar,
             shape: self.shape.clone(),
             may_cancel: scalar != 0.0 && self.may_cancel,
-            rounded_coeffs: scalar != 0.0 && (scalar.abs() != 1.0 || self.rounded_coeffs),
+            rounded_coeffs,
         }
     }
 
