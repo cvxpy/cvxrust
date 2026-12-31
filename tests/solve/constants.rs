@@ -401,6 +401,35 @@ fn subtracting_a_shared_expression_preserves_domains_and_validation() {
 }
 
 #[test]
+fn discarded_ratios_preserve_domain_and_data_checks() {
+    let discard = |r: &Expr| index(&vstack(vec![r.clone(), constant(1.0)]), 1);
+    let invalid = quad_over_lin(&constant(1.0), &constant(-1.0));
+    for expr in [discard(&invalid), power(&invalid, 0.0)] {
+        assert_infeasible(Problem::minimize(expr));
+    }
+
+    let rows = isize::MAX as usize / size_of::<f64>();
+    let sparse =
+        CscMatrix::try_from_csc_data(rows, 2, vec![0, 1, 1], vec![0], vec![f64::NAN]).unwrap();
+    for numerator in [constant(f64::INFINITY), constant(sparse)] {
+        for denominator in [-1.0, 0.0] {
+            let ratio = quad_over_lin(&numerator, &constant(denominator));
+            for expr in [discard(&ratio), power(&ratio, 0.0)] {
+                assert!(matches!(
+                    Problem::minimize(expr).compile(),
+                    Err(CvxError::InvalidProblem(_))
+                ));
+            }
+        }
+
+        let discarded = discard(&quad_over_lin(&numerator, &constant(1.0)));
+        assert_constant_solution(&Problem::minimize(discarded), 1.0);
+    }
+    let overflow = quad_over_lin(&constant(f64::MAX), &constant(1.0));
+    assert_constant_solution(&Problem::minimize(discard(&overflow)), 1.0);
+}
+
+#[test]
 fn quadratic_ratios_preserve_nonfinite_data_checks() {
     let x = variable(());
     let rows = isize::MAX as usize / size_of::<f64>();

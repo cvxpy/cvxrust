@@ -221,9 +221,7 @@ fn fold_node(expr: &Expr, values: Vec<Array>, invalid: bool) -> Option<ConstantE
         ExprKind::Atom(atom) => atom.in_domain(&values)?,
         _ => true,
     };
-    // A scalar reduction can receive a nonfinite literal directly. Keep its
-    // numerical result for indexing and final conic data validation.
-    if !in_domain && values.iter().all(|v| all_entries(v, f64::is_finite)) {
+    if !in_domain {
         return Some(InvalidDomain);
     }
 

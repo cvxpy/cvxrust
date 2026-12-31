@@ -138,7 +138,19 @@ impl Atom for QuadOverLin {
     }
 
     fn validate(&self) -> crate::Result<()> {
-        crate::problem::validate_scalar(&self.0[1], "quad_over_lin denominator")
+        crate::problem::validate_scalar(&self.0[1], "quad_over_lin denominator")?;
+        // A nonpositive denominator requires a zero numerator. Report invalid
+        // input data before a domain failure can hide the nonfinite literal.
+        if self.0[0]
+            .constant_value()
+            .is_some_and(|x| !crate::expr::eval::all_entries(x, f64::is_finite))
+            && self.0[1].is_nonpos()
+        {
+            return Err(crate::CvxError::InvalidProblem(
+                "quad_over_lin numerator contains a nonfinite value".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
