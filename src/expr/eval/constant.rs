@@ -61,10 +61,9 @@ impl ConstantEvaluator {
         fold_constant(self, expr, FoldMode::Canonicalization)
     }
 
-    /// Curvature uses the same overflow rules as canonicalization, but
-    /// only needs to know whether the expression folds.
-    pub(crate) fn folds_for_curvature(&mut self, expr: &Expr) -> bool {
-        fold_constant(self, expr, FoldMode::Curvature).is_some()
+    /// Curvature uses the same overflow rules as canonicalization.
+    pub(crate) fn fold_for_curvature(&mut self, expr: &Expr) -> Option<ConstantEvaluation> {
+        fold_constant(self, expr, FoldMode::Curvature)
     }
 
     #[cfg(test)]

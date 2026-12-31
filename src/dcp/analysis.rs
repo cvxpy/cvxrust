@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use super::curvature::Curvature;
 use super::sign::{Sign, SignRule, array_sign};
 use crate::expr::eval::{ConstantEvaluation, ConstantEvaluator};
-use crate::expr::{Expr, ExprId, ExprKind};
+use crate::expr::{Array, Expr, ExprId, ExprKind};
 
 /// Results live for one query. A variable declaration belongs to its
 /// occurrence, so two variable leaves with the same ID can differ in sign.
@@ -85,19 +85,26 @@ impl Analysis {
     ) -> Request<Curvature, &'a dyn crate::atoms::Atom> {
         #[cfg(test)]
         self.curvature_visits.push(expr.id());
-        // Indexing may discard overflowing entries before compilation.
-        if expr.is_constant() || self.constants.folds_for_curvature(expr) {
+        let atom = match expr.kind() {
+            ExprKind::Variable(_) => return Request::Known(Curvature::Affine),
+            ExprKind::Constant(_) => return Request::Known(Curvature::Constant),
+            ExprKind::Atom(atom) => atom,
+        };
+        if let Some(result) = self.constants.fold_for_curvature(expr) {
+            // Products can request a coefficient's sign after its array is
+            // released. Scalar reductions have a different overflow policy.
+            if let ConstantEvaluation::Value(value @ (Array::Dense(_) | Array::Sparse(_))) = result
+            {
+                self.signs
+                    .entry(expr.id())
+                    .or_insert_with(|| array_sign(&value));
+            }
             return Request::Known(Curvature::Constant);
         }
-        match expr.kind() {
-            ExprKind::Variable(_) => Request::Known(Curvature::Affine),
-            ExprKind::Constant(_) => Request::Known(Curvature::Constant),
-            ExprKind::Atom(atom)
-                if !atom.valid_parameters() || !atom.valid_curvature_input(expr) =>
-            {
-                Request::Known(Curvature::Unknown)
-            }
-            ExprKind::Atom(atom) => Request::Operands(atom.as_ref()),
+        if !atom.valid_parameters() || !atom.valid_curvature_input(expr) {
+            Request::Known(Curvature::Unknown)
+        } else {
+            Request::Operands(atom.as_ref())
         }
     }
 
@@ -184,6 +191,24 @@ impl Analysis {
 mod tests {
     use super::*;
     use crate::prelude::*;
+
+    #[test]
+    fn single_use_coefficients_keep_signs_without_retaining_arrays() {
+        let x = exp(&variable(2));
+        for (values, expected) in [
+            ([1.0, 0.0], Curvature::Convex),
+            ([-1.0, 0.0], Curvature::Concave),
+            ([0.0, 0.0], Curvature::Constant),
+            ([1.0, -1.0], Curvature::Unknown),
+        ] {
+            let coefficient = constant(values.to_vec()) + constant(0.0);
+            let product = &coefficient * &x;
+            let mut analysis = Analysis::default();
+            assert_eq!(analysis.curvature(&product), expected);
+            assert_eq!(analysis.fold_count(coefficient.id()), 1);
+            assert_eq!(analysis.constants.cached_array_count(), 0);
+        }
+    }
 
     #[test]
     fn retained_soc_constraints_cache_curvature_without_array_values() {
