@@ -244,9 +244,14 @@ Its scalar denominator must be concave or affine.
 `quad_over_lin(x, y)` is the closed perspective of `sum_squares`. It equals
 `sum_squares(x) / y` for `y > 0` and zero at `x = 0, y = 0`. A negative
 denominator or a zero denominator with nonzero `x` is outside the domain.
+For example, if `x` is a nonempty vector, `norm2(&exp(&x))` is strictly
+positive, so `quad_over_lin(&norm2(&exp(&x)), &y)` requires `y > 0`.
 
 DCP analysis uses variable sign declarations. Adding a separate constraint
 such as `x.ge(0.0)` leaves the inferred sign of `x` unchanged.
+When canonicalization proves that `x` is nonnegative, both `abs(&x)` and
+`pos(&x)` reduce to `x`. For nonpositive `x`, they reduce to `-x` and zero,
+respectively.
 
 Problems that violate DCP rules return `CvxError::NotDcp`.
 

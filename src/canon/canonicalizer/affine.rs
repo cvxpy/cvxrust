@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
+use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
 use crate::canon::LinExpr;
 use crate::expr::{ExprKind, Shape};
@@ -198,7 +198,7 @@ impl Canonicalize for atoms::Cumsum {
         }
         let rows = cx.shape.rows();
         let cols = cx.shape.cols();
-        let y = ctx.new_aux_var(cx.shape.clone());
+        let y = ctx.new_aux_var(cx.shape.clone(), AuxSign::Free);
 
         // Enforce y[i] - y[previous] = x[i], resetting at each axis boundary.
         for col in 0..cols {

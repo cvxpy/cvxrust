@@ -181,6 +181,34 @@ fn quadratic_ratio_rejects_an_unattainable_origin() {
 }
 
 #[test]
+fn quadratic_ratio_preserves_strict_positivity_through_parts_and_norms() {
+    let zero = constant(0.0);
+    let e = exp(&variable(()));
+    let vector = exp(&variable(2));
+    let mixed = vstack(vec![zero.clone(), e.clone()]);
+    let matrix = exp(&variable((2, 2)));
+    for input in [
+        abs(&e),
+        abs(&(-&e)),
+        pos(&e),
+        index(&abs(&mixed), 1),
+        index(&pos(&mixed), 1),
+        norm1(&vector),
+        norm2(&vector),
+        norm_inf(&vector),
+        norm2(&abs(&mixed)),
+        norm_fro(&matrix),
+        norm(&matrix, 1.0),
+        norm(&matrix, f64::INFINITY),
+    ] {
+        let ratio = quad_over_lin(&input, &zero);
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+        assert_infeasible(Problem::minimize(quad_over_lin(&zero, &(-input))));
+    }
+}
+
+#[test]
 fn quadratic_ratio_with_negative_powers_cannot_reach_the_origin() {
     let x = variable(());
     let zero = constant(0.0);
@@ -198,8 +226,21 @@ fn quadratic_ratio_allows_exponential_expressions_that_can_vanish() -> Result<()
     let x = variable(());
     let shifted = pos(&(exp(&x) - constant(1.0)));
     let empty = exp(&variable(0));
+    let mixed = vstack(vec![constant(0.0), exp(&x)]);
     let off_diagonal = index(&flatten(&diag(&exp(&variable(2)))), 1);
-    for numerator in [sum(&empty), empty, off_diagonal, 0.0 * exp(&x), shifted] {
+    for numerator in [
+        index(&abs(&mixed), 0),
+        index(&pos(&mixed), 0),
+        norm1(&empty),
+        norm2(&empty),
+        norm_inf(&empty),
+        norm2(&(0.0 * exp(&x))),
+        sum(&empty),
+        empty,
+        off_diagonal,
+        0.0 * exp(&x),
+        shifted,
+    ] {
         let ratio = quad_over_lin(&numerator, &constant(0.0));
         let solution = Problem::minimize(ratio).subject_to([x.le(-1.0)]).solve()?;
         assert_eq!(solution.status, SolveStatus::Optimal);

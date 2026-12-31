@@ -10,9 +10,11 @@ SPDX-License-Identifier: Apache-2.0
 //! - Quadratic objectives become QuadExpr (with P matrix for native QP)
 //! - Nonlinear atoms are reformulated as affine + cone constraints
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{LinExpr, QuadExpr};
+use crate::dcp::Sign;
+use crate::dcp::sign::{add_sign, mul_sign};
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
 use crate::expr::{Expr, ExprId, ExprKind, Shape};
 
@@ -206,11 +208,20 @@ pub(crate) trait Canonicalize {
     fn canonicalize(&self, context: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr;
 }
 
+/// Bounds guaranteed by the cones introducing an auxiliary variable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuxSign {
+    Free,
+    Nonnegative,
+    /// The caller's cone must guarantee strict positivity of every entry.
+    Positive,
+}
+
 /// Context for canonicalization, tracking auxiliary variables and constraints.
 pub(crate) struct CanonContext<'a> {
     constraints: Vec<ConeConstraint>,
     aux_vars: Vec<(ExprId, Shape)>,
-    positive_aux: HashSet<ExprId>,
+    aux_signs: HashMap<ExprId, AuxSign>,
     domains: &'a mut VariableDomains,
 }
 
@@ -219,32 +230,63 @@ impl<'a> CanonContext<'a> {
         CanonContext {
             constraints: Vec::new(),
             aux_vars: Vec::new(),
-            positive_aux: HashSet::new(),
+            aux_signs: HashMap::new(),
             domains,
         }
     }
 
-    /// Create a new auxiliary variable.
-    fn new_aux_var(&mut self, shape: Shape) -> LinExpr {
+    fn new_aux_var(&mut self, shape: Shape, sign: AuxSign) -> LinExpr {
         let var_id = ExprId::new();
         self.aux_vars.push((var_id, shape.clone()));
-        LinExpr::variable(var_id, shape)
-    }
-
-    /// Create a new non-negative auxiliary variable.
-    fn new_nonneg_aux_var(&mut self, shape: Shape) -> LinExpr {
-        let lin_var = self.new_aux_var(shape);
-        // Add t >= 0 constraint
-        self.constraints
-            .push(ConeConstraint::Nonnegative { a: lin_var.clone() });
-        lin_var
-    }
-
-    /// The caller's cone must guarantee strict positivity of every entry.
-    fn new_positive_aux_var(&mut self, shape: Shape) -> LinExpr {
-        let t = self.new_nonneg_aux_var(shape);
-        self.positive_aux.extend(t.coeffs.keys().copied());
+        let t = LinExpr::variable(var_id, shape);
+        if sign != AuxSign::Free {
+            self.aux_signs.insert(var_id, sign);
+            self.constraints
+                .push(ConeConstraint::Nonnegative { a: t.clone() });
+        }
         t
+    }
+
+    /// Infer a common sign from the offset and each sparse coefficient block.
+    fn affine_sign(&self, x: &LinExpr) -> Sign {
+        fn sign(values: &[f64]) -> Sign {
+            Sign::from_predicates(
+                values.iter().all(|&v| v >= 0.0),
+                values.iter().all(|&v| v <= 0.0),
+            )
+        }
+
+        // Leave nonfinite inputs in the cone for validation.
+        if !x.is_finite() {
+            return Sign::Unknown;
+        }
+        let mut result = sign(x.constant.as_slice());
+        for (id, a) in &x.coeffs {
+            let variable = Sign::from_predicates(
+                self.aux_signs.contains_key(id) || self.domains.nonneg.contains(id),
+                self.domains.nonpos.contains(id),
+            );
+            result = add_sign(result, mul_sign(sign(a.values()), variable));
+            if result == Sign::Unknown {
+                break;
+            }
+        }
+        result
+    }
+
+    /// A fixed nonzero entry or a strictly signed term without cancellation
+    /// rules out the all-zero vector. Other entries may still be zero.
+    fn excludes_zero(&self, x: &LinExpr) -> bool {
+        let nonzero_offset = x.constant.iter().any(|&v| v != 0.0);
+        if x.is_constant() {
+            return nonzero_offset && x.is_finite();
+        }
+        let strict_term = nonzero_offset
+            || x.coeffs.iter().any(|(id, a)| {
+                self.aux_signs.get(id) == Some(&AuxSign::Positive)
+                    && a.values().iter().any(|&v| v != 0.0)
+            });
+        strict_term && matches!(self.affine_sign(x), Sign::Nonnegative | Sign::Nonpositive)
     }
 
     fn canonicalize_folded(&mut self, value: ConstantEvaluation, shape: Shape) -> CanonExpr {

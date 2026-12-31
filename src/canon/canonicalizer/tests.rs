@@ -8,7 +8,7 @@ use nalgebra::DMatrix;
 
 use super::*;
 use crate::atoms::{
-    matmul, power, promote, quad_form, reshape, select, slice, slice_cols, sum, sum_axis,
+    exp, matmul, power, promote, quad_form, reshape, select, slice, slice_cols, sum, sum_axis,
     sum_squares,
 };
 use crate::expr::{AxisIndex, VariableBuilder, constant, variable};
@@ -85,6 +85,32 @@ fn test_sign_attribute_shared_domains_preserve_later_bounds() {
         negative.id(),
         1.0
     ));
+}
+
+#[test]
+fn zero_exclusion_allows_cancellation_and_ignores_zero_coefficients() {
+    let mut domains = VariableDomains::default();
+    let mut ctx = CanonContext::new(&mut domains);
+    let x = variable(());
+    let y = variable(());
+    let z = VariableBuilder::new(()).nonneg().build();
+    let a = exp(&x);
+    let b = exp(&y);
+    for (expr, excludes_zero) in [
+        (&a + &b, true),
+        (&a - &b, false),
+        (&a - constant(1.0), false),
+        (&a + &y, false),
+        (&a + &z, true),
+        (&a - &z, false),
+        (&z + constant(1.0), true),
+        (z, false),
+        (&a + 0.0 * &y, true),
+        (0.0 * &a, false),
+    ] {
+        let lin = ctx.canonicalize_expr(&expr, false).into_linear();
+        assert_eq!(ctx.excludes_zero(&lin), excludes_zero, "{expr:?}");
+    }
 }
 
 #[test]

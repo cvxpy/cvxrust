@@ -99,6 +99,63 @@ fn absolute_value_and_norms_use_the_argument_sign() -> Result<()> {
 }
 
 #[test]
+fn known_signs_avoid_redundant_absolute_value_and_part_bounds() -> Result<()> {
+    let x = variable(());
+    let y = VariableBuilder::new(()).nonneg().build();
+    let z = VariableBuilder::new(()).nonpos().build();
+    // At the active bound each objective and its bound multiplier equal one.
+    for (t, bound) in [
+        (exp(&x), x.ge(0.0)),
+        (y.clone(), y.ge(1.0)),
+        (-&z, z.le(-1.0)),
+    ] {
+        let compile = |f| Problem::minimize(f).subject_to([bound.clone()]).compile();
+        let direct = compile(t.clone())?;
+        for f in [abs(&t), abs(&(-&t)), pos(&t), neg_part(&(-&t))] {
+            let compiled = compile(f)?;
+            assert_eq!(compiled.q().len(), direct.q().len());
+            assert_eq!(compiled.b().len(), direct.b().len());
+            let solution = compiled.solve()?;
+            assert_eq!(solution.status, SolveStatus::Optimal);
+            assert_abs_diff_eq!(solution.value.unwrap(), 1.0, epsilon = VALUE_TOL);
+            let dual = bound.dual_value(&solution)?.as_scalar()?;
+            assert_abs_diff_eq!(dual, 1.0, epsilon = TOL);
+            let rows = &compiled.raw_duals(&solution)?[compiled.constraint_rows(0).unwrap()];
+            assert_eq!(rows.len(), 1);
+            assert_abs_diff_eq!(rows[0], dual);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn zero_positive_part_retains_input_domains() -> Result<()> {
+    let x = VariableBuilder::new(()).nonpos().build();
+    let compile = |f| Problem::minimize(f).subject_to([x.le(-1.0)]).compile();
+    let direct = compile(constant(0.0))?;
+    let compiled = compile(pos(&x))?;
+    assert_eq!(compiled.q().len(), direct.q().len());
+    assert_eq!(compiled.b().len(), direct.b().len());
+    assert_infeasible(Problem::minimize(pos(&x)).subject_to([x.ge(1.0)]));
+
+    let y = variable(());
+    let input = &x + 0.0 * power(&y, -1.0);
+    assert_infeasible(Problem::minimize(pos(&input)).subject_to([y.eq(-1.0)]));
+    Ok(())
+}
+
+#[test]
+fn positive_part_preserves_nonfinite_input_checks() {
+    let x = VariableBuilder::new(()).nonpos().build();
+    let overflow = sum_squares(&constant(f64::MAX));
+    let input = &x - overflow;
+    assert!(matches!(
+        Problem::minimize(pos(&input)).compile(),
+        Err(CvxError::InvalidProblem(_))
+    ));
+}
+
+#[test]
 fn absolute_value_of_negative_square_and_logarithms() {
     let x = variable(());
     assert_eq!(abs(&(-power(&x, 2.0))).curvature(), Curvature::Convex);
