@@ -10,7 +10,7 @@ use nalgebra::DMatrix;
 use super::{CanonContext, CanonExpr, Canonicalize, ConeConstraint};
 use crate::atoms;
 use crate::atoms::broadcast::broadcast_exprs;
-use crate::canon::lin_expr::LinExpr;
+use crate::canon::LinExpr;
 use crate::expr::{Expr, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 

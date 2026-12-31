@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use super::{CanonContext, CanonExpr, Canonicalize, ConeConstraint};
 use crate::atoms;
 use crate::atoms::broadcast::broadcast_elementwise_exprs;
-use crate::canon::lin_expr::LinExpr;
+use crate::canon::LinExpr;
 use crate::expr::power::PowerKind;
 use crate::expr::{Expr, InducedNorm, Shape};
 

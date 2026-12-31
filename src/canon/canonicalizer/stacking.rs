@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use super::{CanonContext, CanonExpr, Canonicalize};
 use crate::atoms;
-use crate::canon::lin_expr::LinExpr;
+use crate::canon::LinExpr;
 use crate::expr::{Expr, Shape};
 
 impl Canonicalize for atoms::VStack {

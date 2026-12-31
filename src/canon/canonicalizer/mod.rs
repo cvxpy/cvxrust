@@ -12,8 +12,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::collections::HashSet;
 
-use super::lin_expr::{LinExpr, QuadExpr};
-
+use super::{LinExpr, QuadExpr};
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
 use crate::expr::{Expr, ExprId, ExprKind, Shape};
 
