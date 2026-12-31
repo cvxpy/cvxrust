@@ -8,10 +8,41 @@ SPDX-License-Identifier: Apache-2.0
 use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
-use super::{CanonContext, CanonExpr};
+use super::{CanonContext, CanonExpr, Canonicalize};
+use crate::atoms;
 use crate::canon::lin_expr::LinExpr;
 use crate::expr::{Expr, Shape};
 use crate::sparse::csc_vstack;
+
+impl Canonicalize for atoms::VStack {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let Self(exprs) = self;
+        if exprs.is_empty() {
+            return CanonExpr::Linear(LinExpr::zeros(Shape::scalar()));
+        }
+        let mut result = ctx.first_stack_operand(&exprs[0]);
+        for e in &exprs[1..] {
+            let ce = ctx.canonicalize_expr(e, false).as_linear().clone();
+            result = ctx.vstack_lin(&result, &ce);
+        }
+        CanonExpr::Linear(result)
+    }
+}
+
+impl Canonicalize for atoms::HStack {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let Self(exprs) = self;
+        if exprs.is_empty() {
+            return CanonExpr::Linear(LinExpr::zeros(Shape::scalar()));
+        }
+        let mut result = ctx.first_stack_operand(&exprs[0]);
+        for e in &exprs[1..] {
+            let ce = ctx.canonicalize_expr(e, false).as_linear().clone();
+            result = ctx.hstack_lin(&result, &ce);
+        }
+        CanonExpr::Linear(result)
+    }
+}
 
 impl CanonContext<'_> {
     fn first_stack_operand(&mut self, expr: &Expr) -> LinExpr {
@@ -19,18 +50,6 @@ impl CanonContext<'_> {
         // Even a single scalar or vector forms a matrix when stacked.
         result.shape = Shape::matrix(result.shape.rows(), result.shape.cols());
         result
-    }
-
-    pub(super) fn canonicalize_vstack(&mut self, exprs: &[Expr]) -> CanonExpr {
-        if exprs.is_empty() {
-            return CanonExpr::Linear(LinExpr::zeros(Shape::scalar()));
-        }
-        let mut result = self.first_stack_operand(&exprs[0]);
-        for e in &exprs[1..] {
-            let ce = self.canonicalize_expr(e, false).as_linear().clone();
-            result = self.vstack_lin(&result, &ce);
-        }
-        CanonExpr::Linear(result)
     }
 
     pub(super) fn vstack_lin(&self, a: &LinExpr, b: &LinExpr) -> LinExpr {
@@ -71,19 +90,6 @@ impl CanonContext<'_> {
             constant: new_const,
             shape: new_shape,
         }
-    }
-
-    pub(super) fn canonicalize_hstack(&mut self, exprs: &[Expr]) -> CanonExpr {
-        // Horizontal stacking (column-wise concatenation)
-        if exprs.is_empty() {
-            return CanonExpr::Linear(LinExpr::zeros(Shape::scalar()));
-        }
-        let mut result = self.first_stack_operand(&exprs[0]);
-        for e in &exprs[1..] {
-            let ce = self.canonicalize_expr(e, false).as_linear().clone();
-            result = self.hstack_lin(&result, &ce);
-        }
-        CanonExpr::Linear(result)
     }
 
     fn hstack_lin(&self, a: &LinExpr, b: &LinExpr) -> LinExpr {

@@ -7,14 +7,16 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonContext, CanonExpr};
+use super::{CanonContext, CanonExpr, Canonicalize};
+use crate::atoms;
 use crate::canon::lin_expr::LinExpr;
-use crate::expr::{Expr, IndexSpec, Shape};
+use crate::expr::Shape;
 use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
 
-impl CanonContext<'_> {
-    pub(super) fn canonicalize_promote(&mut self, expr: &Expr, target_shape: &Shape) -> CanonExpr {
-        let lin = self.canonicalize_expr(expr, false).as_linear().clone();
+impl Canonicalize for atoms::Promote {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let Self(expr, target_shape) = self;
+        let lin = ctx.canonicalize_expr(expr, false).as_linear().clone();
         if lin.shape.size() != 1 {
             return CanonExpr::Linear(lin);
         }
@@ -36,9 +38,12 @@ impl CanonContext<'_> {
             shape: target_shape.clone(),
         })
     }
+}
 
-    pub(super) fn canonicalize_reshape(&mut self, a: &Expr, shape: &Shape) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false).as_linear().clone();
+impl Canonicalize for atoms::Reshape {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let Self(a, shape) = self;
+        let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
         assert_eq!(
             ca.shape.size(),
             shape.size(),
@@ -55,9 +60,12 @@ impl CanonContext<'_> {
             shape: shape.clone(),
         })
     }
+}
 
-    pub(super) fn canonicalize_index(&mut self, a: &Expr, spec: &IndexSpec) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false).as_linear().clone();
+impl Canonicalize for atoms::Index {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let Self(a, spec) = self;
+        let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
         let new_shape = spec.output_shape(&ca.shape);
         let input_rows = ca.shape.rows();
         let input_cols = ca.shape.cols();
@@ -123,9 +131,12 @@ impl CanonContext<'_> {
             shape: new_shape,
         })
     }
+}
 
-    pub(super) fn canonicalize_transpose(&mut self, a: &Expr) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false).as_linear().clone();
+impl Canonicalize for atoms::Transpose {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let Self(a) = self;
+        let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
         let m = ca.shape.rows();
         let n = ca.shape.cols();
         let new_shape = ca.shape.transpose();
@@ -170,10 +181,12 @@ impl CanonContext<'_> {
             shape: new_shape,
         })
     }
+}
 
-    pub(super) fn canonicalize_diag(&mut self, x: &Expr) -> CanonExpr {
-        // Vector to diagonal matrix (simplified for v1.0)
-        let cx = self.canonicalize_expr(x, false).as_linear().clone();
+impl Canonicalize for atoms::Diag {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let Self(x) = self;
+        let cx = ctx.canonicalize_expr(x, false).as_linear().clone();
 
         if cx.shape.is_vector() {
             // Vector -> diagonal matrix: n -> (n, n)

@@ -7,7 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonContext, CanonExpr, ConeConstraint};
+use super::{CanonContext, CanonExpr, Canonicalize, ConeConstraint};
+use crate::atoms;
 use crate::atoms::broadcast::broadcast_exprs;
 use crate::canon::lin_expr::LinExpr;
 use crate::expr::{Array, Expr, ExprKind, Shape};
@@ -27,13 +28,26 @@ impl CanonContext<'_> {
         lin.shape = shape;
         lin
     }
+}
 
-    pub(super) fn canonicalize_mul(
-        &mut self,
-        a: &Expr,
-        b: &Expr,
-        for_objective: bool,
-    ) -> CanonExpr {
+impl Canonicalize for atoms::Add {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
+        let [a, b] = &self.0;
+        let (a, b) = broadcast_exprs(a.clone(), b.clone());
+        ctx.canonicalize_expr(&a, for_objective)
+            .add(ctx.canonicalize_expr(&b, for_objective))
+    }
+}
+
+impl Canonicalize for atoms::Neg {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
+        ctx.canonicalize_expr(&self.0, for_objective).neg()
+    }
+}
+
+impl Canonicalize for atoms::Mul {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, for_objective: bool) -> CanonExpr {
+        let [a, b] = &self.0;
         let result_shape = a
             .shape()
             .broadcast(&b.shape())
@@ -51,7 +65,7 @@ impl CanonContext<'_> {
             .map(|scalar| (scalar, b))
             .or_else(|| scalar_constant_value(b).map(|scalar| (scalar, a)));
         if let Some((scalar, other)) = scalar_operand {
-            return match self.canonicalize_expr(other, for_objective) {
+            return match ctx.canonicalize_expr(other, for_objective) {
                 CanonExpr::Linear(l) => CanonExpr::Linear(LinExpr {
                     shape: result_shape,
                     ..l.scale(scalar)
@@ -64,8 +78,8 @@ impl CanonContext<'_> {
             (true, false) => (a, b),
             (false, true) => (b, a),
             (true, true) => {
-                let ca = self.canonicalize_expr(a, false).as_linear().clone();
-                let cb = self.canonicalize_expr(b, false).as_linear().clone();
+                let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
+                let cb = ctx.canonicalize_expr(b, false).as_linear().clone();
                 let result = ca.constant.component_mul(&cb.constant);
                 return CanonExpr::Linear(LinExpr {
                     coeffs: std::collections::HashMap::new(),
@@ -77,10 +91,10 @@ impl CanonContext<'_> {
                 panic!("cannot canonicalize product of two non-constant expressions")
             }
         };
-        let constant = self.canonicalize_expr(constant, false).as_linear().clone();
+        let constant = ctx.canonicalize_expr(constant, false).as_linear().clone();
         if constant.shape.is_scalar() {
             let scalar = constant.constant[(0, 0)];
-            return match self.canonicalize_expr(other, for_objective) {
+            return match ctx.canonicalize_expr(other, for_objective) {
                 CanonExpr::Linear(l) => CanonExpr::Linear(LinExpr {
                     shape: result_shape,
                     ..l.scale(scalar)
@@ -88,13 +102,15 @@ impl CanonContext<'_> {
                 CanonExpr::Quadratic(q) => CanonExpr::Quadratic(q.scale(scalar)),
             };
         }
-        let other = self.canonicalize_expr(other, false).as_linear().clone();
+        let other = ctx.canonicalize_expr(other, false).as_linear().clone();
         CanonExpr::Linear(LinExpr {
             shape: result_shape,
-            ..self.elementwise_mul_const_lin(&constant.constant, &other)
+            ..ctx.elementwise_mul_const_lin(&constant.constant, &other)
         })
     }
+}
 
+impl CanonContext<'_> {
     fn elementwise_mul_const_lin(&self, c: &DMatrix<f64>, lin: &LinExpr) -> LinExpr {
         // Element-wise multiplication: diag(c) lin
         // For flat representation, this scales each row of coefficients by corresponding c value
@@ -132,8 +148,11 @@ impl CanonContext<'_> {
             shape: lin.shape.clone(),
         }
     }
+}
 
-    pub(super) fn canonicalize_matmul(&mut self, a: &Expr, b: &Expr) -> CanonExpr {
+impl Canonicalize for atoms::MatMul {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let [a, b] = &self.0;
         let a_is_const = a.curvature().is_constant();
         let b_is_const = b.curvature().is_constant();
         let result_shape = a.shape().matmul(&b.shape()).unwrap_or_else(|| {
@@ -146,27 +165,27 @@ impl CanonContext<'_> {
 
         if a_is_const && !b_is_const {
             // A is constant expression, B has variables: A B is affine in B
-            let ca = self.canonicalize_expr(a, false).as_linear().clone();
-            let cb = self.canonicalize_expr(b, false).as_linear().clone();
+            let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
+            let cb = ctx.canonicalize_expr(b, false).as_linear().clone();
             let left = if a.shape().is_vector() {
                 ca.constant.transpose()
             } else {
                 ca.constant
             };
             let a_arr = Array::Dense(left);
-            return CanonExpr::Linear(self.matmul_const_lin(&a_arr, &cb, result_shape));
+            return CanonExpr::Linear(ctx.matmul_const_lin(&a_arr, &cb, result_shape));
         }
         if b_is_const && !a_is_const {
             // B is constant expression, A has variables: A B is affine in A
-            let ca = self.canonicalize_expr(a, false).as_linear().clone();
-            let cb = self.canonicalize_expr(b, false).as_linear().clone();
+            let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
+            let cb = ctx.canonicalize_expr(b, false).as_linear().clone();
             let b_arr = Array::Dense(cb.constant);
-            return CanonExpr::Linear(self.lin_matmul_const(&ca, &b_arr, result_shape));
+            return CanonExpr::Linear(ctx.lin_matmul_const(&ca, &b_arr, result_shape));
         }
         if a_is_const && b_is_const {
             // Both constant - evaluate and return constant
-            let ca = self.canonicalize_expr(a, false).as_linear().clone();
-            let cb = self.canonicalize_expr(b, false).as_linear().clone();
+            let ca = ctx.canonicalize_expr(a, false).as_linear().clone();
+            let cb = ctx.canonicalize_expr(b, false).as_linear().clone();
             let left = if a.shape().is_vector() {
                 ca.constant.transpose()
             } else {
@@ -184,7 +203,9 @@ impl CanonContext<'_> {
         }
         panic!("cannot canonicalize matrix product of two non-constant expressions")
     }
+}
 
+impl CanonContext<'_> {
     fn matmul_const_lin(&self, a: &Array, b: &LinExpr, shape: Shape) -> LinExpr {
         // For matrix expression A E where E has shape (m, n):
         // vec(A E) = kron(I_n, A) vec(E), where kron is the Kronecker product.
@@ -291,15 +312,19 @@ impl CanonContext<'_> {
             shape,
         }
     }
+}
 
-    pub(super) fn canonicalize_sum(&mut self, a: &Expr, axis: Option<usize>) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false);
-        match axis {
-            Some(axis) => self.canonicalize_sum_axis_lin(ca.as_linear(), axis),
-            None => self.canonicalize_sum_lin(ca.as_linear()),
+impl Canonicalize for atoms::Sum {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let ca = ctx.canonicalize_expr(&self.0, false);
+        match self.1 {
+            Some(axis) => ctx.canonicalize_sum_axis_lin(ca.as_linear(), axis),
+            None => ctx.canonicalize_sum_lin(ca.as_linear()),
         }
     }
+}
 
+impl CanonContext<'_> {
     fn canonicalize_sum_axis_lin(&mut self, x: &LinExpr, axis: usize) -> CanonExpr {
         if x.shape.ndim() <= 1 {
             assert_eq!(axis, 0, "axis {} out of bounds for shape {}", axis, x.shape);
@@ -345,8 +370,22 @@ impl CanonContext<'_> {
         })
     }
 
-    pub(super) fn canonicalize_trace(&mut self, a: &Expr) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false).as_linear().clone();
+    pub(super) fn canonicalize_sum_lin(&mut self, x: &LinExpr) -> CanonExpr {
+        // Each column multiplies one variable entry. Sum its stored values
+        // directly so reducing a length-n variable never needs a dense n x n identity.
+        let mut result = LinExpr::scalar(x.constant.sum());
+        for (&var_id, coeff) in &x.coeffs {
+            let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
+            let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
+            result.coeffs.insert(var_id, dense_to_csc(&row));
+        }
+        CanonExpr::Linear(result)
+    }
+}
+
+impl Canonicalize for atoms::Trace {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let ca = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
         // Trace: sum of diagonal elements
         let n = ca.shape.rows().min(ca.shape.cols());
         let nrows = ca.shape.rows();
@@ -381,24 +420,14 @@ impl CanonContext<'_> {
             shape: Shape::scalar(),
         })
     }
+}
 
-    pub(super) fn canonicalize_sum_lin(&mut self, x: &LinExpr) -> CanonExpr {
-        // Each column multiplies one variable entry. Sum its stored values
-        // directly so reducing a length-n variable never needs a dense n x n identity.
-        let mut result = LinExpr::scalar(x.constant.sum());
-        for (&var_id, coeff) in &x.coeffs {
-            let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
-            let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
-            result.coeffs.insert(var_id, dense_to_csc(&row));
-        }
-        CanonExpr::Linear(result)
-    }
-
-    pub(super) fn canonicalize_cumsum(&mut self, x: &Expr, axis: Option<usize>) -> CanonExpr {
-        let axis = axis.unwrap_or(0);
+impl Canonicalize for atoms::Cumsum {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, _: bool) -> CanonExpr {
+        let axis = self.1.unwrap_or(0);
         assert!(axis <= 1, "cumsum axis must be 0 or 1");
 
-        let mut cx = self.canonicalize_expr(x, false).as_linear().clone();
+        let mut cx = ctx.canonicalize_expr(&self.0, false).as_linear().clone();
         if cx.is_constant() {
             if axis == 0 {
                 for j in 0..cx.constant.ncols() {
@@ -418,7 +447,7 @@ impl CanonContext<'_> {
         }
         let rows = cx.shape.rows();
         let cols = cx.shape.cols();
-        let (_, y) = self.new_aux_var(cx.shape.clone());
+        let (_, y) = ctx.new_aux_var(cx.shape.clone());
 
         // Enforce y[i] - y[previous] = x[i], resetting at each axis boundary.
         for col in 0..cols {
@@ -429,14 +458,14 @@ impl CanonContext<'_> {
                     1 if col > 0 => Some(i - rows),
                     _ => None,
                 };
-                let yi = self.extract_element(&y, i);
-                let xi = self.extract_element(&cx, i);
+                let yi = ctx.extract_element(&y, i);
+                let xi = ctx.extract_element(&cx, i);
                 let mut diff = yi.add(&xi.scale(-1.0));
                 if let Some(previous) = previous {
-                    let yi_prev = self.extract_element(&y, previous);
+                    let yi_prev = ctx.extract_element(&y, previous);
                     diff = diff.add(&yi_prev.scale(-1.0));
                 }
-                self.constraints.push(ConeConstraint::Zero { a: diff });
+                ctx.constraints.push(ConeConstraint::Zero { a: diff });
             }
         }
 

@@ -24,7 +24,6 @@ use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
 mod affine;
 mod nonlinear;
 mod quadratic;
-mod reductions;
 mod stacking;
 mod structural;
 
