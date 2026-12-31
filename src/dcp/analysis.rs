@@ -83,7 +83,7 @@ impl Analysis {
         #[cfg(test)]
         self.curvature_visits.push(expr.id());
         // Indexing may discard overflowing entries before compilation.
-        if expr.is_constant() || self.constants.evaluate_for_canonicalization(expr).is_some() {
+        if expr.is_constant() || self.constants.folds_for_curvature(expr) {
             return Request::Known(Curvature::Constant);
         }
         CurvatureRule::of(expr)
@@ -180,6 +180,24 @@ impl Analysis {
 mod tests {
     use super::*;
     use crate::prelude::*;
+
+    #[test]
+    fn retained_soc_constraints_cache_curvature_without_array_values() {
+        let t = variable(());
+        let constraints: Vec<_> = (1..=16)
+            .map(|i| Constraint::soc(t.clone(), promote(&constant(i), 128)))
+            .collect();
+        let problem = Problem::minimize(t).subject_to(constraints.clone());
+        let mut analysis = Analysis::default();
+        for (original, constraint) in constraints.iter().zip(problem.constraints()) {
+            let bound = original.expressions()[1].id();
+            assert!(original.is_dcp_with(&mut analysis));
+            assert!(constraint.is_dcp_with(&mut analysis));
+            assert_eq!(analysis.curvature_count(bound), 1);
+            assert_eq!(analysis.fold_count(bound), 1);
+        }
+        assert!(!analysis.constants.has_cached_arrays());
+    }
 
     #[test]
     fn deep_negations_and_nested_norms_on_a_small_stack() {
