@@ -77,18 +77,18 @@ impl Atom for NegPart {
     }
 }
 
-// One nonnegative argument suffices for a nonnegative maximum. All
-// arguments must be nonpositive to prove the other direction.
 fn maximum_sign(a: Sign, b: Sign) -> Sign {
-    match (
+    Sign::from_predicates(
         a.is_nonneg() || b.is_nonneg(),
         a.is_nonpos() && b.is_nonpos(),
-    ) {
-        (true, true) => Sign::Zero,
-        (true, false) => Sign::Nonnegative,
-        (false, true) => Sign::Nonpositive,
-        (false, false) => Sign::Unknown,
-    }
+    )
+}
+
+fn minimum_sign(a: Sign, b: Sign) -> Sign {
+    Sign::from_predicates(
+        a.is_nonneg() && b.is_nonneg(),
+        a.is_nonpos() || b.is_nonpos(),
+    )
 }
 
 pub(crate) struct Maximum(pub(crate) Vec<Expr>);
@@ -154,7 +154,7 @@ impl Atom for Minimum {
     fn sign(&self) -> Request<Sign, SignRule> {
         Request::Operands(SignRule::Reduce {
             result: Sign::Nonnegative,
-            combine: |a, b| maximum_sign(a.negate(), b.negate()).negate(),
+            combine: minimum_sign,
             decisive: Sign::Nonpositive,
         })
     }
