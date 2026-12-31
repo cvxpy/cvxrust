@@ -25,6 +25,8 @@ make clean    # Remove build artifacts
 ## Development
 
 - Keep changes focused, follow nearby code, and preserve unrelated user changes.
+- When a module under `src/` spans multiple files, use `<name>/mod.rs` as its
+  root and place child modules in the same directory.
 - When changing atoms, keep shape, sign, curvature, numerical evaluation, and
   canonicalization consistent. Update public exports, tests, and documentation.
 - Preserve column-major matrix ordering and Clarabel's `A x + s = b` convention.
