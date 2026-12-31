@@ -202,7 +202,25 @@ mod tests {
             assert_eq!(analysis.curvature_count(bound), 1);
             assert_eq!(analysis.fold_count(bound), 1);
         }
-        assert!(!analysis.constants.has_cached_arrays());
+        assert_eq!(analysis.constants.cached_array_count(), 0);
+    }
+
+    #[test]
+    fn cloned_soc_constraints_retain_only_the_shared_array() {
+        let t = variable(());
+        let shared = promote(&constant(1.0), 128);
+        let constraints = [
+            Constraint::soc(t.clone(), -&shared),
+            Constraint::soc(t, &shared + constant(2.0)),
+        ];
+        let mut analysis = Analysis::default();
+        for constraint in &constraints {
+            assert!(constraint.clone().is_dcp_with(&mut analysis));
+            assert!(constraint.is_dcp_with(&mut analysis));
+            assert_eq!(analysis.fold_count(constraint.expressions()[1].id()), 1);
+            assert_eq!(analysis.constants.cached_array_count(), 1);
+        }
+        assert_eq!(analysis.fold_count(shared.id()), 1);
     }
 
     #[test]
