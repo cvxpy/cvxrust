@@ -130,6 +130,10 @@ impl Atom for MatrixNorm {
         "induced_norm"
     }
 
+    fn debug_fields(&self, node: &mut std::fmt::DebugStruct<'_, '_>) {
+        node.field("order", &self.1);
+    }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Scalar
     }

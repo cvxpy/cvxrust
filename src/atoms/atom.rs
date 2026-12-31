@@ -21,6 +21,10 @@ pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
     fn args(&self) -> &[Expr];
 
     fn name(&self) -> &'static str;
+
+    /// Append local parameters only. Expr formats operands by ID.
+    fn debug_fields(&self, _node: &mut std::fmt::DebugStruct<'_, '_>) {}
+
     fn shape(&self) -> ShapeRule<'_>;
     fn sign(&self) -> Request<Sign, SignRule>;
 

@@ -24,6 +24,10 @@ impl Atom for Index {
         "index"
     }
 
+    fn debug_fields(&self, node: &mut std::fmt::DebugStruct<'_, '_>) {
+        node.field("spec", &self.1);
+    }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Index(&self.0, &self.1)
     }
@@ -66,6 +70,10 @@ impl Atom for Reshape {
 
     fn name(&self) -> &'static str {
         "reshape"
+    }
+
+    fn debug_fields(&self, node: &mut std::fmt::DebugStruct<'_, '_>) {
+        node.field("shape", &self.1);
     }
 
     fn shape(&self) -> ShapeRule<'_> {

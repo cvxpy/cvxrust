@@ -23,6 +23,10 @@ impl Atom for Power {
         "power"
     }
 
+    fn debug_fields(&self, node: &mut std::fmt::DebugStruct<'_, '_>) {
+        node.field("exponent", &self.1);
+    }
+
     fn shape(&self) -> ShapeRule<'_> {
         ShapeRule::Same(&self.0)
     }
