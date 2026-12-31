@@ -81,13 +81,17 @@ impl ConstantEvaluator {
     }
 
     #[cfg(test)]
-    pub(crate) fn has_cached_arrays(&self) -> bool {
-        self.shared.values().flatten().any(|value| {
-            matches!(
-                value,
-                ConstantEvaluation::Value(Array::Dense(_) | Array::Sparse(_))
-            )
-        })
+    pub(crate) fn cached_array_count(&self) -> usize {
+        self.shared
+            .values()
+            .flatten()
+            .filter(|value| {
+                matches!(
+                    value,
+                    ConstantEvaluation::Value(Array::Dense(_) | Array::Sparse(_))
+                )
+            })
+            .count()
     }
 }
 
