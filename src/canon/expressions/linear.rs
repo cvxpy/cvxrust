@@ -94,6 +94,14 @@ impl LinExpr {
             .all(|coefficient| coefficient.values().iter().all(|&value| value == 0.0))
     }
 
+    pub(crate) fn is_finite(&self) -> bool {
+        self.constant.iter().all(|v| v.is_finite())
+            && self
+                .coeffs
+                .values()
+                .all(|c| c.values().iter().all(|v| v.is_finite()))
+    }
+
     /// Get the output size (flattened).
     pub fn size(&self) -> usize {
         self.shape.size()

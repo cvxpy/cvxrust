@@ -111,20 +111,32 @@ impl Canonicalize for atoms::QuadOverLin {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let cx = args.linear().flatten();
         let cy = args.linear();
-        if cy.is_constant() {
-            let denominator = cy.constant[(0, 0)];
-            // Even a negative value within solver tolerance is outside the domain.
-            if denominator < 0.0 {
-                return ctx.canonicalize_folded(ConstantEvaluation::InvalidDomain, Shape::scalar());
-            }
-            if denominator == 0.0 {
-                // The cone reduces to x = 0. Avoid an unbounded epigraph variable
-                // that can mask infeasibility when x cannot vanish.
-                ctx.constraints.push(ConeConstraint::Zero { a: cx });
-                return CanonExpr::Linear(LinExpr::scalar(0.0));
-            }
+        let fixed_y = cy.is_constant();
+        let nonpositive = if fixed_y {
+            cy.constant[(0, 0)] <= 0.0
+        } else {
+            self.0[1].is_nonpos()
+        };
+        // Keep nonfinite data in the cone for validation before solving.
+        if !nonpositive || !cx.is_finite() || !cy.is_finite() {
+            return ctx.squared_norm_epigraph(&cx, &cy);
         }
-        ctx.squared_norm_epigraph(&cx, &cy)
+
+        // For y <= 0 the only point in the domain is x = 0, y = 0.
+        // Test fixed values exactly, even below the solver tolerance.
+        let fixed_x = cx.is_constant();
+        if (fixed_y && cy.constant[(0, 0)] < 0.0)
+            || (fixed_x && cx.constant.iter().any(|&v| v != 0.0))
+        {
+            return ctx.canonicalize_folded(ConstantEvaluation::InvalidDomain, Shape::scalar());
+        }
+        if !fixed_x {
+            ctx.constraints.push(ConeConstraint::Zero { a: cx });
+        }
+        if !fixed_y {
+            ctx.constraints.push(ConeConstraint::Nonnegative { a: cy });
+        }
+        CanonExpr::Linear(LinExpr::scalar(0.0))
     }
 }
 

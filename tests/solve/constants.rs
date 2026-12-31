@@ -170,6 +170,56 @@ fn negative_denominators_exclude_even_a_zero_numerator() {
 }
 
 #[test]
+fn quadratic_ratios_check_nonzero_constants_exactly_at_zero() {
+    let z = variable(());
+    let tiny = constant(vec![0.0, 1e-20]);
+    for y in [constant(0.0), &z - &z, 0.0 * &z, -norm2(&z)] {
+        let ratio = quad_over_lin(&tiny, &y);
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(0.0 * &ratio));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
+}
+
+#[test]
+fn quadratic_ratios_enforce_both_arguments_at_a_nonpositive_denominator() {
+    let x = variable(());
+    let y = VariableBuilder::new(()).nonpos().build();
+    let nonpositive = -norm2(&x);
+    assert_infeasible(Problem::minimize(quad_over_lin(
+        &constant(1.0),
+        &nonpositive,
+    )));
+    let small = quad_over_lin(&constant(1e-5), &nonpositive);
+    assert_infeasible(Problem::minimize(constant(1.0)).subject_to([small.le(1.0)]));
+    let ratio = quad_over_lin(&exp(&x), &y);
+    assert_infeasible(Problem::minimize(ratio).subject_to([x.ge(0.0)]));
+    let zero = quad_over_lin(&constant(0.0), &y);
+    assert_infeasible(Problem::minimize(zero).subject_to([y.le(-1.0)]));
+}
+
+#[test]
+fn quadratic_ratios_preserve_nonfinite_data_checks() {
+    let x = variable(());
+    let rows = isize::MAX as usize / size_of::<f64>();
+    let sparse =
+        CscMatrix::try_from_csc_data(rows, 2, vec![0, 1, 1], vec![0], vec![f64::NAN]).unwrap();
+    for ratio in [
+        quad_over_lin(&x, &constant(f64::NEG_INFINITY)),
+        quad_over_lin(&x, &(-sum_squares(&constant(f64::MAX)))),
+        quad_over_lin(&(f64::INFINITY * &x), &constant(-1.0)),
+        quad_over_lin(&constant(f64::INFINITY), &constant(-1.0)),
+        quad_over_lin(&constant(sparse), &constant(0.0)),
+    ] {
+        let problem = Problem::minimize(ratio);
+        assert!(matches!(
+            problem.compile(),
+            Err(CvxError::InvalidProblem(_))
+        ));
+    }
+}
+
+#[test]
 fn quadratic_ratios_preserve_iteration_limits() -> Result<()> {
     let x = variable(());
     // At an iteration limit the returned point can be outside the ratio's domain.
