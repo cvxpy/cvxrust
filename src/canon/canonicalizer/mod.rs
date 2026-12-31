@@ -201,9 +201,9 @@ impl CanonArgs<'_> {
 
 /// Each atom reduces its completed operands without descending into them.
 pub(crate) trait Canonicalize {
-    /// Identify an exact additive inverse before relying on rounded data.
-    fn negates(&self, _id: ExprId) -> bool {
-        false
+    /// Negation preserves the magnitude of its operand exactly.
+    fn negated_input(&self) -> Option<&Expr> {
+        None
     }
 
     /// Can summing these constant operands leave a rounding residual?

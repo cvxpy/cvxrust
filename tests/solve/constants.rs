@@ -170,6 +170,29 @@ fn negative_denominators_exclude_even_a_zero_numerator() {
 }
 
 #[test]
+fn quadratic_ratios_preserve_signs_of_literal_differences() {
+    let x = variable(());
+    let e = exp(&x);
+    let one = constant(1.0);
+    let zero = constant(0.0);
+    let shared = exp(&one);
+    let sparse =
+        CscMatrix::try_from_csc_data(3, 1, vec![0, 2], vec![0, 2], vec![2.0, -1.0]).unwrap();
+    for ratio in [
+        quad_over_lin(&(&e + (&one - &one)), &zero),
+        quad_over_lin(&(&e + (&shared - &shared)), &zero),
+        quad_over_lin(&((constant(2.0) - &one) * &e), &zero),
+        quad_over_lin(&(sum(&constant(vec![2.0, -1.0])) * &e), &zero),
+        quad_over_lin(&(sum(&constant(sparse)) * &e), &zero),
+        quad_over_lin(&zero, &((constant(-2.0) + &one) * &e)),
+        quad_over_lin(&x, &(constant(1e-20) - constant(2e-20))),
+    ] {
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(one.clone()).subject_to([ratio.le(1.0)]));
+    }
+}
+
+#[test]
 fn quadratic_ratios_check_nonzero_constants_exactly_at_zero() {
     let z = variable(());
     let scaled = 2.0 * &z;
@@ -305,8 +328,10 @@ fn quadratic_ratios_check_cancelled_variable_offsets() -> Result<()> {
         constant(1e-20) + &zero + &zero,
         constant(-2.0) * constant(1e-20),
         index(&constant(vec![-1.0, 1e-20]), 1),
+        constant(2e-20) - constant(1e-20),
         exp(&constant(-50.0)),
         exp(&(constant(-50.0) + &zero)),
+        exp(&(constant(-51.0) + constant(1.0))),
     ] {
         let nonzero = &x + offset - &x;
         assert_infeasible(Problem::minimize(quad_over_lin(&nonzero, &zero)));

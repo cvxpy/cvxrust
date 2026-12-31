@@ -10,11 +10,36 @@ use nalgebra::DMatrix;
 use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
 use crate::canon::LinExpr;
-use crate::expr::{Array, ExprId, ExprKind, Shape};
+use crate::expr::{Array, Expr, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
+
+fn negated_input(expr: &Expr) -> Option<&Expr> {
+    match expr.kind() {
+        ExprKind::Atom(op) => op.negated_input(),
+        _ => None,
+    }
+}
+
+impl atoms::Add {
+    fn has_opposite_inputs(&self) -> bool {
+        let [a, b] = &self.0;
+        negated_input(b).is_some_and(|x| x.id() == a.id())
+            || negated_input(a).is_some_and(|x| x.id() == b.id())
+    }
+}
 
 impl Canonicalize for atoms::Add {
     fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        // One addition of signed literals preserves the sign. A previously
+        // rounded operand can instead leave a spurious nonzero residual.
+        if self.has_opposite_inputs()
+            || self
+                .0
+                .iter()
+                .all(|x| negated_input(x).unwrap_or(x).is_constant())
+        {
+            return false;
+        }
         matches!(values, [a, b] if (!a.is_nonneg() && !b.is_nonpos())
             || (!a.is_nonpos() && !b.is_nonneg()))
     }
@@ -28,12 +53,9 @@ impl Canonicalize for atoms::Add {
         // A shared expression minus itself is zero even if its two
         // occurrences introduced distinct auxiliaries. Keep both domains
         // and leave nonfinite data visible for validation.
-        let [a, b] = &self.0;
-        let opposites = matches!(b.kind(), ExprKind::Atom(op) if op.negates(a.id()))
-            || matches!(a.kind(), ExprKind::Atom(op) if op.negates(b.id()));
         match (&left, &right) {
             (CanonExpr::Linear(x), CanonExpr::Linear(y))
-                if opposites && x.is_finite() && y.is_finite() =>
+                if self.has_opposite_inputs() && x.is_finite() && y.is_finite() =>
             {
                 CanonExpr::Linear(LinExpr::zeros(x.shape.clone()))
             }
@@ -43,8 +65,8 @@ impl Canonicalize for atoms::Add {
 }
 
 impl Canonicalize for atoms::Neg {
-    fn negates(&self, id: ExprId) -> bool {
-        self.0.id() == id
+    fn negated_input(&self) -> Option<&Expr> {
+        Some(&self.0)
     }
 
     fn input_mode(&self, _: usize) -> InputMode {
@@ -161,9 +183,24 @@ impl Canonicalize for atoms::MatMul {
     }
 }
 
+// At most two literal terms require just one addition. Implicit sparse
+// zeros do not contribute, even when the dense shape is too large to store.
+fn folded_sum_may_cancel(input: &Expr, values: &[Array]) -> bool {
+    if let Some(literal) = input.constant_value() {
+        let terms = match literal {
+            Array::Sparse(matrix) => matrix.nnz(),
+            _ => literal.size(),
+        };
+        if terms <= 2 {
+            return false;
+        }
+    }
+    values.iter().any(Array::has_mixed_signs)
+}
+
 impl Canonicalize for atoms::Sum {
     fn fold_may_cancel(&self, values: &[Array]) -> bool {
-        values.iter().any(Array::has_mixed_signs)
+        folded_sum_may_cancel(&self.0, values)
     }
 
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -177,7 +214,7 @@ impl Canonicalize for atoms::Sum {
 
 impl Canonicalize for atoms::Trace {
     fn fold_may_cancel(&self, values: &[Array]) -> bool {
-        values.iter().any(Array::has_mixed_signs)
+        folded_sum_may_cancel(&self.0, values)
     }
 
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -222,7 +259,7 @@ impl Canonicalize for atoms::Trace {
 
 impl Canonicalize for atoms::Cumsum {
     fn fold_may_cancel(&self, values: &[Array]) -> bool {
-        values.iter().any(Array::has_mixed_signs)
+        folded_sum_may_cancel(&self.0, values)
     }
 
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
