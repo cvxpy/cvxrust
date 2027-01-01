@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Elementwise exponential, logarithm, and entropy.
 
-use super::{Atom, ElementwiseDomain, ShapeRule};
+use super::{Atom, ShapeRule};
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::numeric::eval_elementwise;
 use crate::expr::eval::{Operand, Values};
@@ -45,10 +45,6 @@ impl Atom for Exp {
 
 pub(crate) struct Log(pub(crate) Expr);
 
-impl Log {
-    pub(crate) const DOMAIN: ElementwiseDomain = ElementwiseDomain::Positive;
-}
-
 impl Atom for Log {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
@@ -75,7 +71,7 @@ impl Atom for Log {
     }
 
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
-        Some(Self::DOMAIN.contains_all(&values[0]))
+        Some(crate::expr::eval::all_entries(&values[0], in_log_domain))
     }
 
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
@@ -84,10 +80,6 @@ impl Atom for Log {
 }
 
 pub(crate) struct Entropy(pub(crate) Expr);
-
-impl Entropy {
-    pub(crate) const DOMAIN: ElementwiseDomain = ElementwiseDomain::Nonnegative;
-}
 
 impl Atom for Entropy {
     fn args(&self) -> &[Expr] {
@@ -115,7 +107,10 @@ impl Atom for Entropy {
     }
 
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
-        Some(Self::DOMAIN.contains_all(&values[0]))
+        Some(crate::expr::eval::all_entries(
+            &values[0],
+            in_entropy_domain,
+        ))
     }
 
     fn requires_affine(&self, _: usize) -> bool {
@@ -155,6 +150,14 @@ pub fn log(x: &Expr) -> Expr {
 /// [`Expr::value`] returns negative infinity for negative entries.
 pub fn entropy(x: &Expr) -> Expr {
     Expr::atom(Entropy(x.clone()))
+}
+
+fn in_log_domain(x: f64) -> bool {
+    x > 0.0
+}
+
+fn in_entropy_domain(x: f64) -> bool {
+    x >= 0.0
 }
 
 fn eval_exp(x: Array) -> Array {

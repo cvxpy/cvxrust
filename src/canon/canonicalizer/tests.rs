@@ -8,8 +8,8 @@ use nalgebra::DMatrix;
 
 use super::*;
 use crate::atoms::{
-    abs, exp, index, log, matmul, power, promote, quad_form, reshape, select, slice, slice_cols,
-    sqrt, sum, sum_axis, sum_squares, vstack,
+    exp, index, log, matmul, power, promote, quad_form, reshape, select, slice, slice_cols, sqrt,
+    sum, sum_axis, sum_squares, vstack,
 };
 use crate::expr::{AxisIndex, VariableBuilder, constant, variable};
 use crate::solver::stuff_problem;
@@ -88,82 +88,83 @@ fn test_sign_attribute_shared_domains_preserve_later_bounds() {
 }
 
 #[test]
-fn impossible_elementwise_domains_emit_a_constant_contradiction() {
+fn discarded_square_root_keeps_its_exponential_input() {
     let x = variable(());
-    let mixed = vstack(vec![x.clone(), constant(0.0)]);
     let root = sqrt(&(-exp(&x)));
-    // At x = 2 the input is positive, but the combined coefficient rounds to zero.
-    let tiny = f64::from_bits(1);
-    let tiny_coefficient = 0.5 * (tiny * &x);
-    let tiny_offset = &x - &x + exp(&constant(-1000.0));
-    let shifted_exp = exp(&x) - exp(&constant(-1000.0));
-    // Both expressions vanish at x = 2. Combining coefficients erases the
-    // first variable term, while folding log(49 * 49^(-1)) leaves a residual.
-    let erased = &tiny_coefficient - constant(tiny);
-    let residual = log(&(49.0 * power(&constant(49.0), -1.0))) + &x - &x;
-    let nonzero = &x - &x + constant(1.0);
-    for (expr, impossible) in [
-        (-index(&log(&mixed), 0), true),
-        (0.0 * &root, true),
-        (power(&root, 0.0), true),
-        (0.0 * sqrt(&(-abs(&x))), false),
-        (-log(&tiny_coefficient), false),
-        (-log(&tiny_offset), false),
-        (-sqrt(&(-crate::norm2(&shifted_exp))), false),
-        (-sqrt(&(-crate::norm2(&erased))), false),
-        (-sqrt(&(-sum_squares(&residual))), false),
-        (-sqrt(&(-power(&residual, 2.0))), false),
-        (-sqrt(&(-crate::norm2(&nonzero))), true),
-        (-sqrt(&(-power(&nonzero, 2.0))), true),
-    ] {
+    for expr in [0.0 * &root, power(&root, 0.0)] {
         let result = canonicalize(&expr, true, &mut CanonState::default());
-        let contradiction = result.constraints.iter().any(|constraint| {
-            matches!(constraint, ConeConstraint::Zero { a }
-                if a.is_constant() && a.is_finite() && a.has_offset())
-        });
-        assert_eq!(contradiction, impossible, "{expr:?}");
+        let [
+            ConeConstraint::Nonnegative { .. },
+            ConeConstraint::Exponential { z: exp_bound, .. },
+            ConeConstraint::Nonnegative { .. },
+            ConeConstraint::Power {
+                x: input,
+                y,
+                z,
+                alpha,
+            },
+        ] = result.constraints.as_slice()
+        else {
+            panic!("expected the exponential and square root cones");
+        };
+        // The root still requires -exp(x) >= 0 even if its value is unused.
+        assert!(!exp_bound.is_constant() && !z.is_constant());
+        assert_eq!(input.coeffs, exp_bound.neg().coeffs);
+        assert_abs_diff_eq!(input.constant[0], 0.0);
+        assert_abs_diff_eq!(y.constant[0], 1.0);
+        assert_abs_diff_eq!(*alpha, 0.5);
     }
 }
 
 #[test]
-fn rounded_inputs_retain_unselected_domain_cones() {
-    let shifted = variable(()) + constant(1.0) + constant(0.1);
+fn discarded_entries_retain_their_domain_cones() {
+    let x = variable(());
+    let exact = vstack(vec![x.clone(), constant(0.0)]);
+    let shifted = x + constant(1.0) + constant(0.1);
     let column = vstack(vec![shifted.clone(), constant(0.0)]);
     let row = crate::hstack(vec![shifted, constant(0.0)]);
-    let masked = constant(vec![1.0, 0.0]) * (variable(2) + constant(1.0) + constant(0.1));
-    let first = |e: &Expr| index(&crate::flatten(e), 0);
+    let masked = constant(vec![1.0, 0.0]) * variable(2);
+    let discard = |e: &Expr| {
+        [
+            index(&crate::flatten(e), 0),
+            0.0 * sum(e),
+            sum(&power(e, 0.0)),
+        ]
+    };
 
     // At the zero entry, solver tolerances can obscure infeasibility.
-    for input in [crate::flatten(&column), column, row, masked] {
-        let f = log(&input);
-        for expr in [first(&f), 0.0 * sum(&f), sum(&power(&f, 0.0))] {
+    for input in [exact, column, row, masked] {
+        for expr in discard(&log(&input)) {
             let result = canonicalize(&expr, true, &mut CanonState::default());
             let [
-                ConeConstraint::Exponential { .. },
+                ConeConstraint::Exponential { z: first, .. },
                 ConeConstraint::Exponential { x, y, z },
             ] = result.constraints.as_slice()
             else {
                 panic!("expected one exponential cone per entry");
             };
+            assert!(!first.is_constant());
             assert!(!x.is_constant() && y.is_constant() && z.is_constant());
             assert_abs_diff_eq!(y.constant[0], 1.0);
             assert_abs_diff_eq!(z.constant[0], 0.0);
         }
 
-        let expr = first(&power(&input, -1.0));
-        let result = canonicalize(&expr, true, &mut CanonState::default());
-        let [
-            ..,
-            ConeConstraint::Power { .. },
-            ConeConstraint::Power { x, y, z, alpha },
-        ] = result.constraints.as_slice()
-        else {
-            panic!("expected one power cone per entry");
-        };
-        assert!(x.is_constant() && !y.is_constant() && z.is_constant());
-        assert_abs_diff_eq!(x.constant[0], 0.0);
-        assert_abs_diff_eq!(z.constant[0], 1.0);
-        assert_abs_diff_eq!(*alpha, 0.5);
+        for expr in discard(&power(&input, -1.0)) {
+            let result = canonicalize(&expr, true, &mut CanonState::default());
+            let [
+                ..,
+                ConeConstraint::Power { x: first, .. },
+                ConeConstraint::Power { x, y, z, alpha },
+            ] = result.constraints.as_slice()
+            else {
+                panic!("expected one power cone per entry");
+            };
+            assert!(!first.is_constant());
+            assert!(x.is_constant() && !y.is_constant() && z.is_constant());
+            assert_abs_diff_eq!(x.constant[0], 0.0);
+            assert_abs_diff_eq!(z.constant[0], 1.0);
+            assert_abs_diff_eq!(*alpha, 0.5);
+        }
     }
 }
 

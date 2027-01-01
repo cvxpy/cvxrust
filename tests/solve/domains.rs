@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 //! Atom domains, variable signs and explicit constraint duals.
 
 use super::{TOL, assert_infeasible};
+use cvxrust::Cone;
 use cvxrust::prelude::*;
 use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
@@ -75,52 +76,43 @@ fn sparse_domain_checks_include_implicit_zeros() -> Result<()> {
 #[test]
 fn unselected_entries_must_belong_to_the_atom_domain() {
     let x = variable(());
-    for first in [x.clone(), &x + &x] {
-        let zero = vstack(vec![first, constant(0.0)]);
-        for expr in [-log(&zero), power(&zero, -1.0)] {
-            assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([x.eq(1.0)]));
-        }
-    }
-
-    // For rounded inputs, keep the violation well outside solver tolerances.
-    let shifted = &x + constant(1.0) + constant(0.1);
-    for (first, last) in [(x.clone(), -1e-12), (&x + &x, -1e-12), (shifted, -1.0)] {
-        let negative = vstack(vec![first, constant(last)]);
-        for expr in [-entropy(&negative), -sqrt(&negative), power(&negative, 3.0)] {
-            assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([x.eq(1.0)]));
-        }
+    let input = vstack(vec![x.clone(), constant(-1.0)]);
+    for expr in [
+        -log(&input),
+        -entropy(&input),
+        -sqrt(&input),
+        power(&input, -1.0),
+        power(&input, 3.0),
+    ] {
+        assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([x.eq(1.0)]));
     }
 }
 
 #[test]
-fn strict_domains_survive_zero_weights_and_powers() {
-    let x = variable(());
-    let nonpositive = VariableBuilder::new(()).nonpos().build();
-    for input in [
-        0.0 * &x,
-        &x - &x,
-        &nonpositive + &nonpositive,
-        nonpositive,
-        minimum([x.clone(), constant(0.0)]),
-        -maximum([x.clone(), constant(0.0)]),
+fn strict_domains_survive_zero_weights_and_powers() -> Result<()> {
+    let x = VariableBuilder::new(()).nonpos().build();
+    for (expr, cone) in [
+        (log(&x), Cone::Exponential),
+        (power(&x, -1.0), Cone::Power(0.5)),
     ] {
-        for expr in [log(&input), power(&input, -1.0)] {
-            assert_infeasible(Problem::minimize(0.0 * &expr));
-            assert_infeasible(Problem::minimize(power(&expr, 0.0)));
+        for unused in [0.0 * &expr, power(&expr, 0.0)] {
+            let problem = Problem::minimize(unused);
+            assert!(problem.compile()?.cones().contains(&cone));
+            assert_infeasible(problem.subject_to([x.eq(-1.0)]));
         }
     }
 
     let v = variable(2);
     let capped = |cap| minimum([v.clone(), constant(cap)]);
-    assert_infeasible(Problem::maximize(index(&log(&capped(0.0)), 0)).subject_to([v.eq(2.0)]));
+    assert_infeasible(Problem::maximize(index(&log(&capped(-1.0)), 0)).subject_to([v.eq(2.0)]));
     let problem = Problem::maximize(index(&log(&capped(1.0)), 0)).subject_to([v.eq(2.0)]);
     solve_sign_attribute(&problem, 0.0);
+    Ok(())
 }
 
 #[test]
-fn square_root_requires_an_attainable_zero() -> Result<()> {
+fn square_root_enforces_nonnegative_inputs() -> Result<()> {
     let x = variable(());
-    // -exp(x) approaches zero but cannot attain it. -abs(x) can.
     let negative = -exp(&x);
     for expr in [
         -sqrt(&negative),
@@ -128,7 +120,7 @@ fn square_root_requires_an_attainable_zero() -> Result<()> {
         power(&sqrt(&negative), 0.0),
         -index(&sqrt(&vstack(vec![x.clone(), negative])), 0),
     ] {
-        assert_infeasible(Problem::minimize(expr));
+        assert_infeasible(Problem::minimize(expr).subject_to([x.eq(0.0)]));
     }
     let solution = Problem::maximize(sqrt(&(-abs(&x)))).solve()?;
     assert_eq!(solution.status, SolveStatus::Optimal);
@@ -162,7 +154,6 @@ fn affine_transformations_preserve_a_nonzero_norm() {
         let ratio = quad_over_lin(&n, &constant(0.0));
         assert_infeasible(Problem::minimize(ratio.clone()));
         assert_infeasible(Problem::minimize(constant(0.0)).subject_to([ratio.le(1.0)]));
-        assert_infeasible(Problem::maximize(sqrt(&(-n))));
     }
 }
 

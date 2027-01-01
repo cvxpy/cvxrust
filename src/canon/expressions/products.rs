@@ -63,7 +63,7 @@ impl LinExpr {
             coeffs,
             constant: c_shaped.component_mul(&self.constant),
             shape: self.shape.clone(),
-            may_cancel: self.may_cancel || factor.may_cancel || self.product_may_underflow(factor),
+            may_cancel: self.may_cancel || factor.may_cancel,
             rounded_coeffs: true,
             rounded_offset: true,
         }

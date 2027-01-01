@@ -144,7 +144,6 @@ pub struct CanonState {
     nonneg: HashSet<ExprId>,
     nonpos: HashSet<ExprId>,
     shared: HashMap<ExprId, SharedResult>,
-    pub(crate) invalid_domain: bool,
 }
 
 /// Reuse the result without emitting its cones or contradiction again.
@@ -214,7 +213,7 @@ pub(crate) trait Canonicalize {
         None
     }
 
-    /// Could rounding during this fold change a sign or erase a term?
+    /// Can summing these constant operands leave a rounding residual?
     fn fold_may_cancel(&self, _values: &[Array]) -> bool {
         false
     }
@@ -298,13 +297,6 @@ impl<'a> CanonContext<'a> {
         })
     }
 
-    fn variable_sign(&self, id: &ExprId) -> Sign {
-        Sign::from_predicates(
-            self.aux_signs.contains_key(id) || self.state.nonneg.contains(id),
-            self.state.nonpos.contains(id),
-        )
-    }
-
     /// Infer a common sign from the offset and each sparse coefficient block.
     fn affine_sign(&self, x: &LinExpr) -> Sign {
         fn sign(values: &[f64]) -> Sign {
@@ -321,7 +313,11 @@ impl<'a> CanonContext<'a> {
         }
         let mut result = sign(x.constant.as_slice());
         for (id, a) in &x.coeffs {
-            result = add_sign(result, mul_sign(sign(a.values()), self.variable_sign(id)));
+            let variable = Sign::from_predicates(
+                self.aux_signs.contains_key(id) || self.state.nonneg.contains(id),
+                self.state.nonpos.contains(id),
+            );
+            result = add_sign(result, mul_sign(sign(a.values()), variable));
             if result == Sign::Unknown {
                 break;
             }
@@ -356,7 +352,6 @@ impl<'a> CanonContext<'a> {
     }
 
     fn invalid_domain(&mut self, shared_id: Option<ExprId>, shape: Shape) -> CanonExpr {
-        self.state.invalid_domain = true;
         if let Some(id) = shared_id {
             self.state
                 .shared
@@ -443,7 +438,9 @@ impl<'a> CanonContext<'a> {
                         results.push(match value {
                             ConstantEvaluation::Value(value) => CanonExpr::Linear(LinExpr {
                                 may_cancel,
-                                rounded_offset: folded_offset_may_round(expr),
+                                rounded_offset: !atom
+                                    .negated_input()
+                                    .is_some_and(Expr::is_constant),
                                 ..LinExpr::from_array(value, expr.shape())
                             }),
                             ConstantEvaluation::InvalidDomain => {
@@ -475,15 +472,4 @@ impl<'a> CanonContext<'a> {
         }
         results.pop().expect("root was canonicalized")
     }
-}
-
-// Negation and scalar promotion preserve literal entries exactly.
-fn folded_offset_may_round(mut expr: &Expr) -> bool {
-    while let ExprKind::Atom(atom) = expr.kind() {
-        let Some(input) = atom.negated_input().or_else(|| atom.promoted_input()) else {
-            return true;
-        };
-        expr = input;
-    }
-    false
 }

@@ -44,7 +44,7 @@ pub struct LinExpr {
     pub constant: DMatrix<f64>,
     /// Output shape of this expression.
     pub shape: Shape,
-    /// Cancellation or underflow may have changed a sign or erased a term.
+    /// Opposing terms may have left a residual, so signs cannot prove bounds.
     pub(in crate::canon) may_cancel: bool,
     /// Arithmetic on variable columns can affect a later subtraction.
     /// Adding a constant changes only the offset.
@@ -111,15 +111,16 @@ impl LinExpr {
         !self.may_cancel && self.is_constant()
     }
 
-    /// Rounding can erase a nonzero term or leave a residual after cancellation.
-    pub(in crate::canon) fn has_reliable_entries(&self) -> bool {
-        !self.may_cancel && !self.rounded_offset && !self.rounded_coeffs && self.is_finite()
-    }
-
     /// A fixed nonzero offset in a row with no variable terms prevents the
     /// whole vector from vanishing, even when other rows have unknown signs.
     pub(in crate::canon) fn has_fixed_nonzero_entry(&self) -> bool {
-        if self.size() <= 1 || !self.has_reliable_entries() {
+        // A rounded cancellation can leave a residual in an otherwise empty row.
+        if self.size() <= 1
+            || self.may_cancel
+            || self.rounded_offset
+            || self.rounded_coeffs
+            || !self.is_finite()
+        {
             return false;
         }
         let mut fixed: Vec<_> = self.constant.iter().map(|&v| v != 0.0).collect();
@@ -150,15 +151,12 @@ impl LinExpr {
                 .any(|a| a.col_offsets().windows(2).any(|p| p[1] - p[0] > 1))
     }
 
-    fn entries(&self) -> impl Iterator<Item = f64> + '_ {
-        self.constant
-            .iter()
-            .chain(self.coeffs.values().flat_map(|a| a.values()))
-            .copied()
-    }
-
     pub(crate) fn is_finite(&self) -> bool {
-        self.entries().all(f64::is_finite)
+        self.constant.iter().all(|v| v.is_finite())
+            && self
+                .coeffs
+                .values()
+                .all(|c| c.values().iter().all(|v| v.is_finite()))
     }
 
     /// Get the output size (flattened).
@@ -345,10 +343,8 @@ impl LinExpr {
                     .and_modify(|c| {
                         may_cancel |= rounded_inputs && opposing_signs(c.values(), coeff.values());
                         let sum = csc_add(c, &coeff);
-                        // Doubling identical finite coefficients is exact unless it overflows.
                         rounded_coeffs = rounded_coeffs
-                            || (*c != coeff
-                                && addition_may_round(c.values(), coeff.values(), sum.values()));
+                            || addition_may_round(c.values(), coeff.values(), sum.values());
                         *c = sum;
                     })
                     .or_insert(coeff);
@@ -413,18 +409,6 @@ impl LinExpr {
         }
     }
 
-    fn min_nonzero_abs(&self) -> f64 {
-        self.entries()
-            .filter(|&v| v != 0.0)
-            .map(f64::abs)
-            .fold(f64::INFINITY, f64::min)
-    }
-
-    // If even the smallest magnitudes give a nonzero product, no term can vanish.
-    pub(in crate::canon) fn product_may_underflow(&self, other: &Self) -> bool {
-        self.min_nonzero_abs() * other.min_nonzero_abs() == 0.0
-    }
-
     /// Scale by a scalar.
     pub fn scale(&self, scalar: f64) -> LinExpr {
         // Scaling an identity or selection matrix simply copies the factor.
@@ -448,9 +432,7 @@ impl LinExpr {
             coeffs,
             constant: &self.constant * scalar,
             shape: self.shape.clone(),
-            may_cancel: scalar != 0.0
-                && (self.may_cancel
-                    || (scalar.abs() < 1.0 && scalar * self.min_nonzero_abs() == 0.0)),
+            may_cancel: scalar != 0.0 && self.may_cancel,
             rounded_coeffs,
             rounded_offset: scalar != 0.0
                 && (self.rounded_offset || (scalar.abs() != 1.0 && self.has_offset())),

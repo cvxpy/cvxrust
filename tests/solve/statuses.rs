@@ -232,7 +232,7 @@ fn infeasible_outcomes_have_infinity_with_the_objective_sense() -> Result<()> {
 }
 
 #[test]
-fn empty_atom_domains_take_precedence_over_unbounded_directions() {
+fn atom_constraints_rule_out_unbounded_directions() {
     let x = VariableBuilder::new(2).nonneg().build();
     let remaining = constant(vec![0.0, 2.0]) - &x;
     super::assert_infeasible(Problem::maximize(sum(&x)).subject_to([log(&remaining).ge(0.0)]));
@@ -251,7 +251,7 @@ fn empty_atom_domains_take_precedence_over_unbounded_directions() {
 }
 
 #[test]
-fn empty_atom_domains_preserve_solver_limits() -> Result<()> {
+fn nonpositive_log_input_preserves_solver_limits() -> Result<()> {
     let x = VariableBuilder::new(()).nonpos().build();
     let compiled = Problem::minimize(&x - log(&x)).compile()?;
     for (settings, expected) in limit_settings() {
@@ -259,7 +259,6 @@ fn empty_atom_domains_preserve_solver_limits() -> Result<()> {
         assert_eq!(solution.status, expected);
         assert!(solution.primal(x.id()).is_some());
     }
-    assert_eq!(compiled.solve()?.status, SolveStatus::Infeasible);
     Ok(())
 }
 

@@ -191,7 +191,7 @@ impl Canonicalize for atoms::MatMul {
             .try_matmul(&b.shape)
             .unwrap_or_else(|e| panic!("{e}"));
         // Each output entry sums products of the two operands.
-        let may_cancel = a.sum_may_cancel() || b.sum_may_cancel() || a.product_may_underflow(&b);
+        let may_cancel = a.sum_may_cancel() || b.sum_may_cancel();
         let mut result = if a.coeffs.is_empty() {
             let left = if a.shape.is_vector() {
                 a.constant.transpose()

@@ -66,7 +66,9 @@ impl Atom for Power {
 
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
         let kind = PowerKind::classify(self.1)?;
-        Some(kind.domain().contains_all(&values[0]))
+        Some(crate::expr::eval::all_entries(&values[0], |x| {
+            kind.contains(x)
+        }))
     }
 
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {

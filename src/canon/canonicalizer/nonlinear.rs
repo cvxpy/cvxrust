@@ -6,12 +6,11 @@ SPDX-License-Identifier: Apache-2.0
 //! Nonlinear atoms expressed with auxiliary variables and cone constraints.
 
 use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
-use crate::atoms::{self, Atom, ElementwiseDomain};
+use crate::atoms::{self, Atom};
 use crate::canon::LinExpr;
 use crate::dcp::Sign;
-use crate::expr::eval::all_entries;
 use crate::expr::power::PowerKind;
-use crate::expr::{Array, ExprId, InducedNorm};
+use crate::expr::{ExprId, InducedNorm};
 
 impl Canonicalize for atoms::Norm1 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -77,36 +76,6 @@ impl Canonicalize for atoms::Minimum {
 }
 
 impl CanonContext<'_> {
-    // A cone can approach an excluded boundary arbitrarily closely. Detect
-    // rows whose upper bound already rules out every point in the domain.
-    fn violates_domain(&self, x: &LinExpr, domain: ElementwiseDomain) -> bool {
-        if domain == ElementwiseDomain::Real || !x.has_reliable_entries() {
-            return false;
-        }
-        // The offset bounds a row from above if every term is nonpositive.
-        // A negative multiple of a positive auxiliary makes the bound strict.
-        let mut bounds = vec![(true, false); x.size()];
-        for (id, block) in &x.coeffs {
-            let sign = self.variable_sign(id);
-            let positive = self.aux_signs.get(id) == Some(&AuxSign::Positive);
-            for (&row, &a) in block.row_indices().iter().zip(block.values()) {
-                let (bounded, strict) = &mut bounds[row];
-                if a > 0.0 {
-                    *bounded &= sign.is_nonpos();
-                } else if a < 0.0 {
-                    *bounded &= sign.is_nonneg();
-                    *strict |= positive;
-                }
-            }
-        }
-        x.constant
-            .iter()
-            .zip(bounds)
-            .any(|(&offset, (bounded, strict))| {
-                bounded && (!domain.contains(offset) || (strict && offset == 0.0))
-            })
-    }
-
     fn positive_part(&mut self, x: LinExpr) -> LinExpr {
         match self.affine_sign(&x) {
             Sign::Nonnegative | Sign::Zero => x,
@@ -181,15 +150,6 @@ impl CanonContext<'_> {
         let t = self.new_aux_var(shape, AuxSign::Free);
         for operand in args.values {
             let x = operand.into_linear().broadcast_to(&t.shape);
-            // The inequalities below already enforce these bounds on t.
-            if x.has_reliable_entries() {
-                let sign = self.affine_sign(&x);
-                if maximum && sign.is_nonneg() {
-                    self.state.nonneg.extend(t.coeffs.keys());
-                } else if !maximum && sign.is_nonpos() {
-                    self.state.nonpos.extend(t.coeffs.keys());
-                }
-            }
             let slack = if maximum {
                 t.add(&x.neg())
             } else {
@@ -205,14 +165,10 @@ impl CanonContext<'_> {
     fn exponential_cones(
         &mut self,
         mut args: CanonArgs<'_>,
-        domain: ElementwiseDomain,
         sign: AuxSign,
         coordinates: impl Fn(LinExpr, LinExpr, LinExpr) -> (LinExpr, LinExpr, LinExpr),
     ) -> CanonExpr {
         let input = args.linear();
-        if self.violates_domain(&input, domain) {
-            return self.invalid_domain(args.shared_id, input.shape);
-        }
         let t = self.new_shared_aux_var(args.shared_id, input.shape.clone(), sign);
         for i in 0..input.size() {
             let (x, y, z) = coordinates(input.element(i), t.element(i), LinExpr::scalar(1.0));
@@ -224,43 +180,23 @@ impl CanonContext<'_> {
 }
 
 impl Canonicalize for atoms::Exp {
-    fn fold_may_cancel(&self, values: &[Array]) -> bool {
-        // An exponential that underflows cannot certify a zero offset.
-        matches!(values, [x] if !all_entries(x, |v| v >= f64::MIN_POSITIVE.ln()))
-    }
-
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
         // (x, 1, t) enforces t >= exp(x).
-        ctx.exponential_cones(
-            args,
-            ElementwiseDomain::Real,
-            AuxSign::Positive,
-            |x, t, one| (x, one, t),
-        )
+        ctx.exponential_cones(args, AuxSign::Positive, |x, t, one| (x, one, t))
     }
 }
 
 impl Canonicalize for atoms::Log {
-    fn fold_may_cancel(&self, _: &[Array]) -> bool {
-        // Rounding the input around one can change the sign of log(x).
-        !self.0.is_constant()
-    }
-
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
         // (t, 1, x) enforces t <= log(x).
-        ctx.exponential_cones(args, Self::DOMAIN, AuxSign::Free, |x, t, one| (t, one, x))
+        ctx.exponential_cones(args, AuxSign::Free, |x, t, one| (t, one, x))
     }
 }
 
 impl Canonicalize for atoms::Entropy {
-    fn fold_may_cancel(&self, _: &[Array]) -> bool {
-        // Entropy has the same zero crossing at one as log.
-        !self.0.is_constant()
-    }
-
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
         // (t, x, 1) enforces t <= -x * log(x).
-        ctx.exponential_cones(args, Self::DOMAIN, AuxSign::Free, |x, t, one| (t, x, one))
+        ctx.exponential_cones(args, AuxSign::Free, |x, t, one| (t, x, one))
     }
 }
 
@@ -288,9 +224,6 @@ impl Canonicalize for atoms::Power {
             return CanonExpr::Linear(ones);
         }
 
-        if ctx.violates_domain(&cx, kind.domain()) {
-            return ctx.invalid_domain(args.shared_id, cx.shape);
-        }
         if kind == PowerKind::Convex {
             ctx.constraints
                 .push(ConeConstraint::Nonnegative { a: cx.clone() });

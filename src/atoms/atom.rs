@@ -16,28 +16,6 @@ use crate::dcp::{
 use crate::expr::eval::{Operand, Values};
 use crate::expr::{Array, Expr, IndexSpec, Shape};
 
-/// Restrictions on each finite entry of an elementwise atom's input.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ElementwiseDomain {
-    Real,
-    Nonnegative,
-    Positive,
-}
-
-impl ElementwiseDomain {
-    pub(crate) fn contains(self, x: f64) -> bool {
-        match self {
-            Self::Real => true,
-            Self::Nonnegative => x >= 0.0,
-            Self::Positive => x > 0.0,
-        }
-    }
-
-    pub(crate) fn contains_all(self, x: &Array) -> bool {
-        self == Self::Real || crate::expr::eval::all_entries(x, |v| self.contains(v))
-    }
-}
-
 pub(crate) trait Atom: Canonicalize + Send + Sync + RefUnwindSafe {
     /// All operand edges, in expression order, including repeated uses.
     fn args(&self) -> &[Expr];

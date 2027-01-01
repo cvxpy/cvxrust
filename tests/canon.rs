@@ -52,18 +52,21 @@ fn shared_exponential_doublings_compile_like_explicit_scaling() -> Result<()> {
 
 #[test]
 fn shared_invalid_domains_compile_like_a_single_use() -> Result<()> {
-    let x = VariableBuilder::new(()).nonpos().build();
-    let v = variable(2);
-    for f in [
-        -log(&x),
-        -entropy(&(&x - constant(1.0))),
-        power(&x, -1.0),
-        // Reusing the invalid log must not duplicate the inner power cones.
-        -index(&log(&(-power(&v, 2.0))), 1),
+    let x = variable(());
+    let zero = constant(0.0);
+    for invalid in [
+        -log(&zero),
+        -entropy(&constant(-1.0)),
+        power(&zero, -1.0),
+        // A shared invalid ratio must not duplicate the inner power cone.
+        quad_over_lin(&power(&exp(&x), 2.0), &zero),
     ] {
-        let single = Problem::minimize(f.clone()).compile()?;
+        // Keep the sum variable-dependent so each use visits the shared atom.
+        let f = &x + invalid;
+        let compile = |expr| Problem::minimize(expr).subject_to([x.eq(1.0)]).compile();
+        let single = compile(f.clone())?;
         let doubled = (0..10).fold(f, |v, _| &v + &v);
-        let repeated = Problem::minimize(doubled).compile()?;
+        let repeated = compile(doubled)?;
         assert_eq!(repeated.b().len(), single.b().len());
         assert_eq!(repeated.q().len(), single.q().len());
         assert_eq!(repeated.cones(), single.cones());

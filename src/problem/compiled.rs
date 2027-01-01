@@ -16,9 +16,7 @@ use crate::canon::{CanonState, ConeConstraint, LinExpr, canonicalize};
 use crate::constraints::{ConstraintId, ConstraintKind};
 use crate::error::{CvxError, Result};
 use crate::expr::{ExprId, Shape};
-use crate::solver::{
-    Settings, Solution, SolveStatus, StuffedProblem, solve, stuff_problem, unpack_array,
-};
+use crate::solver::{Settings, Solution, StuffedProblem, solve, stuff_problem, unpack_array};
 
 /// A validated conic problem produced by [`Problem::compile`].
 ///
@@ -30,7 +28,6 @@ use crate::solver::{
 pub struct CompiledProblem {
     objective: Objective,
     data: StuffedProblem,
-    invalid_domain: bool,
     constraints: Vec<DualRecovery>,
     // Identify this compilation without keeping its matrices alive in solutions.
     token: Arc<()>,
@@ -110,7 +107,6 @@ impl CompiledProblem {
         Ok(Self {
             objective: problem.objective.clone(),
             data,
-            invalid_domain: state.invalid_domain,
             constraints,
             token: Arc::new(()),
         })
@@ -127,17 +123,6 @@ impl CompiledProblem {
     /// original problem. See [`Problem::solve_with`] for outcome handling.
     pub fn solve_with(&self, settings: Settings) -> Result<Solution> {
         let mut solution = solve(&self.data, &settings)?;
-        // A dual infeasibility certificate implies unboundedness only if
-        // the primal is feasible. An empty atom domain rules that out.
-        if self.invalid_domain
-            && matches!(
-                solution.status,
-                SolveStatus::Unbounded | SolveStatus::UnboundedInaccurate
-            )
-        {
-            solution.status = SolveStatus::Infeasible;
-            solution.value = Some(f64::INFINITY);
-        }
         solution.compilation = Some(Arc::clone(&self.token));
         if let Some(raw) = &solution.raw_dual {
             for constraint in &self.constraints {
@@ -235,6 +220,7 @@ mod tests {
     use crate::atoms::{norm2, quad_form, sum, sum_squares};
     use crate::constraints::Constraint;
     use crate::expr::{constant, variable};
+    use crate::solver::SolveStatus;
     use nalgebra::DMatrix;
 
     #[test]
