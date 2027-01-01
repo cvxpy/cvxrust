@@ -245,7 +245,8 @@ fn quadratic_ratios_check_nonzero_constants_exactly_at_zero() {
     let z = variable(());
     let scaled = 2.0 * &z;
     let total = sum(&variable(2));
-    let accumulated = cumsum(&z);
+    // Each occurrence of this two-entry cumsum introduces a separate auxiliary.
+    let accumulated = index(&cumsum(&variable(2)), 1);
     let tiny = constant(vec![0.0, 1e-20]);
     for y in [
         constant(0.0),
@@ -324,7 +325,13 @@ fn quadratic_ratios_respect_indexed_bounds_and_minima() -> Result<()> {
     let pair = vstack(vec![y.clone(), one.clone()]);
     let min = minimum([y.clone(), one.clone()]);
     let nested = vstack(vec![min.clone(), one.clone()]);
-    for denominator in [index(&pair, 0), min, index(&nested, 0)] {
+    for denominator in [
+        index(&pair, 0),
+        min,
+        index(&nested, 0),
+        // Neither operand dominates, but DCP still proves the minimum is nonpositive.
+        minimum([y.clone(), variable(())]),
+    ] {
         for numerator in [constant(1e-8), e.clone()] {
             let invalid = quad_over_lin(&numerator, &denominator);
             assert_infeasible(Problem::minimize(one.clone()).subject_to([invalid.le(1.0)]));
