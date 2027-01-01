@@ -126,6 +126,48 @@ fn impossible_elementwise_domains_emit_a_constant_contradiction() {
 }
 
 #[test]
+fn rounded_inputs_retain_unselected_domain_cones() {
+    let shifted = variable(()) + constant(1.0) + constant(0.1);
+    let column = vstack(vec![shifted.clone(), constant(0.0)]);
+    let row = crate::hstack(vec![shifted, constant(0.0)]);
+    let masked = constant(vec![1.0, 0.0]) * (variable(2) + constant(1.0) + constant(0.1));
+    let first = |e: &Expr| index(&crate::flatten(e), 0);
+
+    // At the zero entry, solver tolerances can obscure infeasibility.
+    for input in [crate::flatten(&column), column, row, masked] {
+        let f = log(&input);
+        for expr in [first(&f), 0.0 * sum(&f), sum(&power(&f, 0.0))] {
+            let result = canonicalize(&expr, true, &mut CanonState::default());
+            let [
+                ConeConstraint::Exponential { .. },
+                ConeConstraint::Exponential { x, y, z },
+            ] = result.constraints.as_slice()
+            else {
+                panic!("expected one exponential cone per entry");
+            };
+            assert!(!x.is_constant() && y.is_constant() && z.is_constant());
+            assert_abs_diff_eq!(y.constant[0], 1.0);
+            assert_abs_diff_eq!(z.constant[0], 0.0);
+        }
+
+        let expr = first(&power(&input, -1.0));
+        let result = canonicalize(&expr, true, &mut CanonState::default());
+        let [
+            ..,
+            ConeConstraint::Power { .. },
+            ConeConstraint::Power { x, y, z, alpha },
+        ] = result.constraints.as_slice()
+        else {
+            panic!("expected one power cone per entry");
+        };
+        assert!(x.is_constant() && !y.is_constant() && z.is_constant());
+        assert_abs_diff_eq!(x.constant[0], 0.0);
+        assert_abs_diff_eq!(z.constant[0], 1.0);
+        assert_abs_diff_eq!(*alpha, 0.5);
+    }
+}
+
+#[test]
 fn zero_exclusion_allows_cancellation_and_ignores_zero_coefficients() {
     let mut state = CanonState::default();
     let mut ctx = CanonContext::new(&mut state);

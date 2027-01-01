@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use nalgebra::DMatrix;
 
 use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
-use crate::atoms::{self, ElementwiseDomain};
+use crate::atoms;
 use crate::canon::LinExpr;
 use crate::expr::eval::numeric::stored_values;
 use crate::expr::{Array, Expr, ExprKind, Shape};
@@ -125,15 +125,6 @@ impl atoms::Mul {
 }
 
 impl Canonicalize for atoms::Mul {
-    fn literal_violates_domain(&self, domain: ElementwiseDomain) -> bool {
-        domain == ElementwiseDomain::Positive
-            && self
-                .0
-                .iter()
-                .filter_map(Expr::constant_value)
-                .any(|value| !crate::expr::eval::all_entries(value, |v| v != 0.0))
-    }
-
     fn input_mode(&self, index: usize) -> InputMode {
         if let Some((i, _)) = self.scalar_factor() {
             return if index == i {

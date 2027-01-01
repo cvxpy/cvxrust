@@ -10,7 +10,7 @@ use crate::atoms::{self, Atom, ElementwiseDomain};
 use crate::canon::LinExpr;
 use crate::dcp::Sign;
 use crate::expr::power::PowerKind;
-use crate::expr::{Expr, ExprId, ExprKind, InducedNorm};
+use crate::expr::{ExprId, InducedNorm};
 
 impl Canonicalize for atoms::Norm1 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -78,14 +78,9 @@ impl Canonicalize for atoms::Minimum {
 impl CanonContext<'_> {
     // A cone can approach an excluded boundary arbitrarily closely. Detect
     // rows whose upper bound already rules out every point in the domain.
-    fn violates_domain(&self, input: &Expr, x: &LinExpr, domain: ElementwiseDomain) -> bool {
-        if domain == ElementwiseDomain::Real || x.size() == 0 {
+    fn violates_domain(&self, x: &LinExpr, domain: ElementwiseDomain) -> bool {
+        if domain == ElementwiseDomain::Real || !x.has_reliable_entries() {
             return false;
-        }
-        // Arithmetic in one entry cannot change a different literal entry.
-        if !x.has_reliable_entries() {
-            return x.is_finite()
-                && matches!(input.kind(), ExprKind::Atom(atom) if atom.literal_violates_domain(domain));
         }
         // The offset bounds a row from above if every term is nonpositive.
         // A negative multiple of a positive auxiliary makes the bound strict.
@@ -235,7 +230,7 @@ impl Canonicalize for atoms::Log {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (t, 1, x) in the exponential cone to enforce t <= log(x).
         let cx = args.linear();
-        if ctx.violates_domain(&self.0, &cx, Self::DOMAIN) {
+        if ctx.violates_domain(&cx, Self::DOMAIN) {
             return ctx.invalid_domain(args.shared_id, cx.shape);
         }
         let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
@@ -266,7 +261,7 @@ impl Canonicalize for atoms::Entropy {
         // Using exp cone: (t, x, 1) in K_{exp} means x * exp(t/x) <= 1
         // which gives t <= -x * log(x) = entropy(x) (hypograph)
         let cx = args.linear();
-        if ctx.violates_domain(&self.0, &cx, Self::DOMAIN) {
+        if ctx.violates_domain(&cx, Self::DOMAIN) {
             return ctx.invalid_domain(args.shared_id, cx.shape);
         }
         let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
@@ -316,7 +311,7 @@ impl Canonicalize for atoms::Power {
             return CanonExpr::Linear(ones);
         }
 
-        if ctx.violates_domain(&self.0, &cx, kind.domain()) {
+        if ctx.violates_domain(&cx, kind.domain()) {
             return ctx.invalid_domain(args.shared_id, cx.shape);
         }
         if kind == PowerKind::Convex {
