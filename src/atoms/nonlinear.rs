@@ -23,6 +23,17 @@ pub fn norm1(x: &Expr) -> Expr {
 /// Euclidean norm of a vector, row or column. The norm of a scalar is its
 /// absolute value.
 ///
+/// Like all supported norms, this is convex for an affine, nonnegative
+/// convex, or nonpositive concave argument.
+///
+/// ```
+/// use cvxrust::prelude::*;
+///
+/// let x = variable(2);
+/// let problem = Problem::minimize(norm2(&exp(&x))).subject_to([x.ge(0.0)]);
+/// assert!(problem.is_dcp());
+/// ```
+///
 /// # Panics
 ///
 /// Panics for matrices with multiple rows and columns. Their spectral norm
@@ -109,7 +120,9 @@ pub fn norm(x: &Expr, p: f64) -> Expr {
 /// Properties:
 /// - Curvature: Convex
 /// - Sign: Non-negative
-/// - Monotonicity: Increasing for `x >= 0`, decreasing for `x <= 0`
+/// - Monotonicity: Nondecreasing for `x >= 0`, nonincreasing for `x <= 0`
+///
+/// The same DCP rule applies as for [`norm2`].
 pub fn abs(x: &Expr) -> Expr {
     Expr::new(ExprKind::Abs(x.clone()))
 }
@@ -576,11 +589,13 @@ mod tests {
     }
 
     #[test]
-    fn test_norm_of_convex_is_unknown() {
+    fn norm_of_nonnegative_convex_input_is_convex() {
         let x = variable(5);
-        let n1 = norm2(&x);
-        // norm2(norm2(x)) - norm of convex is unknown (not DCP)
-        let n2 = norm2(&n1);
-        assert_eq!(n2.curvature(), Curvature::Unknown);
+        let inner = norm2(&x);
+        assert_eq!(norm2(&inner).curvature(), Curvature::Convex);
+        assert_eq!(
+            norm2(&(inner - constant(1.0))).curvature(),
+            Curvature::Unknown
+        );
     }
 }

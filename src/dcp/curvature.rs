@@ -8,7 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 //! This module implements the curvature rules that determine whether an
 //! expression is convex, concave, affine, or unknown.
 
-use crate::dcp::sign::Sign;
+use super::composition::{Composition, signed_convex};
+use super::monotonicity::Monotonicity;
+use super::sign::Sign;
 #[cfg(test)]
 use crate::expr::Array;
 use crate::expr::eval::evaluate_for_canonicalization;
@@ -138,70 +140,32 @@ impl Expr {
             ExprKind::Transpose(a) => a.curvature(),
             ExprKind::Trace(a) => a.curvature(),
 
-            // Nonlinear convex atoms
-            ExprKind::NormInf(x) => {
-                // max_i |x_i| is increasing on nonnegative arguments and
-                // decreasing on nonpositive arguments.
-                let curvature = x.curvature();
-                if curvature.is_affine()
-                    || (curvature.is_convex() && x.is_nonneg())
-                    || (curvature.is_concave() && x.is_nonpos())
-                {
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
-                }
-            }
-            ExprKind::Norm1(x) | ExprKind::Norm2(x) => {
-                // Convex when argument is affine
-                if x.curvature().is_affine() {
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
-                }
-            }
-            ExprKind::Abs(x) | ExprKind::InducedNorm(x, _) => {
-                // Convex when argument is affine
-                if x.curvature().is_affine() {
+            ExprKind::NormInf(x)
+            | ExprKind::Norm1(x)
+            | ExprKind::Norm2(x)
+            | ExprKind::Abs(x)
+            | ExprKind::InducedNorm(x, _) => signed_convex(x.curvature(), || x.sign()),
+            ExprKind::SumSquares(x) | ExprKind::Exp(x) => {
+                if x.is_affine() {
                     Curvature::Convex
                 } else {
                     Curvature::Unknown
                 }
             }
             ExprKind::Pos(x) => {
-                // pos(x) = max(x, 0) is convex
-                // Convex when x is affine OR when x is convex
-                if x.curvature().is_convex() {
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
-                }
+                Composition::Convex.apply([(x.curvature(), Monotonicity::INCREASING)])
             }
             ExprKind::NegPart(x) => {
-                // neg(x) = max(-x, 0) is convex
-                // Convex when x is affine OR when x is concave
-                if x.curvature().is_concave() {
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
-                }
+                Composition::Convex.apply([(x.curvature(), Monotonicity::DECREASING)])
             }
-            ExprKind::Maximum(exprs) => {
-                // max(x_1, ..., x_n) is convex if all x_i are convex
-                if exprs.iter().all(|e| e.curvature().is_convex()) {
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
-                }
-            }
-            ExprKind::Minimum(exprs) => {
-                // min(x_1, ..., x_n) is concave if all x_i are concave
-                if exprs.iter().all(|e| e.curvature().is_concave()) {
-                    Curvature::Concave
-                } else {
-                    Curvature::Unknown
-                }
-            }
+            ExprKind::Maximum(args) => Composition::Convex.apply(
+                args.iter()
+                    .map(|x| (x.curvature(), Monotonicity::INCREASING)),
+            ),
+            ExprKind::Minimum(args) => Composition::Concave.apply(
+                args.iter()
+                    .map(|x| (x.curvature(), Monotonicity::INCREASING)),
+            ),
             ExprKind::QuadForm(x, p) => {
                 // x^T P x: convex if P is PSD and x is affine
                 //          concave if P is NSD and x is affine
@@ -229,42 +193,14 @@ impl Expr {
                     _ => Curvature::Unknown,
                 }
             }
-            ExprKind::SumSquares(x) => {
-                // ||x||_2^2 is convex when x is affine
-                if x.curvature().is_affine() {
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
-                }
-            }
             ExprKind::QuadOverLin(x, y) => {
-                // ||x||_2^2 / y is convex when:
-                // - x is affine
-                // - y is concave and positive
-                if x.curvature().is_affine() && y.curvature().is_concave() {
-                    // Note: We'd need to check y > 0 at runtime
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
+                if !x.is_affine() {
+                    return Curvature::Unknown;
                 }
-            }
-
-            // Exponential cone atoms
-            ExprKind::Exp(x) => {
-                // exp(x) is convex when x is affine
-                if x.curvature().is_affine() {
-                    Curvature::Convex
-                } else {
-                    Curvature::Unknown
-                }
+                Composition::Convex.apply([(y.curvature(), Monotonicity::DECREASING)])
             }
             ExprKind::Log(x) => {
-                // log(x) is concave when x is concave (and positive)
-                if x.curvature().is_concave() {
-                    Curvature::Concave
-                } else {
-                    Curvature::Unknown
-                }
+                Composition::Concave.apply([(x.curvature(), Monotonicity::INCREASING)])
             }
             ExprKind::Entropy(x) => {
                 // -x*log(x) is concave when x is affine (and positive)
@@ -282,13 +218,7 @@ impl Expr {
                 match kind {
                     PowerKind::Zero if curvature != Curvature::Unknown => Curvature::Constant,
                     PowerKind::Identity => curvature,
-                    PowerKind::Even
-                        if curvature.is_affine()
-                            || (curvature.is_convex() && x.sign().is_nonneg())
-                            || (curvature.is_concave() && x.sign().is_nonpos()) =>
-                    {
-                        Curvature::Convex
-                    }
+                    PowerKind::Even => signed_convex(curvature, || x.sign()),
                     // A convex nonlinear input needs a known nonnegative sign:
                     // imposing its lower bound through an epigraph is not exact.
                     PowerKind::Convex
@@ -297,8 +227,12 @@ impl Expr {
                     {
                         Curvature::Convex
                     }
-                    PowerKind::Concave if curvature.is_concave() => Curvature::Concave,
-                    PowerKind::Negative if curvature.is_concave() => Curvature::Convex,
+                    PowerKind::Concave => {
+                        Composition::Concave.apply([(curvature, Monotonicity::INCREASING)])
+                    }
+                    PowerKind::Negative => {
+                        Composition::Convex.apply([(curvature, Monotonicity::DECREASING)])
+                    }
                     _ => Curvature::Unknown,
                 }
             }
