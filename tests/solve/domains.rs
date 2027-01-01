@@ -98,7 +98,7 @@ fn unselected_entries_must_belong_to_the_atom_domain() {
     assert_infeasible(Problem::maximize(index(&flatten(&log(&row)), 0)).subject_to([x.eq(1.0)]));
 
     let v = variable(2);
-    let masked = constant(vec![1.0, 0.0]) * &v;
+    let masked = constant(vec![1.0, 0.0]) * (&v + constant(1.0) + constant(0.1));
     for expr in [-log(&masked), power(&masked, -1.0)] {
         assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([v.eq(1.0)]));
     }
@@ -122,8 +122,10 @@ fn strict_domains_survive_zero_weights_and_powers() {
         }
     }
 
-    let capped = minimum([x.clone(), constant(1.0)]);
-    let problem = Problem::maximize(log(&capped)).subject_to([x.eq(2.0)]);
+    let v = variable(2);
+    let capped = |cap| minimum([v.clone(), constant(cap)]);
+    assert_infeasible(Problem::maximize(index(&log(&capped(0.0)), 0)).subject_to([v.eq(2.0)]));
+    let problem = Problem::maximize(index(&log(&capped(1.0)), 0)).subject_to([v.eq(2.0)]);
     solve_sign_attribute(&problem, 0.0);
 }
 
@@ -151,6 +153,22 @@ fn square_root_requires_an_attainable_zero() -> Result<()> {
     assert_eq!(solution.status, SolveStatus::Optimal);
     approx::assert_abs_diff_eq!(solution.value.unwrap(), 1.0, epsilon = TOL);
     Ok(())
+}
+
+#[test]
+fn literal_weights_preserve_a_nonzero_norm() {
+    let x = variable(2);
+    let e = exp(&x);
+    for weighted in [
+        constant(vec![1.0, 1.0]) * &e,
+        constant(vec![1.0, 0.0]) * &e,
+        2.0 * (3.0 * &e),
+        matmul(&constant(vec![1.0, 1.0]), &e),
+    ] {
+        let n = norm2(&weighted);
+        assert_infeasible(Problem::minimize(quad_over_lin(&n, &constant(0.0))));
+        assert_infeasible(Problem::maximize(sqrt(&(-n))));
+    }
 }
 
 #[test]

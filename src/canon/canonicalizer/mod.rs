@@ -350,9 +350,11 @@ impl<'a> CanonContext<'a> {
             || (nonzero_offset && x.has_fixed_nonzero_entry())
     }
 
-    /// A rounded residual cannot certify strict positivity of a new bound.
+    /// A nonzero offset needs reliable coefficients too, since an erased
+    /// term could cancel it. At exact zero only a positive cone can certify
+    /// a strict bound.
     fn norm_bound_sign(&self, x: &LinExpr) -> AuxSign {
-        if x.has_reliable_entries() && self.excludes_zero(x) {
+        if !x.rounded_offset && (!x.rounded_coeffs || !x.has_offset()) && self.excludes_zero(x) {
             AuxSign::Positive
         } else {
             AuxSign::Nonnegative
@@ -452,6 +454,7 @@ impl<'a> CanonContext<'a> {
                                 may_cancel,
                                 rounded_offset: !atom
                                     .negated_input()
+                                    .or_else(|| atom.promoted_input())
                                     .is_some_and(Expr::is_constant),
                                 ..LinExpr::from_array(value, expr.shape())
                             }),

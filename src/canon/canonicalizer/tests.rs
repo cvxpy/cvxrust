@@ -96,6 +96,7 @@ fn impossible_elementwise_domains_emit_a_constant_contradiction() {
     let tiny = f64::from_bits(1);
     let tiny_coefficient = 0.5 * (tiny * &x);
     let tiny_offset = &x - &x + exp(&constant(-1000.0));
+    let shifted_exp = exp(&x) - exp(&constant(-1000.0));
     // Both expressions vanish at x = 2. Combining coefficients erases the
     // first variable term, while folding log(49 * 49^(-1)) leaves a residual.
     let erased = &tiny_coefficient - constant(tiny);
@@ -108,6 +109,7 @@ fn impossible_elementwise_domains_emit_a_constant_contradiction() {
         (0.0 * sqrt(&(-abs(&x))), false),
         (-log(&tiny_coefficient), false),
         (-log(&tiny_offset), false),
+        (-sqrt(&(-crate::norm2(&shifted_exp))), false),
         (-sqrt(&(-crate::norm2(&erased))), false),
         (-sqrt(&(-sum_squares(&residual))), false),
         (-sqrt(&(-power(&residual, 2.0))), false),

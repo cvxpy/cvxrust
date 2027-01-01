@@ -201,6 +201,7 @@ impl Canonicalize for atoms::MatMul {
             .unwrap_or_else(|e| panic!("{e}"));
         // Each output entry sums products of the two operands.
         let may_cancel = a.sum_may_cancel() || b.sum_may_cancel();
+        let rounded_offset = a.product_rounds_offset(&b);
         let mut result = if a.coeffs.is_empty() {
             let left = if a.shape.is_vector() {
                 a.constant.transpose()
@@ -215,7 +216,7 @@ impl Canonicalize for atoms::MatMul {
         };
         result.may_cancel = may_cancel;
         result.rounded_coeffs = true;
-        result.rounded_offset = true;
+        result.rounded_offset = rounded_offset;
         CanonExpr::Linear(result)
     }
 }
