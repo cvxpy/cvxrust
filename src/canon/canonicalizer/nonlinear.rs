@@ -9,6 +9,7 @@ use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConst
 use crate::atoms::{self, Atom, ElementwiseDomain};
 use crate::canon::LinExpr;
 use crate::dcp::Sign;
+use crate::expr::eval::all_entries;
 use crate::expr::power::PowerKind;
 use crate::expr::{Array, ExprId, InducedNorm};
 
@@ -199,64 +200,55 @@ impl CanonContext<'_> {
         }
         CanonExpr::Linear(t)
     }
+
+    // The three atoms differ in the order of the cone coordinates.
+    fn exponential_cones(
+        &mut self,
+        mut args: CanonArgs<'_>,
+        domain: ElementwiseDomain,
+        sign: AuxSign,
+        coordinates: impl Fn(LinExpr, LinExpr, LinExpr) -> (LinExpr, LinExpr, LinExpr),
+    ) -> CanonExpr {
+        let input = args.linear();
+        if self.violates_domain(&input, domain) {
+            return self.invalid_domain(args.shared_id, input.shape);
+        }
+        let t = self.new_shared_aux_var(args.shared_id, input.shape.clone(), sign);
+        for i in 0..input.size() {
+            let (x, y, z) = coordinates(input.element(i), t.element(i), LinExpr::scalar(1.0));
+            self.constraints
+                .push(ConeConstraint::Exponential { x, y, z });
+        }
+        CanonExpr::Linear(t)
+    }
 }
 
 impl Canonicalize for atoms::Exp {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        // Place each (x, 1, t) in the exponential cone to enforce t >= exp(x).
-        let cx = args.linear();
-        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Positive);
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        // An exponential that underflows cannot certify a zero offset.
+        matches!(values, [x] if !all_entries(x, |v| v >= f64::MIN_POSITIVE.ln()))
+    }
 
-        // Add one exp cone constraint per element
-        let n = cx.size();
-        for i in 0..n {
-            let xi = cx.element(i);
-            let ti = t.element(i);
-            let one_scalar = LinExpr::scalar(1.0);
-
-            // (x_i, 1, t_i) in K_{exp} means t_i >= exp(x_i)
-            ctx.constraints.push(ConeConstraint::Exponential {
-                x: xi,
-                y: one_scalar,
-                z: ti,
-            });
-        }
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        // (x, 1, t) enforces t >= exp(x).
+        ctx.exponential_cones(
+            args,
+            ElementwiseDomain::Real,
+            AuxSign::Positive,
+            |x, t, one| (x, one, t),
+        )
     }
 }
 
 impl Canonicalize for atoms::Log {
     fn fold_may_cancel(&self, _: &[Array]) -> bool {
-        // A rounded input can fall on either side of one, where log changes sign.
+        // Rounding the input around one can change the sign of log(x).
         !self.0.is_constant()
     }
 
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        // Place each (t, 1, x) in the exponential cone to enforce t <= log(x).
-        let cx = args.linear();
-        if ctx.violates_domain(&cx, Self::DOMAIN) {
-            return ctx.invalid_domain(args.shared_id, cx.shape);
-        }
-        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
-
-        // Add one exp cone constraint per element
-        let n = cx.size();
-        for i in 0..n {
-            let xi = cx.element(i);
-            let ti = t.element(i);
-            let one_scalar = LinExpr::scalar(1.0);
-
-            // (t_i, 1, x_i) in K_{exp} means 1 * exp(t_i/1) <= x_i
-            // which simplifies to exp(t_i) <= x_i, so t_i <= log(x_i)
-            ctx.constraints.push(ConeConstraint::Exponential {
-                x: ti,
-                y: one_scalar,
-                z: xi,
-            });
-        }
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        // (t, 1, x) enforces t <= log(x).
+        ctx.exponential_cones(args, Self::DOMAIN, AuxSign::Free, |x, t, one| (t, one, x))
     }
 }
 
@@ -266,34 +258,9 @@ impl Canonicalize for atoms::Entropy {
         !self.0.is_constant()
     }
 
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        // entropy(x) = -x * log(x)
-        // Using exp cone: (t, x, 1) in K_{exp} means x * exp(t/x) <= 1
-        // which gives t <= -x * log(x) = entropy(x) (hypograph)
-        let cx = args.linear();
-        if ctx.violates_domain(&cx, Self::DOMAIN) {
-            return ctx.invalid_domain(args.shared_id, cx.shape);
-        }
-        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
-
-        // Add one exp cone constraint per element
-        let n = cx.size();
-        for i in 0..n {
-            let xi = cx.element(i);
-            let ti = t.element(i);
-            let one_scalar = LinExpr::scalar(1.0);
-
-            // (t_i, x_i, 1) in K_{exp} means x_i * exp(t_i/x_i) <= 1
-            // i.e., exp(t_i/x_i) <= 1/x_i, i.e., t_i/x_i <= -log(x_i)
-            // i.e., t_i <= -x_i * log(x_i) = entropy(x_i)
-            ctx.constraints.push(ConeConstraint::Exponential {
-                x: ti,
-                y: xi,
-                z: one_scalar,
-            });
-        }
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        // (t, x, 1) enforces t <= -x * log(x).
+        ctx.exponential_cones(args, Self::DOMAIN, AuxSign::Free, |x, t, one| (t, x, one))
     }
 }
 
@@ -331,10 +298,10 @@ impl Canonicalize for atoms::Power {
 
         // For p < 0, the cone enforces t * x^(-p) >= 1, so t > 0.
         // For p > 1, a nonzero input proves t > 0 only for a single entry.
-        let sign = if kind == PowerKind::Negative {
+        let sign = if kind == PowerKind::Negative
+            || (p > 1.0 && cx.shape.is_scalar_like() && ctx.excludes_zero(&cx))
+        {
             AuxSign::Positive
-        } else if p > 1.0 && cx.shape.is_scalar_like() {
-            ctx.norm_bound_sign(&cx)
         } else {
             AuxSign::Nonnegative
         };

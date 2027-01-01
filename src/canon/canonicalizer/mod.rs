@@ -213,7 +213,7 @@ pub(crate) trait Canonicalize {
         None
     }
 
-    /// Can folding these operands leave a rounding residual at zero?
+    /// Could rounding during this fold change a sign or erase a term?
     fn fold_may_cancel(&self, _values: &[Array]) -> bool {
         false
     }
@@ -320,11 +320,6 @@ impl<'a> CanonContext<'a> {
         }
         let mut result = sign(x.constant.as_slice());
         for (id, a) in &x.coeffs {
-            // Rounding can erase an opposing coefficient. For rounded maps
-            // only propagate signs through strictly positive cone bounds.
-            if x.rounded_coeffs && self.aux_signs.get(id) != Some(&AuxSign::Positive) {
-                return Sign::Unknown;
-            }
             result = add_sign(result, mul_sign(sign(a.values()), self.variable_sign(id)));
             if result == Sign::Unknown {
                 break;
@@ -349,19 +344,14 @@ impl<'a> CanonContext<'a> {
             || (nonzero_offset && x.has_fixed_nonzero_entry())
     }
 
-    /// A nonzero offset needs reliable coefficients too, since an erased
-    /// term could cancel it. At exact zero only a positive cone can certify
-    /// a strict bound.
-    fn norm_bound_sign(&self, x: &LinExpr) -> AuxSign {
-        if !x.rounded_offset && (!x.rounded_coeffs || !x.has_offset()) && self.excludes_zero(x) {
+    /// A norm or squared norm bound is positive if its input cannot vanish.
+    fn norm_bound(&mut self, x: &LinExpr, shared_id: Option<ExprId>) -> LinExpr {
+        let sign = if self.excludes_zero(x) {
             AuxSign::Positive
         } else {
             AuxSign::Nonnegative
-        }
-    }
-
-    fn norm_bound(&mut self, x: &LinExpr, shared_id: Option<ExprId>) -> LinExpr {
-        self.new_shared_aux_var(shared_id, Shape::scalar(), self.norm_bound_sign(x))
+        };
+        self.new_shared_aux_var(shared_id, Shape::scalar(), sign)
     }
 
     fn invalid_domain(&mut self, shared_id: Option<ExprId>, shape: Shape) -> CanonExpr {

@@ -44,7 +44,7 @@ pub struct LinExpr {
     pub constant: DMatrix<f64>,
     /// Output shape of this expression.
     pub shape: Shape,
-    /// Opposing terms may have left a residual, so signs cannot prove bounds.
+    /// Cancellation or underflow may have changed a sign or erased a term.
     pub(in crate::canon) may_cancel: bool,
     /// Arithmetic on variable columns can affect a later subtraction.
     /// Adding a constant changes only the offset.
@@ -106,9 +106,9 @@ impl LinExpr {
         has_nonzero(self.constant.as_slice())
     }
 
-    /// Rounded columns can vanish through underflow instead of cancellation.
+    /// Domain checks also need a reliable offset after the columns cancel.
     pub(in crate::canon) fn is_reliable_constant(&self) -> bool {
-        !self.may_cancel && !self.rounded_coeffs && self.is_constant()
+        !self.may_cancel && self.is_constant()
     }
 
     /// Rounding can erase a nonzero term or leave a residual after cancellation.
@@ -150,12 +150,15 @@ impl LinExpr {
                 .any(|a| a.col_offsets().windows(2).any(|p| p[1] - p[0] > 1))
     }
 
+    fn entries(&self) -> impl Iterator<Item = f64> + '_ {
+        self.constant
+            .iter()
+            .chain(self.coeffs.values().flat_map(|a| a.values()))
+            .copied()
+    }
+
     pub(crate) fn is_finite(&self) -> bool {
-        self.constant.iter().all(|v| v.is_finite())
-            && self
-                .coeffs
-                .values()
-                .all(|c| c.values().iter().all(|v| v.is_finite()))
+        self.entries().all(f64::is_finite)
     }
 
     /// Get the output size (flattened).
@@ -410,6 +413,18 @@ impl LinExpr {
         }
     }
 
+    fn min_nonzero_abs(&self) -> f64 {
+        self.entries()
+            .filter(|&v| v != 0.0)
+            .map(f64::abs)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    // If even the smallest magnitudes give a nonzero product, no term can vanish.
+    pub(in crate::canon) fn product_may_underflow(&self, other: &Self) -> bool {
+        self.min_nonzero_abs() * other.min_nonzero_abs() == 0.0
+    }
+
     /// Scale by a scalar.
     pub fn scale(&self, scalar: f64) -> LinExpr {
         // Scaling an identity or selection matrix simply copies the factor.
@@ -433,7 +448,9 @@ impl LinExpr {
             coeffs,
             constant: &self.constant * scalar,
             shape: self.shape.clone(),
-            may_cancel: scalar != 0.0 && self.may_cancel,
+            may_cancel: scalar != 0.0
+                && (self.may_cancel
+                    || (scalar.abs() < 1.0 && scalar * self.min_nonzero_abs() == 0.0)),
             rounded_coeffs,
             rounded_offset: scalar != 0.0
                 && (self.rounded_offset || (scalar.abs() != 1.0 && self.has_offset())),

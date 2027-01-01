@@ -126,65 +126,34 @@ fn test_finish_solution_evaluates_original_objective() -> Result<()> {
 #[test]
 fn test_finish_solution_preserves_nonfinite_evaluation() -> Result<()> {
     let x = variable(());
-    let id = x.id();
-    for status in [
-        SolveStatus::Optimal,
-        SolveStatus::OptimalInaccurate,
-        SolveStatus::MaxIterations,
-        SolveStatus::MaxTime,
-    ] {
-        for primal in [0.0, -1.0] {
-            for (objective, at_zero) in [
-                (Objective::Minimize(-log(&x)), f64::INFINITY),
-                (Objective::Maximize(log(&x)), f64::NEG_INFINITY),
-            ] {
-                let mut solution = solution_fixture(status, Some(99.0));
-                solution.primal = Some([(id, Array::Scalar(primal))].into());
-                let result = finish_solution(solution, &objective)?;
-                assert_eq!(result.status, status);
-                assert!((x.value(&result)?.as_scalar()? - primal).abs() < 1e-12);
-                if primal == 0.0 {
-                    assert_eq!(result.value, Some(at_zero));
-                } else {
-                    assert!(result.value.unwrap().is_nan());
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn objective_recovery_uses_the_returned_point_at_domain_boundaries() -> Result<()> {
-    let x = variable(());
     let below = -1e-12;
+    let ratio = quad_over_lin(&x, &constant(0.0));
     for status in [
         SolveStatus::Optimal,
         SolveStatus::OptimalInaccurate,
         SolveStatus::MaxIterations,
         SolveStatus::MaxTime,
     ] {
-        for (objective, expected) in [
-            (Objective::Maximize(entropy(&x)), f64::NEG_INFINITY),
-            (Objective::Maximize(0.0 * entropy(&x)), f64::NAN),
-            (Objective::Maximize(log(&x)), f64::NAN),
-            (Objective::Minimize(power(&x, 3.0)), -1e-36),
-            (Objective::Maximize(sqrt(&x)), f64::NAN),
-            (
-                Objective::Minimize(quad_over_lin(&x, &constant(0.0))),
-                f64::INFINITY,
-            ),
+        for (primal, objective, expected) in [
+            (0.0, Objective::Minimize(-log(&x)), f64::INFINITY),
+            (0.0, Objective::Maximize(log(&x)), f64::NEG_INFINITY),
+            (-1.0, Objective::Minimize(-log(&x)), f64::NAN),
+            (-1.0, Objective::Maximize(log(&x)), f64::NAN),
+            (below, Objective::Maximize(entropy(&x)), f64::NEG_INFINITY),
+            (below, Objective::Maximize(0.0 * entropy(&x)), f64::NAN),
+            (below, Objective::Maximize(log(&x)), f64::NAN),
+            (below, Objective::Minimize(power(&x, 3.0)), -1e-36),
+            (below, Objective::Maximize(sqrt(&x)), f64::NAN),
+            (below, Objective::Minimize(ratio.clone()), f64::INFINITY),
         ] {
             let mut solution = solution_fixture(status, Some(99.0));
-            solution.primal = Some([(x.id(), Array::Scalar(below))].into());
+            solution.primal = Some([(x.id(), Array::Scalar(primal))].into());
             let result = finish_solution(solution, &objective)?;
             assert_eq!(result.status, status);
-            assert_abs_diff_eq!(x.value(&result)?.as_scalar()?, below);
+            assert_abs_diff_eq!(x.value(&result)?.as_scalar()?, primal);
             let value = result.value.unwrap();
             if expected.is_nan() {
                 assert!(value.is_nan());
-            } else if expected.is_infinite() {
-                assert_eq!(value, expected);
             } else {
                 approx::assert_relative_eq!(value, expected, epsilon = 0.0, max_relative = 1e-12);
             }

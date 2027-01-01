@@ -30,11 +30,6 @@ impl LinExpr {
         self
     }
 
-    // Multiplication preserves an exact zero offset.
-    pub(in crate::canon) fn product_rounds_offset(&self, other: &Self) -> bool {
-        (self.rounded_offset || self.has_offset()) && (other.rounded_offset || other.has_offset())
-    }
-
     /// Multiply elementwise by a constant after broadcasting.
     pub(crate) fn mul_elementwise(&self, factor: &Self) -> Self {
         // Each entry of c scales one row of every coefficient matrix.
@@ -68,9 +63,9 @@ impl LinExpr {
             coeffs,
             constant: c_shaped.component_mul(&self.constant),
             shape: self.shape.clone(),
-            may_cancel: self.may_cancel || factor.may_cancel,
+            may_cancel: self.may_cancel || factor.may_cancel || self.product_may_underflow(factor),
             rounded_coeffs: true,
-            rounded_offset: self.product_rounds_offset(factor),
+            rounded_offset: true,
         }
     }
 

@@ -96,11 +96,8 @@ impl CanonArgs<'_> {
             return value;
         };
         // After enforcing domains, drop zero blocks before products densify them.
-        x.coeffs.retain(|_, block| {
-            let nonzero = block.values().iter().any(|&v| v != 0.0);
-            x.may_cancel |= x.rounded_coeffs && !nonzero;
-            nonzero
-        });
+        x.coeffs
+            .retain(|_, block| block.values().iter().any(|&v| v != 0.0));
         // Overflow can hide a zero multiplier. Only then revisit curvature
         // to keep a computed constant's overflow in the affected entries.
         if x.coeffs
@@ -151,13 +148,11 @@ impl Canonicalize for atoms::Mul {
             _ => panic!("cannot canonicalize product of two non-constant expressions"),
         };
         if factor.shape.is_scalar_like() {
-            let rounded_offset =
-                matches!(&other, CanonExpr::Linear(l) if l.product_rounds_offset(&factor));
             let mut result = scale(other, factor.constant[(0, 0)], &factor.shape);
             if let CanonExpr::Linear(l) = &mut result {
                 l.may_cancel |= factor.may_cancel;
                 l.rounded_coeffs = true;
-                l.rounded_offset = rounded_offset;
+                l.rounded_offset = true;
             }
             return result;
         }
@@ -196,8 +191,7 @@ impl Canonicalize for atoms::MatMul {
             .try_matmul(&b.shape)
             .unwrap_or_else(|e| panic!("{e}"));
         // Each output entry sums products of the two operands.
-        let may_cancel = a.sum_may_cancel() || b.sum_may_cancel();
-        let rounded_offset = a.product_rounds_offset(&b);
+        let may_cancel = a.sum_may_cancel() || b.sum_may_cancel() || a.product_may_underflow(&b);
         let mut result = if a.coeffs.is_empty() {
             let left = if a.shape.is_vector() {
                 a.constant.transpose()
@@ -212,7 +206,7 @@ impl Canonicalize for atoms::MatMul {
         };
         result.may_cancel = may_cancel;
         result.rounded_coeffs = true;
-        result.rounded_offset = rounded_offset;
+        result.rounded_offset = true;
         CanonExpr::Linear(result)
     }
 }

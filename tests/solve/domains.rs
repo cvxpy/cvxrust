@@ -29,11 +29,7 @@ fn numerical_values_and_constant_domains_are_distinct() -> Result<()> {
         let solution = problem.solve()?;
         assert_eq!(solution.status, SolveStatus::Infeasible);
         let value = expr.value(&solution)?.as_scalar()?;
-        if expected.is_infinite() {
-            assert_eq!(value, expected);
-        } else {
-            approx::assert_abs_diff_eq!(value, expected, epsilon = 1e-12);
-        }
+        approx::assert_relative_eq!(value, expected, epsilon = 1e-12);
     }
     Ok(())
 }
@@ -153,6 +149,8 @@ fn affine_transformations_preserve_a_nonzero_norm() {
     let e = exp(&x);
     for weighted in [
         &e - constant(0.0),
+        &e + (constant(1.0) - constant(1.0)),
+        vstack(vec![e.clone(), entropy(&constant(0.0))]),
         (constant(1.0) + constant(1.0)) * &e,
         constant(vec![1.0, 1.0]) * &e,
         constant(vec![1.0, 0.0]) * &e,
@@ -169,30 +167,38 @@ fn affine_transformations_preserve_a_nonzero_norm() {
 }
 
 #[test]
-fn coefficient_underflow_allows_a_zero_positive_part() -> Result<()> {
+fn nonnegative_weights_preserve_a_positive_numerator() {
+    let x = variable(());
+    let y = VariableBuilder::new(2).nonneg().build();
+    for term in [sum(&y), dot(&ones(2), &y), 2.0 * (3.0 * sum(&y))] {
+        let q = quad_over_lin(&(exp(&x) + term), &constant(0.0));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([q.le(1.0)]));
+    }
+}
+
+#[test]
+fn coefficient_underflow_allows_a_zero_positive_part() {
     let x = variable(());
     let y = variable(());
     let tiny = f64::from_bits(1);
+    let problem = |input: &Expr| Problem::maximize(sqrt(&(-norm2(&pos(input)))));
     // Both terms equal tiny at the fixed point, but 0.5 * tiny rounds to zero.
     let difference = tiny * exp(&x) - 0.5 * (tiny * &y);
-    // Multiplying by a computed weight drops empty coefficient blocks.
     for input in [&difference * (constant(1.0) + constant(1.0)), difference] {
-        let solution = Problem::maximize(sqrt(&(-norm2(&pos(&input)))))
-            .subject_to([x.eq(0.0), y.eq(2.0)])
-            .solve()?;
-        assert_eq!(solution.status, SolveStatus::Optimal);
-        assert!(solution.value.unwrap().abs() < TOL);
+        solve_sign_attribute(&problem(&input).subject_to([x.eq(0.0), y.eq(2.0)]), 0.0);
     }
 
     // One coefficient of the same variable survives the multiplication.
     let v = VariableBuilder::new(2).nonneg().build();
-    let difference = tiny * exp(&x) + tiny * index(&v, 0) - 0.5 * (tiny * index(&v, 1));
-    let solution = Problem::maximize(sqrt(&(-norm2(&pos(&difference)))))
-        .subject_to([x.eq(0.0), index(&v, 0).eq(1.0), index(&v, 1).eq(4.0)])
-        .solve()?;
-    assert_eq!(solution.status, SolveStatus::Optimal);
-    assert!(solution.value.unwrap().abs() < TOL);
-    Ok(())
+    let weights = constant(vec![1.0, -0.5]);
+    for difference in [
+        tiny * exp(&x) + tiny * index(&v, 0) - 0.5 * (tiny * index(&v, 1)),
+        tiny * exp(&x) + dot(&weights, &(tiny * &v)),
+        tiny * exp(&x) + sum(&(&weights * (tiny * &v))),
+    ] {
+        let constraints = [x.eq(0.0), index(&v, 0).eq(1.0), index(&v, 1).eq(4.0)];
+        solve_sign_attribute(&problem(&difference).subject_to(constraints), 0.0);
+    }
 }
 
 #[test]
