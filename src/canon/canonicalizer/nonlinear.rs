@@ -222,7 +222,7 @@ impl Canonicalize for atoms::Log {
         // Place each (t, 1, x) in the exponential cone to enforce t <= log(x).
         let cx = args.linear();
         if ctx.violates_domain(&cx, Self::DOMAIN) {
-            return ctx.invalid_domain(cx.shape);
+            return ctx.invalid_domain(args.shared_id, cx.shape);
         }
         let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
 
@@ -253,7 +253,7 @@ impl Canonicalize for atoms::Entropy {
         // which gives t <= -x * log(x) = entropy(x) (hypograph)
         let cx = args.linear();
         if ctx.violates_domain(&cx, Self::DOMAIN) {
-            return ctx.invalid_domain(cx.shape);
+            return ctx.invalid_domain(args.shared_id, cx.shape);
         }
         let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
 
@@ -303,7 +303,7 @@ impl Canonicalize for atoms::Power {
         }
 
         if ctx.violates_domain(&cx, kind.domain()) {
-            return ctx.invalid_domain(cx.shape);
+            return ctx.invalid_domain(args.shared_id, cx.shape);
         }
         if kind == PowerKind::Convex {
             ctx.constraints
@@ -312,10 +312,10 @@ impl Canonicalize for atoms::Power {
 
         // For p < 0, the cone enforces t * x^(-p) >= 1, so t > 0.
         // For p > 1, a nonzero input proves t > 0 only for a single entry.
-        let sign = if kind == PowerKind::Negative
-            || (p > 1.0 && cx.shape.is_scalar_like() && ctx.excludes_zero(&cx))
-        {
+        let sign = if kind == PowerKind::Negative {
             AuxSign::Positive
+        } else if p > 1.0 && cx.shape.is_scalar_like() {
+            ctx.norm_bound_sign(&cx)
         } else {
             AuxSign::Nonnegative
         };

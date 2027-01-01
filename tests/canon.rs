@@ -51,6 +51,19 @@ fn shared_exponential_doublings_compile_like_explicit_scaling() -> Result<()> {
 }
 
 #[test]
+fn shared_invalid_domains_compile_like_a_single_use() -> Result<()> {
+    let x = VariableBuilder::new(()).nonpos().build();
+    for f in [-log(&x), -entropy(&(&x - constant(1.0))), power(&x, -1.0)] {
+        let single = Problem::minimize(f.clone()).compile()?;
+        let doubled = (0..10).fold(f, |v, _| &v + &v);
+        let repeated = Problem::minimize(doubled).compile()?;
+        assert_eq!(repeated.b().len(), single.b().len());
+        assert_eq!(repeated.solve()?.status, SolveStatus::Infeasible);
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_sums_reuse_elementwise_cones_and_input_bounds() -> Result<()> {
     let x = variable(3);
     // Only the sum holds a reference to each elementwise expression.
