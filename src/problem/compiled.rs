@@ -43,12 +43,11 @@ struct DualRecovery {
 impl CompiledProblem {
     pub(super) fn new(problem: &Problem, mut variables: Vec<(ExprId, Shape)>) -> Result<Self> {
         let original_count = variables.len();
-        let objective = match &problem.objective {
-            Objective::Minimize(e) => e.clone(),
-            Objective::Maximize(e) => -e.clone(),
-        };
         let mut domains = VariableDomains::default();
-        let canonical = canonicalize(&objective, true, &mut domains);
+        let canonical = match &problem.objective {
+            Objective::Minimize(e) => canonicalize(e, true, &mut domains),
+            Objective::Maximize(e) => canonicalize(&-e, true, &mut domains),
+        };
         let quadratic = canonical.expr.into_quadratic();
         variables.extend(canonical.aux_vars);
         let mut cones = canonical.constraints;

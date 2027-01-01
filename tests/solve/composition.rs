@@ -103,6 +103,39 @@ fn nested_exponential_has_minimum_e() -> Result<()> {
 }
 
 #[test]
+fn shared_exponential_preserves_objective_and_bound_dual() -> Result<()> {
+    let x = variable(());
+    let doubled = (0..3).fold(exp(&x), |f, _| &f + &f);
+    check_minimum(&x, &doubled, 8.0, 8.0)
+}
+
+#[test]
+fn shared_exponential_preserves_constraint_duals_across_compilations() -> Result<()> {
+    let x = variable(());
+    let e = exp(&x);
+    let loose = e.le(2.0);
+    let tight = e.le(1.0);
+    // At x = 0, the active bound offsets the objective slope of -1.
+    let problem = Problem::minimize(&e - 2.0 * &x).subject_to([loose.clone(), tight.clone()]);
+    let first = problem.compile()?;
+    let second = problem.compile()?;
+    for compiled in [&first, &second] {
+        let exponentials = compiled.cones().iter().filter(|c| **c == Cone::Exponential);
+        assert_eq!(exponentials.count(), 1);
+        assert_eq!(compiled.b().len(), 6);
+        assert_eq!(compiled.q().len(), 2);
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), 1.0, epsilon = TOL);
+        let loose_dual = loose.dual_value(&solution)?.as_scalar()?;
+        let tight_dual = tight.dual_value(&solution)?.as_scalar()?;
+        assert_abs_diff_eq!(loose_dual, 0.0, epsilon = TOL);
+        assert_abs_diff_eq!(tight_dual, 1.0, epsilon = TOL);
+    }
+    Ok(())
+}
+
+#[test]
 fn exponential_preserves_inner_domain() {
     let x = variable(());
     assert_infeasible(Problem::minimize(exp(&power(&x, -1.0))).subject_to([x.eq(-1.0)]));
@@ -161,6 +194,7 @@ fn quadratic_ratio_rejects_an_unattainable_origin() {
     let e = exp(&x);
     let vector = exp(&variable(2));
     // With x unbounded below, exp(x) approaches zero but never reaches it.
+    assert_infeasible(Problem::minimize(e.clone()).subject_to([quad_over_lin(&e, &zero).le(1.0)]));
     for ratio in [
         quad_over_lin(&e, &zero),
         quad_over_lin(&(&e + &zero), &zero),

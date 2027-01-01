@@ -145,7 +145,12 @@ impl Canonicalize for atoms::Exp {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (x, 1, t) in the exponential cone to enforce t >= exp(x).
         let cx = args.linear();
-        let t = ctx.new_aux_var(cx.shape.clone(), AuxSign::Positive);
+        let (id, t) = ctx.new_aux_var_with_id(cx.shape.clone(), AuxSign::Positive);
+        if let Some(expr_id) = args.shared_id {
+            ctx.domains
+                .exp_epigraphs
+                .insert(expr_id, (id, t.shape.clone()));
+        }
 
         // Add one exp cone constraint per element
         let n = cx.size();

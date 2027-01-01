@@ -34,6 +34,44 @@ fn nested_norms_compile_on_a_small_stack() {
 }
 
 #[test]
+fn shared_exponential_doublings_compile_like_explicit_scaling() -> Result<()> {
+    let x = variable(());
+    let e = exp(&x);
+    for k in [0, 3, 7, 10, 14] {
+        let doubled = (0..k).fold(e.clone(), |f, _| &f + &f);
+        let compiled = Problem::minimize(doubled).compile()?;
+        let scaled = Problem::minimize(2.0_f64.powi(k) * &e).compile()?;
+        assert_eq!(compiled.cones(), scaled.cones());
+        assert!(compiled.cones().contains(&Cone::Exponential));
+        assert_eq!(compiled.b().len(), 4);
+        assert_eq!(compiled.q().len(), 2);
+        assert_abs_diff_eq!(compiled.q(), scaled.q(), epsilon = 1e-12);
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_sum_reuses_vector_exponential_and_its_input_cones() -> Result<()> {
+    let x = variable(3);
+    // Only the sum holds a reference to the exponential.
+    let f = sum(&exp(&abs(&x)));
+    let doubled = Problem::minimize(&f + &f).compile()?;
+    let scaled = Problem::minimize(2.0 * &f).compile()?;
+    assert_eq!(doubled.cones(), scaled.cones());
+    assert_abs_diff_eq!(doubled.q(), scaled.q(), epsilon = 1e-12);
+    Ok(())
+}
+
+#[test]
+fn separately_constructed_exponentials_keep_separate_cones() -> Result<()> {
+    let x = variable(());
+    let compiled = Problem::minimize(exp(&x) + exp(&x)).compile()?;
+    let exponentials = compiled.cones().iter().filter(|c| **c == Cone::Exponential);
+    assert_eq!(exponentials.count(), 2);
+    Ok(())
+}
+
+#[test]
 fn shared_square_uses_native_and_conic_forms_in_one_objective() -> Result<()> {
     let x = variable(());
     let q = sum_squares(&x);
