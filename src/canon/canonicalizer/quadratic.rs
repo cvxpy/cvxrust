@@ -190,7 +190,7 @@ impl CanonContext<'_> {
     // An upper bound on a nonnegative convex input or a lower bound on a
     // nonpositive concave input can only increase the squared norm.
     fn squared_norm_epigraph(&mut self, x: &LinExpr, y: &LinExpr) -> LinExpr {
-        let t = self.norm_bound(x);
+        let t = self.norm_bound(x, None);
         // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2 with t, y >= 0.
         // At y = 0 this forces x = 0 and permits t = 0.
         let soc_t = t.add(y);
@@ -203,7 +203,7 @@ impl CanonContext<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::canon::{ConeConstraint, LinExpr, VariableDomains, canonicalize};
+    use crate::canon::{CanonState, ConeConstraint, LinExpr, canonicalize};
     use crate::dcp::PsdStatus;
     use crate::prelude::*;
     use crate::problem::tests::{assert_infeasible, solve};
@@ -215,7 +215,7 @@ mod tests {
     fn signed_nonlinear_square_objectives_use_a_cone() {
         let x = variable(2);
         for input in [exp(&x), -exp(&x)] {
-            let result = canonicalize(&sum_squares(&input), true, &mut VariableDomains::default());
+            let result = canonicalize(&sum_squares(&input), true, &mut CanonState::default());
             assert!(matches!(result.expr, super::CanonExpr::Linear(_)));
             assert!(result.constraints.iter().any(
                 |cone| matches!(cone, ConeConstraint::SecondOrder { x, .. } if x.size() == 3)
@@ -235,7 +235,7 @@ mod tests {
         let x = variable(map.ncols());
         let id = x.id();
         let q = quad_form(&matmul(&constant(map.clone()), &x), p);
-        let native = canonicalize(&q, true, &mut VariableDomains::default())
+        let native = canonicalize(&q, true, &mut CanonState::default())
             .expr
             .into_quadratic();
         assert_abs_diff_eq!(
@@ -243,7 +243,7 @@ mod tests {
             expected,
             epsilon = 1e-12
         );
-        let cone = canonicalize(&q, false, &mut VariableDomains::default());
+        let cone = canonicalize(&q, false, &mut CanonState::default());
         let soc = cone
             .constraints
             .iter()
@@ -610,7 +610,7 @@ mod tests {
                     let mut canonical = canonicalize(
                         &(sign * problem.objective().expr()),
                         true,
-                        &mut VariableDomains::default(),
+                        &mut CanonState::default(),
                     );
                     // A fixed scalar also permits solving the constant native objective.
                     let fixed = variable(());

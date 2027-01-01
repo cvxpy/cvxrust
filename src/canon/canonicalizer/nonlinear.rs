@@ -9,8 +9,8 @@ use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConst
 use crate::atoms::{self, Atom};
 use crate::canon::LinExpr;
 use crate::dcp::Sign;
-use crate::expr::InducedNorm;
 use crate::expr::power::PowerKind;
+use crate::expr::{ExprId, InducedNorm};
 
 impl Canonicalize for atoms::Norm1 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -21,7 +21,7 @@ impl Canonicalize for atoms::Norm1 {
 impl Canonicalize for atoms::Norm2 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let x = args.linear();
-        let t = ctx.norm_bound(&x);
+        let t = ctx.norm_bound(&x, args.shared_id);
         ctx.constraints
             .push(ConeConstraint::SecondOrder { t: t.clone(), x });
         CanonExpr::Linear(t)
@@ -30,7 +30,7 @@ impl Canonicalize for atoms::Norm2 {
 
 impl Canonicalize for atoms::NormInf {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        CanonExpr::Linear(ctx.norm_inf(&args.linear()))
+        CanonExpr::Linear(ctx.norm_inf(&args.linear(), args.shared_id))
     }
 }
 
@@ -41,7 +41,7 @@ impl Canonicalize for atoms::MatrixNorm {
             InducedNorm::Infinity => 1,
         };
         let sums = ctx.absolute_value(args.linear()).sum_axis(axis);
-        CanonExpr::Linear(ctx.norm_inf(&sums))
+        CanonExpr::Linear(ctx.norm_inf(&sums, None))
     }
 }
 
@@ -106,9 +106,9 @@ impl CanonContext<'_> {
         }
     }
 
-    fn norm_inf(&mut self, x: &LinExpr) -> LinExpr {
+    fn norm_inf(&mut self, x: &LinExpr, shared_id: Option<ExprId>) -> LinExpr {
         // One scalar bounds the absolute value of every entry.
-        let t = self.norm_bound(x);
+        let t = self.norm_bound(x, shared_id);
         let bound = t.expand_scalar(x.shape.clone());
         self.constraints.push(ConeConstraint::Nonnegative {
             a: bound.add(&x.neg()),
@@ -145,7 +145,7 @@ impl Canonicalize for atoms::Exp {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (x, 1, t) in the exponential cone to enforce t >= exp(x).
         let cx = args.linear();
-        let t = ctx.new_aux_var(cx.shape.clone(), AuxSign::Positive);
+        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Positive);
 
         // Add one exp cone constraint per element
         let n = cx.size();
@@ -170,9 +170,7 @@ impl Canonicalize for atoms::Log {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (t, 1, x) in the exponential cone to enforce t <= log(x).
         let cx = args.linear();
-
-        // Create auxiliary variable t for the result
-        let t = ctx.new_aux_var(cx.shape.clone(), AuxSign::Free);
+        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
 
         // Add one exp cone constraint per element
         let n = cx.size();
@@ -200,9 +198,7 @@ impl Canonicalize for atoms::Entropy {
         // Using exp cone: (t, x, 1) in K_{exp} means x * exp(t/x) <= 1
         // which gives t <= -x * log(x) = entropy(x) (hypograph)
         let cx = args.linear();
-
-        // Create auxiliary variable t for the result
-        let t = ctx.new_aux_var(cx.shape.clone(), AuxSign::Free);
+        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
 
         // Add one exp cone constraint per element
         let n = cx.size();

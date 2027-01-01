@@ -342,7 +342,7 @@ impl Canonicalize for atoms::Cumsum {
 
 #[cfg(test)]
 mod tests {
-    use crate::canon::{VariableDomains, canonicalize};
+    use crate::canon::{CanonState, canonicalize};
     use crate::prelude::*;
     use crate::problem::tests::{assert_infeasible, solve};
     use nalgebra::DMatrix;
@@ -353,7 +353,7 @@ mod tests {
         let a = 0.0 * &x + ones(3);
         let w = ones(3);
         for product in [&w * &a, &a * &w, matmul(&ones((1, 3)), &a), dot(&a, &w)] {
-            let result = canonicalize(&product, false, &mut VariableDomains::default());
+            let result = canonicalize(&product, false, &mut CanonState::default());
             assert!(result.expr.as_linear().coeffs.is_empty());
         }
     }
@@ -423,7 +423,7 @@ mod tests {
                         &Problem::minimize(objective.clone()).subject_to([x.eq(1.0)]),
                         expected,
                     );
-                    let canonical = canonicalize(&product, false, &mut VariableDomains::default());
+                    let canonical = canonicalize(&product, false, &mut CanonState::default());
                     assert_eq!(canonical.expr.as_linear().shape, product.shape());
                     let infeasible = Problem::minimize(objective).subject_to([x.le(-1.0)]);
                     assert_infeasible(infeasible);
@@ -449,7 +449,7 @@ mod tests {
                 &Problem::minimize(sum(&diag(&product))).subject_to([x.eq(1.0)]),
                 expected,
             );
-            let canonical = canonicalize(&product, false, &mut VariableDomains::default());
+            let canonical = canonicalize(&product, false, &mut CanonState::default());
             assert_eq!(canonical.expr.as_linear().shape, product.shape());
         }
     }

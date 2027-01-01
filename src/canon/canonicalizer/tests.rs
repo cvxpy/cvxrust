@@ -49,7 +49,7 @@ fn test_sign_attribute_fresh_domains() {
         ] {
             // Fresh state must return the complete domain on each call.
             for _ in 0..2 {
-                let result = canonicalize(&expr, false, &mut VariableDomains::default());
+                let result = canonicalize(&expr, false, &mut CanonState::default());
                 assert!(result.aux_vars.is_empty());
                 assert_eq!(result.constraints.len(), bounds);
                 assert!(sign_attribute_domain_contains(&result, id, 0.0));
@@ -71,11 +71,11 @@ fn test_sign_attribute_shared_domains_preserve_later_bounds() {
     let raw = variable(());
     let positive = raw.with_variable_data(|v| v.nonneg = true);
     let negative = raw.with_variable_data(|v| v.nonpos = true);
-    let mut domains = VariableDomains::default();
+    let mut state = CanonState::default();
 
-    let first = canonicalize(&positive, false, &mut domains);
-    let repeated = canonicalize(&positive, false, &mut domains);
-    let opposite = canonicalize(&negative, false, &mut domains);
+    let first = canonicalize(&positive, false, &mut state);
+    let repeated = canonicalize(&positive, false, &mut state);
+    let opposite = canonicalize(&negative, false, &mut state);
 
     assert_eq!(first.constraints.len(), 1);
     assert!(repeated.constraints.is_empty());
@@ -89,8 +89,8 @@ fn test_sign_attribute_shared_domains_preserve_later_bounds() {
 
 #[test]
 fn zero_exclusion_allows_cancellation_and_ignores_zero_coefficients() {
-    let mut domains = VariableDomains::default();
-    let mut ctx = CanonContext::new(&mut domains);
+    let mut state = CanonState::default();
+    let mut ctx = CanonContext::new(&mut state);
     let x = variable(());
     let y = variable(());
     let z = VariableBuilder::new(()).nonneg().build();
@@ -116,7 +116,7 @@ fn zero_exclusion_allows_cancellation_and_ignores_zero_coefficients() {
 #[test]
 fn test_canonicalize_variable() {
     let x = variable(5);
-    let result = canonicalize(&x, false, &mut VariableDomains::default());
+    let result = canonicalize(&x, false, &mut CanonState::default());
     assert!(result.constraints.is_empty());
     assert!(matches!(result.expr, CanonExpr::Linear(_)));
 }
@@ -127,7 +127,7 @@ fn test_canonicalize_cumsum_raw_axis_one_scalar_and_vector() {
         let x = variable(shape.clone());
         let x_id = x.id();
         let expr = Expr::atom(crate::atoms::Cumsum(x, Some(1)));
-        let result = canonicalize(&expr, false, &mut VariableDomains::default());
+        let result = canonicalize(&expr, false, &mut CanonState::default());
         assert_eq!(result.expr.as_linear().shape, shape);
         assert_eq!(result.aux_vars.len(), 1);
         assert_eq!(result.constraints.len(), shape.size());
@@ -151,21 +151,21 @@ fn test_canonicalize_cumsum_raw_axis_one_scalar_and_vector() {
 #[should_panic]
 fn test_canonicalize_cumsum_invalid_axis_constant() {
     let expr = Expr::atom(crate::atoms::Cumsum(constant(1.0), Some(2)));
-    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+    let _ = canonicalize(&expr, false, &mut CanonState::default());
 }
 
 #[test]
 #[should_panic]
 fn test_canonicalize_cumsum_invalid_axis_variable() {
     let expr = Expr::atom(crate::atoms::Cumsum(variable((2, 3)), Some(2)));
-    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+    let _ = canonicalize(&expr, false, &mut CanonState::default());
 }
 
 #[test]
 fn test_canonicalize_norm2() {
     let x = variable(5);
     let n = crate::norm2(&x);
-    let result = canonicalize(&n, false, &mut VariableDomains::default());
+    let result = canonicalize(&n, false, &mut CanonState::default());
     // The auxiliary variable t satisfies t >= 0 and ||x||_2 <= t.
     assert_eq!(result.constraints.len(), 2);
     assert_eq!(result.aux_vars.len(), 1);
@@ -175,7 +175,7 @@ fn test_canonicalize_norm2() {
 fn test_canonicalize_sum_squares_objective() {
     let x = variable(5);
     let s = Expr::atom(crate::atoms::SumSquares(x));
-    let result = canonicalize(&s, true, &mut VariableDomains::default());
+    let result = canonicalize(&s, true, &mut CanonState::default());
     assert!(matches!(result.expr, CanonExpr::Quadratic(_)));
     assert!(result.constraints.is_empty());
     assert!(result.aux_vars.is_empty());
@@ -193,7 +193,7 @@ fn test_canonicalize_quad_form_affine_variable_blocks_and_stuffing() {
     let p = constant(nalgebra::DMatrix::from_vec(2, 2, vec![2.0, 1.0, 1.0, 2.0]));
     let x = matmul(&a, &u) + matmul(&b, &v) + offset;
 
-    let result = canonicalize(&quad_form(&x, &p), true, &mut VariableDomains::default());
+    let result = canonicalize(&quad_form(&x, &p), true, &mut CanonState::default());
     assert!(result.constraints.is_empty());
     assert!(result.aux_vars.is_empty());
     let CanonExpr::Quadratic(q) = result.expr else {
@@ -274,11 +274,7 @@ fn test_canonicalize_quad_form_rectangular_map_with_and_without_offset() {
         (mapped.clone(), [0.0, 0.0, 0.0], 0.0),
         (mapped + constant(vec![1.0, -2.0]), [0.0, 6.0, -18.0], 6.0),
     ] {
-        let result = canonicalize(
-            &quad_form(&argument, &p),
-            true,
-            &mut VariableDomains::default(),
-        );
+        let result = canonicalize(&quad_form(&argument, &p), true, &mut CanonState::default());
         assert!(result.constraints.is_empty());
         assert!(result.aux_vars.is_empty());
         let CanonExpr::Quadratic(q) = result.expr else {
@@ -309,7 +305,7 @@ fn test_canonicalize_quad_form_objective_composition_stays_native() {
         (-(&concave + 2.0 * &x), 2.0, -2.0, 0.0),
         (-2.0 * (&concave - 3.0 * &x) + &convex, 7.0, 6.0, 0.0),
     ] {
-        let result = canonicalize(&objective, true, &mut VariableDomains::default());
+        let result = canonicalize(&objective, true, &mut CanonState::default());
         assert!(result.constraints.is_empty());
         assert!(result.aux_vars.is_empty());
         let CanonExpr::Quadratic(q) = result.expr else {
@@ -346,11 +342,7 @@ fn test_canonicalize_quad_form_constant_objective() {
         ),
         (constant(2.0), constant(3.0), 12.0),
     ] {
-        let result = canonicalize(
-            &quad_form(&argument, &p),
-            true,
-            &mut VariableDomains::default(),
-        );
+        let result = canonicalize(&quad_form(&argument, &p), true, &mut CanonState::default());
         assert!(result.constraints.is_empty());
         assert!(result.aux_vars.is_empty());
         let q = result.expr.into_quadratic();
@@ -373,8 +365,7 @@ fn test_canonicalize_quad_form_zero_preserves_variable_domains() {
         for p in matrices {
             let objective = quad_form(&(&x + constant(2.0)), &p);
             for for_objective in [false, true] {
-                let result =
-                    canonicalize(&objective, for_objective, &mut VariableDomains::default());
+                let result = canonicalize(&objective, for_objective, &mut CanonState::default());
                 assert!(result.aux_vars.is_empty());
                 assert_eq!(result.constraints.len(), 1);
                 assert!(!sign_attribute_domain_contains(&result, id, -1.0));
@@ -402,13 +393,13 @@ fn test_canonicalize_semidefinite_native_and_cone_agree() {
                 let x = variable(2);
                 let id = x.id();
                 let expression = quad_form(&x, &p);
-                let native = canonicalize(&expression, true, &mut VariableDomains::default());
+                let native = canonicalize(&expression, true, &mut CanonState::default());
                 assert!(native.aux_vars.is_empty());
                 assert!(native.constraints.is_empty());
                 let q = native.expr.into_quadratic();
                 let native_matrix = csc_to_dense(&q.quad_coeffs[&(id, id)]);
 
-                let cone = canonicalize(&expression, false, &mut VariableDomains::default());
+                let cone = canonicalize(&expression, false, &mut CanonState::default());
                 let soc_x = cone
                     .constraints
                     .iter()
@@ -450,7 +441,7 @@ fn test_canonicalize_sum_squares_composed_objectives_stay_native() {
         ),
         (-(-sum_squares(&residual) + sum(&x)), 1.0, [-3.0, 3.0], 5.0),
     ] {
-        let result = canonicalize(&objective, true, &mut VariableDomains::default());
+        let result = canonicalize(&objective, true, &mut CanonState::default());
         assert!(result.constraints.is_empty());
         assert!(result.aux_vars.is_empty());
         let CanonExpr::Quadratic(q) = result.expr else {
@@ -472,7 +463,7 @@ fn test_canonicalize_power_identity_preserves_native_quadratic_objective() {
     let x = variable(2);
     let id = x.id();
     let objective = power(&sum_squares(&(&x - constant(vec![1.0, -2.0]))), 1.0);
-    let result = canonicalize(&objective, true, &mut VariableDomains::default());
+    let result = canonicalize(&objective, true, &mut CanonState::default());
 
     assert!(result.constraints.is_empty());
     assert!(result.aux_vars.is_empty());
@@ -500,7 +491,7 @@ fn test_canonicalize_power_input_domains_preserve_shape_and_offsets() {
             (4.0, false),
             (6.0, false),
         ] {
-            let result = canonicalize(&power(&input, p), false, &mut VariableDomains::default());
+            let result = canonicalize(&power(&input, p), false, &mut CanonState::default());
             assert_eq!(result.expr.as_linear().shape, shape);
             let bounds: Vec<_> = result
                 .constraints
@@ -539,7 +530,7 @@ fn test_canonicalize_power_zero_preserves_operand_domains() {
     let x = variable(3);
     let id = x.id();
     let expression = power(&power(&x, 3.0), 0.0);
-    let result = canonicalize(&expression, false, &mut VariableDomains::default());
+    let result = canonicalize(&expression, false, &mut CanonState::default());
 
     let linear = result.expr.as_linear();
     assert_eq!(linear.shape, x.shape());
@@ -569,7 +560,7 @@ fn test_canonicalize_power_cone_parameters_remain_strictly_inside_unit_interval(
         2.0,
         f64::MAX,
     ] {
-        let result = canonicalize(&power(&x, p), false, &mut VariableDomains::default());
+        let result = canonicalize(&power(&x, p), false, &mut CanonState::default());
         let parameters: Vec<_> = result
             .constraints
             .iter()
@@ -603,7 +594,7 @@ fn test_canonicalize_empty_slices_and_sums() {
             }
             for expr in expressions {
                 let expected = expr.shape();
-                let result = canonicalize(&expr, false, &mut VariableDomains::default());
+                let result = canonicalize(&expr, false, &mut CanonState::default());
                 let linear = result.expr.as_linear();
                 assert_eq!(linear.shape, expected);
                 assert_eq!(linear.constant.shape(), (expected.rows(), expected.cols()));
@@ -642,7 +633,7 @@ fn test_canonicalize_direct_add_preserves_empty_broadcast_axes() {
                 (sum_axis(&expression, 1), Shape::vector(target_shape.rows())),
             ];
             for (expression, expected) in reductions {
-                let result = canonicalize(&expression, false, &mut VariableDomains::default());
+                let result = canonicalize(&expression, false, &mut CanonState::default());
                 let linear = result.expr.as_linear();
                 assert_eq!(linear.shape, expected);
                 assert_eq!(linear.constant.shape(), (expected.rows(), expected.cols()));
@@ -657,7 +648,7 @@ fn test_canonicalize_direct_add_preserves_empty_broadcast_axes() {
 #[test]
 fn test_canonicalize_sum_axis_vector_returns_scalar() {
     let x = variable(3);
-    let result = canonicalize(&sum_axis(&x, 0), false, &mut VariableDomains::default());
+    let result = canonicalize(&sum_axis(&x, 0), false, &mut CanonState::default());
 
     assert_eq!(result.expr.as_linear().shape, Shape::scalar());
 }
@@ -669,7 +660,7 @@ fn test_canonicalize_sum_axis_invalid_direct_expr_panics() {
     let _ = canonicalize(
         &Expr::atom(crate::atoms::Sum(x, Some(2))),
         false,
-        &mut VariableDomains::default(),
+        &mut CanonState::default(),
     );
 }
 
@@ -678,7 +669,7 @@ fn test_canonicalize_sum_axis_invalid_direct_expr_panics() {
 fn test_canonicalize_reshape_size_mismatch_direct_expr_panics() {
     let x = variable(3);
     let expr = Expr::atom(crate::atoms::Reshape(x, Shape::matrix(2, 2)));
-    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+    let _ = canonicalize(&expr, false, &mut CanonState::default());
 }
 
 #[test]
@@ -687,7 +678,7 @@ fn test_canonicalize_vstack_mismatched_columns_direct_expr_panics() {
     let x = variable((2, 3));
     let y = variable((3, 2));
     let expr = Expr::atom(crate::atoms::VStack(vec![x, y]));
-    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+    let _ = canonicalize(&expr, false, &mut CanonState::default());
 }
 
 #[test]
@@ -696,7 +687,7 @@ fn test_canonicalize_hstack_mismatched_rows_direct_expr_panics() {
     let x = variable((2, 3));
     let y = variable((3, 3));
     let expr = Expr::atom(crate::atoms::HStack(vec![x, y]));
-    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+    let _ = canonicalize(&expr, false, &mut CanonState::default());
 }
 
 #[test]
@@ -705,7 +696,7 @@ fn test_canonicalize_maximum_empty_direct_expr_panics() {
     let _ = canonicalize(
         &Expr::atom(crate::atoms::Maximum(Vec::new())),
         false,
-        &mut VariableDomains::default(),
+        &mut CanonState::default(),
     );
 }
 
@@ -714,7 +705,7 @@ fn test_canonicalize_maximum_direct_expr_broadcasts_scalar_to_vector() {
     let x = variable(3);
     let y = variable(());
     let expr = Expr::atom(crate::atoms::Maximum(vec![x, y]));
-    let result = canonicalize(&expr, false, &mut VariableDomains::default());
+    let result = canonicalize(&expr, false, &mut CanonState::default());
 
     assert_eq!(result.expr.as_linear().shape, Shape::vector(3));
 }
@@ -725,7 +716,7 @@ fn test_canonicalize_maximum_direct_expr_incompatible_shapes_panics() {
     let x = variable(2);
     let y = variable(3);
     let expr = Expr::atom(crate::atoms::Maximum(vec![x, y]));
-    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+    let _ = canonicalize(&expr, false, &mut CanonState::default());
 }
 
 #[test]
@@ -734,7 +725,7 @@ fn test_canonicalize_minimum_empty_direct_expr_panics() {
     let _ = canonicalize(
         &Expr::atom(crate::atoms::Minimum(Vec::new())),
         false,
-        &mut VariableDomains::default(),
+        &mut CanonState::default(),
     );
 }
 
@@ -743,7 +734,7 @@ fn test_canonicalize_minimum_direct_expr_broadcasts_scalar_to_vector() {
     let x = variable(3);
     let y = variable(());
     let expr = Expr::atom(crate::atoms::Minimum(vec![x, y]));
-    let result = canonicalize(&expr, false, &mut VariableDomains::default());
+    let result = canonicalize(&expr, false, &mut CanonState::default());
 
     assert_eq!(result.expr.as_linear().shape, Shape::vector(3));
 }
@@ -754,7 +745,7 @@ fn test_canonicalize_minimum_direct_expr_incompatible_shapes_panics() {
     let x = variable(2);
     let y = variable(3);
     let expr = Expr::atom(crate::atoms::Minimum(vec![x, y]));
-    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+    let _ = canonicalize(&expr, false, &mut CanonState::default());
 }
 
 #[test]
@@ -765,7 +756,7 @@ fn test_canonicalize_matmul_preserves_vector_result_shape() {
         vec![1.0, 3.0, 5.0, 2.0, 4.0, 6.0],
     ));
     let x = variable(3);
-    let result = canonicalize(&matmul(&a, &x), false, &mut VariableDomains::default());
+    let result = canonicalize(&matmul(&a, &x), false, &mut CanonState::default());
 
     assert_eq!(result.expr.as_linear().shape, Shape::vector(2));
 }
@@ -778,7 +769,7 @@ fn test_canonicalize_matmul_preserves_column_matrix_result_shape() {
         vec![1.0, 3.0, 5.0, 2.0, 4.0, 6.0],
     ));
     let x = variable((3, 1));
-    let result = canonicalize(&matmul(&a, &x), false, &mut VariableDomains::default());
+    let result = canonicalize(&matmul(&a, &x), false, &mut CanonState::default());
 
     assert_eq!(result.expr.as_linear().shape, Shape::matrix(2, 1));
 }
@@ -829,7 +820,7 @@ fn test_canonicalize_constant_matmul_preserves_shapes_and_values() {
         ),
     ] {
         let product = matmul(&a, &b);
-        let result = canonicalize(&product, false, &mut VariableDomains::default());
+        let result = canonicalize(&product, false, &mut CanonState::default());
         let lin = result.expr.as_linear();
         assert_eq!(product.shape(), shape);
         assert_eq!(lin.shape, shape);
@@ -849,7 +840,7 @@ fn products_of_zero_expressions_release_variable_columns() {
     let x = 0.0 * variable(32);
     let y = 0.0 * variable(32);
     for product in [&x * &y, matmul(&x, &y)] {
-        let result = canonicalize(&product, false, &mut VariableDomains::default());
+        let result = canonicalize(&product, false, &mut CanonState::default());
         let value = result.expr.as_linear();
         assert!(value.coeffs.is_empty());
         assert_eq!(value.shape, product.shape());
@@ -885,7 +876,7 @@ fn test_canonicalize_mul_sees_promoted_scalar_constant_privately() {
     let promoted = promote(&constant(3.0), (2, 2));
     assert!(promoted.constant_value().is_none());
 
-    let result = canonicalize(&(promoted * x), false, &mut VariableDomains::default());
+    let result = canonicalize(&(promoted * x), false, &mut CanonState::default());
     let lin = result.expr.as_linear();
     let coeff = csc_to_dense(&lin.coeffs[&x_id]);
 
@@ -919,7 +910,7 @@ fn test_canonicalize_mul_scalar_coefficients_preserve_native_quadratic() {
             Expr::atom(crate::atoms::Mul([coefficient.clone(), quadratic.clone()])),
             Expr::atom(crate::atoms::Mul([quadratic.clone(), coefficient])),
         ] {
-            let result = canonicalize(&expression, true, &mut VariableDomains::default());
+            let result = canonicalize(&expression, true, &mut CanonState::default());
             assert!(result.aux_vars.is_empty());
             assert!(result.constraints.is_empty());
             let CanonExpr::Quadratic(q) = result.expr else {
@@ -952,7 +943,7 @@ fn test_canonicalize_division_preserves_native_quadratic() {
         constant(1.0) + constant(2.0),
     ] {
         let objective = sum_squares(&x) / divisor;
-        let result = canonicalize(&objective, true, &mut VariableDomains::default());
+        let result = canonicalize(&objective, true, &mut CanonState::default());
         assert!(result.aux_vars.is_empty());
         assert!(result.constraints.is_empty());
         let CanonExpr::Quadratic(q) = result.expr else {
@@ -976,7 +967,7 @@ fn test_canonicalize_mul_direct_constant_broadcast() {
     let expected = DMatrix::from_vec(2, 3, vec![8.0, -2.0, -12.0, 3.0, 0.0, 0.0]);
     for (a, b) in [(&row, &column), (&column, &row)] {
         let expr = Expr::atom(crate::atoms::Mul([a.clone(), b.clone()]));
-        let result = canonicalize(&expr, false, &mut VariableDomains::default());
+        let result = canonicalize(&expr, false, &mut CanonState::default());
         let lin = result.expr.as_linear();
         assert_eq!(lin.shape, expr.shape());
         assert!(lin.coeffs.is_empty());
@@ -993,7 +984,7 @@ fn test_canonicalize_mul_direct_incompatible_shapes() {
         constant(nalgebra::DMatrix::from_vec(2, 3, vec![1.0; 6])),
         variable((3, 2)),
     ]));
-    let _ = canonicalize(&expr, false, &mut VariableDomains::default());
+    let _ = canonicalize(&expr, false, &mut CanonState::default());
 }
 
 #[test]
@@ -1001,7 +992,7 @@ fn test_canonicalize_mul_direct_incompatible_shapes() {
 fn test_canonicalize_variable_product_panics() {
     let x = variable(2);
     let y = variable(2);
-    let _ = canonicalize(&(&x * &y), false, &mut VariableDomains::default());
+    let _ = canonicalize(&(&x * &y), false, &mut CanonState::default());
 }
 
 #[test]
@@ -1016,7 +1007,7 @@ fn test_canonicalize_invalid_matmul_shape_panics() {
     let _ = canonicalize(
         &Expr::atom(crate::atoms::MatMul([a, x])),
         false,
-        &mut VariableDomains::default(),
+        &mut CanonState::default(),
     );
 }
 
@@ -1025,5 +1016,5 @@ fn test_canonicalize_invalid_matmul_shape_panics() {
 fn test_canonicalize_variable_matmul_panics() {
     let x = variable((2, 2));
     let y = variable((2, 2));
-    let _ = canonicalize(&matmul(&x, &y), false, &mut VariableDomains::default());
+    let _ = canonicalize(&matmul(&x, &y), false, &mut CanonState::default());
 }

@@ -110,7 +110,7 @@ impl CanonExpr {
         }
     }
 
-    fn neg(self) -> Self {
+    pub(crate) fn neg(self) -> Self {
         match self {
             Self::Linear(l) => Self::Linear(l.neg()),
             Self::Quadratic(q) => Self::Quadratic(q.scale(-1.0)),
@@ -134,19 +134,26 @@ impl CanonExpr {
     }
 }
 
-/// Implicit variable bounds already emitted during canonicalization.
+/// Variable bounds and shared auxiliary variables emitted in one compilation.
 ///
 /// Create fresh state with [`Self::default`] for each independent problem.
 /// Reuse it across expressions in the same problem, retaining the constraints
-/// returned by every call to [`canonicalize`]. The state tracks emitted bounds
-/// but does not store the constraints themselves.
+/// and auxiliary variables returned by every call to [`canonicalize`].
 #[derive(Default)]
-pub struct VariableDomains {
+pub struct CanonState {
     nonneg: HashSet<ExprId>,
     nonpos: HashSet<ExprId>,
+    shared_aux: HashMap<ExprId, SharedAux>,
 }
 
-/// Canonicalize an expression using explicit variable domain state.
+/// Enough to reconstruct the same variable in another canonicalization call.
+struct SharedAux {
+    id: ExprId,
+    shape: Shape,
+    sign: AuxSign,
+}
+
+/// Canonicalize one expression in a problem.
 ///
 /// This converts the expression tree into affine form plus cone constraints.
 /// For objectives, quadratic expressions are preserved for native QP support.
@@ -154,15 +161,11 @@ pub struct VariableDomains {
 /// on clones with the same variable ID combine, so opposite signs require zero.
 /// Only variables referenced by the expression contribute bounds.
 ///
-/// Reuse `domains` across expressions whose results form one problem. Each call
-/// returns only newly emitted variable bounds, so combine the constraints from
-/// all calls sharing that state. For an independent result, use fresh state.
-pub fn canonicalize(
-    expr: &Expr,
-    for_objective: bool,
-    domains: &mut VariableDomains,
-) -> CanonResult {
-    let mut ctx = CanonContext::new(domains);
+/// Reuse `state` across expressions whose results form one problem. Each call
+/// returns only newly emitted bounds and auxiliary variables. For an
+/// independent result, use fresh state.
+pub fn canonicalize(expr: &Expr, for_objective: bool, state: &mut CanonState) -> CanonResult {
+    let mut ctx = CanonContext::new(state);
     let canon_expr = ctx.canonicalize_expr(expr, for_objective);
     CanonResult {
         expr: canon_expr,
@@ -187,6 +190,7 @@ pub(crate) enum InputMode {
 pub(crate) struct CanonArgs<'a> {
     values: std::vec::Drain<'a, CanonExpr>,
     for_objective: bool,
+    shared_id: Option<ExprId>,
 }
 
 impl CanonArgs<'_> {
@@ -232,22 +236,43 @@ pub(crate) struct CanonContext<'a> {
     constraints: Vec<ConeConstraint>,
     aux_vars: Vec<(ExprId, Shape)>,
     aux_signs: HashMap<ExprId, AuxSign>,
-    domains: &'a mut VariableDomains,
+    state: &'a mut CanonState,
 }
 
 impl<'a> CanonContext<'a> {
-    fn new(domains: &'a mut VariableDomains) -> Self {
+    fn new(state: &'a mut CanonState) -> Self {
         CanonContext {
             constraints: Vec::new(),
             aux_vars: Vec::new(),
             aux_signs: HashMap::new(),
-            domains,
+            state,
         }
     }
 
     fn new_aux_var(&mut self, shape: Shape, sign: AuxSign) -> LinExpr {
+        self.new_shared_aux_var(None, shape, sign)
+    }
+
+    /// Pass a shared expression ID only when this variable is the complete
+    /// result in both objective and constraint contexts.
+    fn new_shared_aux_var(
+        &mut self,
+        shared_id: Option<ExprId>,
+        shape: Shape,
+        sign: AuxSign,
+    ) -> LinExpr {
         let var_id = ExprId::new();
         self.aux_vars.push((var_id, shape.clone()));
+        if let Some(expr_id) = shared_id {
+            self.state.shared_aux.insert(
+                expr_id,
+                SharedAux {
+                    id: var_id,
+                    shape: shape.clone(),
+                    sign,
+                },
+            );
+        }
         let t = LinExpr::variable(var_id, shape);
         if sign != AuxSign::Free {
             self.aux_signs.insert(var_id, sign);
@@ -255,6 +280,15 @@ impl<'a> CanonContext<'a> {
                 .push(ConeConstraint::Nonnegative { a: t.clone() });
         }
         t
+    }
+
+    fn reuse_aux_var(&mut self, expr_id: ExprId) -> Option<LinExpr> {
+        let aux = self.state.shared_aux.get(&expr_id)?;
+        // Each call tracks the signs of its own nonnegative auxiliaries.
+        if aux.sign != AuxSign::Free {
+            self.aux_signs.insert(aux.id, aux.sign);
+        }
+        Some(LinExpr::variable(aux.id, aux.shape.clone()))
     }
 
     /// Infer a common sign from the offset and each sparse coefficient block.
@@ -274,8 +308,8 @@ impl<'a> CanonContext<'a> {
         let mut result = sign(x.constant.as_slice());
         for (id, a) in &x.coeffs {
             let variable = Sign::from_predicates(
-                self.aux_signs.contains_key(id) || self.domains.nonneg.contains(id),
-                self.domains.nonpos.contains(id),
+                self.aux_signs.contains_key(id) || self.state.nonneg.contains(id),
+                self.state.nonpos.contains(id),
             );
             result = add_sign(result, mul_sign(sign(a.values()), variable));
             if result == Sign::Unknown {
@@ -301,13 +335,13 @@ impl<'a> CanonContext<'a> {
     }
 
     /// A norm or squared norm bound is positive if its input cannot vanish.
-    fn norm_bound(&mut self, x: &LinExpr) -> LinExpr {
+    fn norm_bound(&mut self, x: &LinExpr, shared_id: Option<ExprId>) -> LinExpr {
         let sign = if self.excludes_zero(x) {
             AuxSign::Positive
         } else {
             AuxSign::Nonnegative
         };
-        self.new_aux_var(Shape::scalar(), sign)
+        self.new_shared_aux_var(shared_id, Shape::scalar(), sign)
     }
 
     fn invalid_domain(&mut self, shape: Shape) -> CanonExpr {
@@ -325,11 +359,11 @@ impl<'a> CanonContext<'a> {
         nonpos: bool,
     ) -> CanonExpr {
         let lin = LinExpr::variable(id, shape);
-        if nonneg && self.domains.nonneg.insert(id) {
+        if nonneg && self.state.nonneg.insert(id) {
             self.constraints
                 .push(ConeConstraint::Nonnegative { a: lin.clone() });
         }
-        if nonpos && self.domains.nonpos.insert(id) {
+        if nonpos && self.state.nonpos.insert(id) {
             self.constraints
                 .push(ConeConstraint::Nonnegative { a: lin.neg() });
         }
@@ -340,20 +374,21 @@ impl<'a> CanonContext<'a> {
     // Each pending reduction owns the suffix starting at its result offset.
     fn canonicalize_expr(&mut self, expr: &Expr, for_objective: bool) -> CanonExpr {
         enum Step<'a> {
-            Visit(&'a Expr, bool),
-            Reduce(&'a dyn crate::atoms::Atom, bool, usize),
+            Visit(&'a Expr, bool, bool),
+            Reduce(&'a dyn crate::atoms::Atom, bool, usize, Option<ExprId>),
             Coefficient,
         }
 
-        let mut pending = vec![Step::Visit(expr, for_objective)];
+        let mut pending = vec![Step::Visit(expr, for_objective, false)];
         let mut results = Vec::<CanonExpr>::new();
         while let Some(step) = pending.pop() {
-            let (expr, objective) = match step {
-                Step::Visit(expr, objective) => (expr, objective),
-                Step::Reduce(atom, for_objective, start) => {
+            let (expr, objective, shared_parent) = match step {
+                Step::Visit(expr, objective, shared) => (expr, objective, shared),
+                Step::Reduce(atom, for_objective, start, shared_id) => {
                     let args = CanonArgs {
                         values: results.drain(start..),
                         for_objective,
+                        shared_id,
                     };
                     let result = atom.canonicalize(self, args);
                     results.push(result);
@@ -380,6 +415,12 @@ impl<'a> CanonContext<'a> {
                     c.shape.clone(),
                 ))),
                 ExprKind::Atom(atom) => {
+                    // A shared parent can be the sole owner of its child.
+                    let shared_id = (shared_parent || expr.is_shared()).then_some(expr.id());
+                    if let Some(t) = shared_id.and_then(|id| self.reuse_aux_var(id)) {
+                        results.push(CanonExpr::Linear(t));
+                        continue;
+                    }
                     // Fold before scheduling operands, including sparse reductions.
                     if let Some((value, may_cancel)) = evaluate_for_canonicalization(expr) {
                         results.push(match value {
@@ -394,7 +435,12 @@ impl<'a> CanonContext<'a> {
                         });
                         continue;
                     }
-                    pending.push(Step::Reduce(atom.as_ref(), objective, results.len()));
+                    pending.push(Step::Reduce(
+                        atom.as_ref(),
+                        objective,
+                        results.len(),
+                        shared_id,
+                    ));
                     for (i, arg) in atom.args().iter().enumerate().rev() {
                         let mode = match atom.input_mode(i) {
                             InputMode::Linear => false,
@@ -405,7 +451,7 @@ impl<'a> CanonContext<'a> {
                             }
                             InputMode::Skip => continue,
                         };
-                        pending.push(Step::Visit(arg, mode));
+                        pending.push(Step::Visit(arg, mode, shared_id.is_some()));
                     }
                 }
             }

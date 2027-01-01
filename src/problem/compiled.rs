@@ -12,7 +12,7 @@ use nalgebra_sparse::CscMatrix;
 
 use super::{Cone, Objective, Problem, finish_solution};
 use crate::canon::constraints::canonicalize_constraint;
-use crate::canon::{ConeConstraint, LinExpr, VariableDomains, canonicalize};
+use crate::canon::{CanonState, ConeConstraint, LinExpr, canonicalize};
 use crate::constraints::{ConstraintId, ConstraintKind};
 use crate::error::{CvxError, Result};
 use crate::expr::{ExprId, Shape};
@@ -22,7 +22,7 @@ use crate::solver::{Settings, Solution, StuffedProblem, solve, stuff_problem, un
 ///
 /// The compiled form minimizes `(1/2) x^T P x + q^T x + objective_offset`
 /// subject to `A x + s = b`, with `s` in the product of [`Self::cones`].
-/// Maximization negates the original objective before compilation. The data
+/// For maximization, the compiler negates the canonical objective. The data
 /// include auxiliary variables and constraints introduced by canonicalization.
 #[derive(Debug)]
 pub struct CompiledProblem {
@@ -43,19 +43,20 @@ struct DualRecovery {
 impl CompiledProblem {
     pub(super) fn new(problem: &Problem, mut variables: Vec<(ExprId, Shape)>) -> Result<Self> {
         let original_count = variables.len();
-        let objective = match &problem.objective {
-            Objective::Minimize(e) => e.clone(),
-            Objective::Maximize(e) => -e.clone(),
+        let mut state = CanonState::default();
+        // Negating the input would clone the root and make it appear shared.
+        let canonical = canonicalize(problem.objective.expr(), true, &mut state);
+        let objective = match problem.objective {
+            Objective::Minimize(_) => canonical.expr,
+            Objective::Maximize(_) => canonical.expr.neg(),
         };
-        let mut domains = VariableDomains::default();
-        let canonical = canonicalize(&objective, true, &mut domains);
-        let quadratic = canonical.expr.into_quadratic();
+        let quadratic = objective.into_quadratic();
         variables.extend(canonical.aux_vars);
         let mut cones = canonical.constraints;
         let mut explicit = Vec::with_capacity(problem.constraints.len());
 
         for constraint in &problem.constraints {
-            let canonical = canonicalize_constraint(constraint, &mut domains);
+            let canonical = canonicalize_constraint(constraint, &mut state);
             // The first cone represents the explicit constraint. Subsequent
             // cones model its component expressions and domain restrictions.
             explicit.push(cones.len());
