@@ -125,8 +125,6 @@ impl Atom for Entropy {
 /// Elementwise exponential `exp(x)`.
 ///
 /// Convex and increasing, so `x` may be any convex expression.
-/// For nonconstant inputs, reusing the returned expression or its clones
-/// shares one exponential cone per entry within a problem compilation.
 ///
 /// ```
 /// use cvxrust::prelude::*;

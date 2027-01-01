@@ -253,6 +253,11 @@ impl Problem {
     /// vectors, or matrices. All occurrences of a variable must agree on
     /// their row and column counts. Sign declarations become elementwise bounds.
     ///
+    /// For `exp`, `log`, `entropy`, `norm2`, `norm_fro`, and `norm_inf`, repeated
+    /// uses of the same expression share one auxiliary variable and its bounds
+    /// across the objective and constraints. Clones share that variable within
+    /// one compilation. Separate function calls create distinct expressions.
+    ///
     /// Inspect the returned [`CompiledProblem`] or solve it repeatedly with
     /// different settings. For a single solve, call [`Self::solve`] directly.
     ///

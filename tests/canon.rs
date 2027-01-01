@@ -51,14 +51,37 @@ fn shared_exponential_doublings_compile_like_explicit_scaling() -> Result<()> {
 }
 
 #[test]
-fn shared_sum_reuses_vector_exponential_and_its_input_cones() -> Result<()> {
+fn shared_sums_reuse_elementwise_cones_and_input_bounds() -> Result<()> {
     let x = variable(3);
-    // Only the sum holds a reference to the exponential.
-    let f = sum(&exp(&abs(&x)));
-    let doubled = Problem::minimize(&f + &f).compile()?;
-    let scaled = Problem::minimize(2.0 * &f).compile()?;
-    assert_eq!(doubled.cones(), scaled.cones());
-    assert_abs_diff_eq!(doubled.q(), scaled.q(), epsilon = 1e-12);
+    // Only the sum holds a reference to each elementwise expression.
+    for f in [sum(&exp(&abs(&x))), -sum(&log(&x)), -sum(&entropy(&x))] {
+        let doubled = Problem::minimize(&f + &f).compile()?;
+        let scaled = Problem::minimize(2.0 * &f).compile()?;
+        assert_eq!(doubled.cones(), scaled.cones());
+        assert_abs_diff_eq!(doubled.q(), scaled.q(), epsilon = 1e-12);
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_norm_doublings_reuse_one_bound() -> Result<()> {
+    let x = variable(3);
+    let fixed = |f| {
+        Problem::minimize(f)
+            .subject_to([x.eq(vec![3.0, 4.0, 0.0])])
+            .compile()
+    };
+    for (norm, value) in [(norm2(&x), 5.0), (norm_inf(&x), 4.0)] {
+        let doubled = (0..10).fold(norm.clone(), |f, _| &f + &f);
+        let compiled = fixed(doubled)?;
+        let scaled = fixed(1024.0 * norm)?;
+        assert_eq!(compiled.cones(), scaled.cones());
+        assert_eq!(compiled.q().len(), 4);
+        assert_abs_diff_eq!(compiled.q(), scaled.q(), epsilon = 1e-12);
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), 1024.0 * value, epsilon = TOL);
+    }
     Ok(())
 }
 

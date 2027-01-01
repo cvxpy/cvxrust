@@ -190,7 +190,7 @@ impl CanonContext<'_> {
     // An upper bound on a nonnegative convex input or a lower bound on a
     // nonpositive concave input can only increase the squared norm.
     fn squared_norm_epigraph(&mut self, x: &LinExpr, y: &LinExpr) -> LinExpr {
-        let t = self.norm_bound(x);
+        let t = self.norm_bound(x, None);
         // ||[t - y; 2 x]||_2 <= t + y gives t y >= ||x||_2^2 with t, y >= 0.
         // At y = 0 this forces x = 0 and permits t = 0.
         let soc_t = t.add(y);

@@ -134,7 +134,7 @@ impl CanonExpr {
     }
 }
 
-/// Variable bounds and exponential epigraphs emitted in one compilation.
+/// Variable bounds and shared auxiliary variables emitted in one compilation.
 ///
 /// Create fresh state with [`Self::default`] for each independent problem.
 /// Reuse it across expressions in the same problem, retaining the constraints
@@ -143,8 +143,14 @@ impl CanonExpr {
 pub struct CanonState {
     nonneg: HashSet<ExprId>,
     nonpos: HashSet<ExprId>,
-    /// Shared exp node ID to its strictly positive auxiliary variable.
-    exp_epigraphs: HashMap<ExprId, (ExprId, Shape)>,
+    shared_aux: HashMap<ExprId, SharedAux>,
+}
+
+/// Enough to reconstruct the same variable in another canonicalization call.
+struct SharedAux {
+    id: ExprId,
+    shape: Shape,
+    sign: AuxSign,
 }
 
 /// Canonicalize one expression in a problem.
@@ -244,19 +250,45 @@ impl<'a> CanonContext<'a> {
     }
 
     fn new_aux_var(&mut self, shape: Shape, sign: AuxSign) -> LinExpr {
-        self.new_aux_var_with_id(shape, sign).1
+        self.new_shared_aux_var(None, shape, sign)
     }
 
-    fn new_aux_var_with_id(&mut self, shape: Shape, sign: AuxSign) -> (ExprId, LinExpr) {
+    /// Pass a shared expression ID only when this variable is the complete
+    /// result in both objective and constraint contexts.
+    fn new_shared_aux_var(
+        &mut self,
+        shared_id: Option<ExprId>,
+        shape: Shape,
+        sign: AuxSign,
+    ) -> LinExpr {
         let var_id = ExprId::new();
         self.aux_vars.push((var_id, shape.clone()));
+        if let Some(expr_id) = shared_id {
+            self.state.shared_aux.insert(
+                expr_id,
+                SharedAux {
+                    id: var_id,
+                    shape: shape.clone(),
+                    sign,
+                },
+            );
+        }
         let t = LinExpr::variable(var_id, shape);
         if sign != AuxSign::Free {
             self.aux_signs.insert(var_id, sign);
             self.constraints
                 .push(ConeConstraint::Nonnegative { a: t.clone() });
         }
-        (var_id, t)
+        t
+    }
+
+    fn reuse_aux_var(&mut self, expr_id: ExprId) -> Option<LinExpr> {
+        let aux = self.state.shared_aux.get(&expr_id)?;
+        // Each call tracks the signs of its own nonnegative auxiliaries.
+        if aux.sign != AuxSign::Free {
+            self.aux_signs.insert(aux.id, aux.sign);
+        }
+        Some(LinExpr::variable(aux.id, aux.shape.clone()))
     }
 
     /// Infer a common sign from the offset and each sparse coefficient block.
@@ -303,13 +335,13 @@ impl<'a> CanonContext<'a> {
     }
 
     /// A norm or squared norm bound is positive if its input cannot vanish.
-    fn norm_bound(&mut self, x: &LinExpr) -> LinExpr {
+    fn norm_bound(&mut self, x: &LinExpr, shared_id: Option<ExprId>) -> LinExpr {
         let sign = if self.excludes_zero(x) {
             AuxSign::Positive
         } else {
             AuxSign::Nonnegative
         };
-        self.new_aux_var(Shape::scalar(), sign)
+        self.new_shared_aux_var(shared_id, Shape::scalar(), sign)
     }
 
     fn invalid_domain(&mut self, shape: Shape) -> CanonExpr {
@@ -383,14 +415,10 @@ impl<'a> CanonContext<'a> {
                     c.shape.clone(),
                 ))),
                 ExprKind::Atom(atom) => {
-                    // A shared parent can reference an exp with just one owner.
+                    // A shared parent can be the sole owner of its child.
                     let shared_id = (shared_parent || expr.is_shared()).then_some(expr.id());
-                    if let Some((id, shape)) =
-                        shared_id.and_then(|id| self.state.exp_epigraphs.get(&id))
-                    {
-                        // Each root has its own sign information.
-                        self.aux_signs.insert(*id, AuxSign::Positive);
-                        results.push(CanonExpr::Linear(LinExpr::variable(*id, shape.clone())));
+                    if let Some(t) = shared_id.and_then(|id| self.reuse_aux_var(id)) {
+                        results.push(CanonExpr::Linear(t));
                         continue;
                     }
                     // Fold before scheduling operands, including sparse reductions.

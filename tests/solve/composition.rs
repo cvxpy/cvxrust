@@ -136,6 +136,44 @@ fn shared_exponential_preserves_constraint_duals_across_compilations() -> Result
 }
 
 #[test]
+fn shared_log_and_entropy_bounds_can_be_negative() -> Result<()> {
+    let x = variable(());
+    let t = variable(());
+    for (f, point, value) in [
+        (log(&x), 0.5, 0.5_f64.ln()),
+        (entropy(&x), 2.0, -2.0 * 2.0_f64.ln()),
+    ] {
+        // At either point f < 0, so the smallest feasible t is -f.
+        let compiled = Problem::maximize(&f - &t)
+            .subject_to([x.eq(point), pos(&(-&f)).le(&t)])
+            .compile()?;
+        let exponentials = compiled.cones().iter().filter(|c| **c == Cone::Exponential);
+        assert_eq!(exponentials.count(), 1);
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(t.value(&solution)?.as_scalar()?, -value, epsilon = TOL);
+        assert_abs_diff_eq!(solution.value.unwrap(), 2.0 * value, epsilon = TOL);
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_norm_bounds_preserve_whether_zero_is_attainable() -> Result<()> {
+    let x = variable(2);
+    let at_zero = |f: Expr| {
+        let ratio = quad_over_lin(&f, &constant(0.0));
+        Problem::minimize(f).subject_to([ratio.le(1.0)])
+    };
+    for norm in [norm2, norm_inf] {
+        let solution = at_zero(norm(&x)).solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = TOL);
+        assert_infeasible(at_zero(norm(&exp(&x))));
+    }
+    Ok(())
+}
+
+#[test]
 fn exponential_preserves_inner_domain() {
     let x = variable(());
     assert_infeasible(Problem::minimize(exp(&power(&x, -1.0))).subject_to([x.eq(-1.0)]));
