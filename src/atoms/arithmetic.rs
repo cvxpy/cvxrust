@@ -31,7 +31,7 @@ impl Atom for Add {
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
-        Request::Operands(SignRule::Add)
+        Request::Operands(SignRule::ADD)
     }
 
     fn curvature(&self) -> Curvature {
@@ -123,7 +123,7 @@ impl Atom for Mul {
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
-        Request::Operands(SignRule::Multiply)
+        Request::Operands(SignRule::MULTIPLY)
     }
 
     fn curvature(&self) -> Curvature {
@@ -170,7 +170,7 @@ impl Atom for MatMul {
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
-        Request::Operands(SignRule::Multiply)
+        Request::Operands(SignRule::MULTIPLY)
     }
 
     fn curvature(&self) -> Curvature {

@@ -113,7 +113,9 @@ fn constant_objectives_preserve_offsets_and_sense() {
 fn selected_constants_retain_domain_checks_after_discarding_overflow() {
     let overflow = sum_squares(&constant(f64::MAX));
     let select = |value| index(&vstack(vec![overflow.clone(), constant(value)]), 1);
-    let ratio = quad_over_lin(&constant(0.0), &select(0.0));
+    let origin = quad_over_lin(&constant(0.0), &select(0.0));
+    assert_constant_solution(&Problem::minimize(origin), 0.0);
+    let ratio = quad_over_lin(&constant(1.0), &select(0.0));
     assert_infeasible(Problem::minimize(ratio.clone()));
     assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
     assert_constant_solution(&Problem::maximize(norm1(&select(2.0))), 2.0);
@@ -124,8 +126,9 @@ fn selected_constants_retain_domain_checks_after_discarding_overflow() {
 }
 
 #[test]
-fn quadratic_ratios_reject_known_nonpositive_denominators() {
+fn nonpositive_ratio_denominators_require_the_origin() -> Result<()> {
     let x = variable(());
+    let t = variable(());
     let overflow = sum_squares(&constant(f64::MAX));
     let zero = index(&vstack(vec![-&overflow, constant(0.0)]), 1);
     let selected = index(&vstack(vec![overflow, x.clone(), constant(0.0)]), 2);
@@ -134,27 +137,317 @@ fn quadratic_ratios_reject_known_nonpositive_denominators() {
         selected,
         0.0 * norm_inf(&abs(&x)),
         constant(0.0),
-        constant(-1.0),
+        -norm_inf(&abs(&x)),
     ] {
         let ratio = quad_over_lin(&x, &denominator);
+        // Check the epigraph value because the returned iterate can lie
+        // slightly outside the domain at the origin.
+        let solution = Problem::minimize(t.clone())
+            .subject_to([ratio.le(&t)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(x.value(&solution)?.as_scalar()?, 0.0, epsilon = 1e-7);
+        assert_abs_diff_eq!(
+            denominator.value(&solution)?.as_scalar()?,
+            0.0,
+            epsilon = 1e-7
+        );
+        assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+        assert_infeasible(Problem::minimize(ratio.clone()).subject_to([x.eq(1.0)]));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0), x.eq(1.0)]));
+    }
+    Ok(())
+}
+
+#[test]
+fn negative_denominators_exclude_even_a_zero_numerator() {
+    let x = variable(());
+    for (numerator, y) in [(constant(0.0), -1.0), (x.clone(), -1.0), (x, -1e-20)] {
+        let ratio = quad_over_lin(&numerator, &constant(y));
         assert_infeasible(Problem::minimize(ratio.clone()));
         assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
     }
 }
 
 #[test]
-fn quadratic_ratios_respect_the_sign_of_a_variable_denominator() -> Result<()> {
+fn quadratic_ratios_preserve_signs_of_literal_differences() {
     let x = variable(());
-    let nonpositive = -norm_inf(&abs(&x));
-    let ratio = quad_over_lin(&x, &nonpositive);
-    assert_infeasible(Problem::minimize(ratio.clone()));
-    assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    let e = exp(&x);
+    let one = constant(1.0);
+    let zero = constant(0.0);
+    let shared = exp(&one);
+    let sparse =
+        CscMatrix::try_from_csc_data(3, 1, vec![0, 2], vec![0, 2], vec![2.0, -1.0]).unwrap();
+    let explicit_zero =
+        CscMatrix::try_from_csc_data(3, 1, vec![0, 3], vec![0, 1, 2], vec![2.0, 0.0, -1.0])
+            .unwrap();
+    for ratio in [
+        quad_over_lin(&(&e + (&one - &one)), &zero),
+        quad_over_lin(&(&e + (&shared - &shared)), &zero),
+        quad_over_lin(&((constant(2.0) - &one) * &e), &zero),
+        quad_over_lin(&(sum(&constant(vec![2.0, -1.0])) * &e), &zero),
+        quad_over_lin(&(sum(&constant(vec![2.0, 0.0, -1.0])) * &e), &zero),
+        quad_over_lin(&(sum(&constant(sparse)) * &e), &zero),
+        quad_over_lin(&(sum(&constant(explicit_zero)) * &e), &zero),
+        quad_over_lin(&zero, &((constant(-2.0) + &one) * &e)),
+        quad_over_lin(&x, &(constant(1e-20) - constant(2e-20))),
+    ] {
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(one.clone()).subject_to([ratio.le(1.0)]));
+    }
+}
 
-    let shifted = nonpositive + constant(1.0);
-    let solution = Problem::minimize(quad_over_lin(&x, &shifted)).solve()?;
+#[test]
+fn quadratic_ratios_preserve_exact_variable_cancellation() {
+    let x = variable(());
+    let y = variable(());
+    let v = variable(3);
+    let e = exp(&x);
+    let zero = constant(0.0);
+    let tiny = constant(1e-20);
+    let scaled = 2.0 * &x;
+    let m = variable((2, 2));
+
+    // Independent copies of a linear map must cancel just like shared ones.
+    for denominator in [
+        2.0 * &x - 2.0 * &x,
+        &x + 0.0 * &x - &x,
+        &x + &y - &x - &y,
+        &x + constant(1.0) - constant(1.0) - &x,
+        &x + constant(1.0) - constant(1.0) + &tiny - &tiny - &x,
+        &scaled + constant(1.0) - constant(1.0) - &scaled,
+        sum(&v) - sum(&v),
+        trace(&m) - trace(&m),
+        index(&sum_axis(&m, 1), 0) - index(&sum_axis(&m, 1), 0),
+    ] {
+        let ratio = quad_over_lin(&e, &denominator);
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
+
+    // Cancelling the columns must leave the fixed nonzero offset intact.
+    for numerator in [
+        &scaled + &tiny - &scaled,
+        &x + &tiny + 0.0 * &x - &x,
+        &x + &tiny + &y - &x - &y,
+        &x + constant(2e-20) - &tiny - &x,
+        sum(&v) + &tiny - sum(&v),
+        sum(&v) + constant(2e-20) - &tiny - sum(&v),
+    ] {
+        let ratio = quad_over_lin(&numerator, &zero);
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
+}
+
+#[test]
+fn quadratic_ratios_check_nonzero_constants_exactly_at_zero() {
+    let z = variable(());
+    let scaled = 2.0 * &z;
+    let total = sum(&variable(2));
+    let accumulated = cumsum(&z);
+    let tiny = constant(vec![0.0, 1e-20]);
+    for y in [
+        constant(0.0),
+        &z - &z,
+        &scaled - &scaled,
+        &total - &total,
+        &accumulated - &accumulated,
+        0.0 * &z,
+        -norm2(&z),
+    ] {
+        let ratio = quad_over_lin(&tiny, &y);
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(0.0 * &ratio));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+    }
+}
+
+#[test]
+fn quadratic_ratios_enforce_both_arguments_at_a_nonpositive_denominator() {
+    let x = variable(());
+    let y = VariableBuilder::new(()).nonpos().build();
+    let nonpositive = -norm2(&x);
+    assert_infeasible(Problem::minimize(quad_over_lin(
+        &constant(1.0),
+        &nonpositive,
+    )));
+    let small = quad_over_lin(&constant(1e-5), &nonpositive);
+    assert_infeasible(Problem::minimize(constant(1.0)).subject_to([small.le(1.0)]));
+    let ratio = quad_over_lin(&exp(&x), &y);
+    assert_infeasible(Problem::minimize(ratio).subject_to([x.ge(0.0)]));
+    let zero = quad_over_lin(&constant(0.0), &y);
+    assert_infeasible(Problem::minimize(zero).subject_to([y.le(-1.0)]));
+}
+
+#[test]
+fn quadratic_ratios_respect_indexed_bounds_and_minima() -> Result<()> {
+    let y = VariableBuilder::new(()).nonpos().build();
+    let e = exp(&variable(()));
+    let one = constant(1.0);
+    let pair = vstack(vec![y.clone(), one.clone()]);
+    // Indexing reveals y's bound. The minimum has a known DCP sign even
+    // though its auxiliary variable has no explicit sign declaration.
+    for denominator in [index(&pair, 0), minimum([y.clone(), one.clone()])] {
+        for numerator in [constant(1e-8), e.clone()] {
+            let invalid = quad_over_lin(&numerator, &denominator);
+            assert_infeasible(Problem::minimize(one.clone()).subject_to([invalid.le(1.0)]));
+        }
+
+        let origin = quad_over_lin(&constant(0.0), &denominator);
+        let solution = Problem::minimize(one.clone())
+            .subject_to([y.eq(0.0), origin.le(1.0)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+    }
+
+    let negative = index(&vstack(vec![-&e, one.clone()]), 0);
+    assert_infeasible(Problem::minimize(quad_over_lin(&constant(0.0), &negative)));
+    let positive = index(&pair, 1);
+    let solution = Problem::minimize(quad_over_lin(&one, &positive)).solve()?;
     assert_eq!(solution.status, SolveStatus::Optimal);
-    assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+    assert_abs_diff_eq!(solution.value.unwrap(), 1.0, epsilon = 1e-7);
     Ok(())
+}
+
+#[test]
+fn quadratic_ratios_allow_affine_cancellation_at_the_origin() -> Result<()> {
+    let x = VariableBuilder::new(()).nonneg().build();
+    let v = &x + constant(1.0);
+    // At x = 9 these terms are 10, 1, -10, -1. Combining coefficients
+    // first can leave a residual in both the coefficient and the offset.
+    let z = &v + &v / 10.0 - &v - &v / 10.0;
+    let zero = constant(0.0);
+    let one = constant(1.0);
+    let selected = index(&vstack(vec![-&z, one.clone()]), 0);
+    let parts = vstack(vec![v.clone(), &v / 10.0, -&v, -&v / 10.0]);
+    let weights = constant(DMatrix::from_row_slice(1, 4, &[1.0, 0.1, -1.0, -0.1]));
+    for ratio in [
+        quad_over_lin(&z, &zero),
+        quad_over_lin(&norm2(&z), &zero),
+        quad_over_lin(&sum_squares(&z), &zero),
+        quad_over_lin(&quad_over_lin(&z, &one), &zero),
+        quad_over_lin(&zero, &(-&z)),
+        quad_over_lin(&zero, &selected),
+        quad_over_lin(&sum(&parts), &zero),
+        quad_over_lin(&matmul(&weights, &promote(&v, 4)), &zero),
+    ] {
+        let solution = Problem::minimize(one.clone())
+            .subject_to([x.eq(9.0), ratio.le(1.0)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal, "{ratio:?}");
+    }
+
+    // A residual in z must not turn a positive denominator negative.
+    let ratio = quad_over_lin(&constant(1e-10), &(constant(1e-17) - &z));
+    let solution = Problem::minimize(ratio).subject_to([x.eq(9.0)]).solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    Ok(())
+}
+
+#[test]
+fn quadratic_ratios_check_cancelled_variable_offsets() -> Result<()> {
+    let x = variable(());
+    // The variable coefficients cancel exactly, but the offset may round.
+    let z = &x + constant(0.1) + constant(0.2) - constant(0.1) - constant(0.2) - &x;
+    let folded = constant(0.1) + constant(0.2) - constant(0.1);
+    let difference = (&x + &folded) - (&x + constant(0.2));
+    let grouped = (&x + (folded - constant(0.2))) - &x;
+    let residual = sum(&constant(vec![0.1, 0.2, -0.1, -0.2]));
+    let reduced = &x + &residual - &x;
+    let wrapped = &x + abs(&residual) - &x;
+    // At x = 1 the small terms cancel. Combining the variable columns
+    // first rounds the coefficient 1 + 1e-20 to 1.
+    let columns = &x + 1e-20 * &x - constant(1e-20) - &x;
+    let zero = constant(0.0);
+    for offset in [z, difference, grouped, reduced, wrapped, columns] {
+        for ratio in [
+            quad_over_lin(&offset, &zero),
+            quad_over_lin(&zero, &(-&offset)),
+        ] {
+            let solution = Problem::minimize(ratio).subject_to([x.eq(1.0)]).solve()?;
+            assert_eq!(solution.status, SolveStatus::Optimal);
+        }
+    }
+
+    // Cancelling identical variable columns preserves a tiny fixed offset.
+    for offset in [
+        constant(1e-20),
+        constant(1e-20) + &zero + &zero,
+        constant(-2.0) * constant(1e-20),
+        index(&constant(vec![-1.0, 1e-20]), 1),
+        constant(2e-20) - constant(1e-20),
+        exp(&constant(-50.0)),
+        exp(&(constant(-50.0) + &zero)),
+        exp(&(constant(-51.0) + constant(1.0))),
+    ] {
+        let nonzero = &x + offset - &x;
+        assert_infeasible(Problem::minimize(quad_over_lin(&nonzero, &zero)));
+    }
+    Ok(())
+}
+
+#[test]
+fn subtracting_a_shared_expression_preserves_domains_and_validation() {
+    let x = variable(());
+    let restricted = &x + log(&constant(-1.0));
+    assert_infeasible(Problem::minimize(&restricted - &restricted));
+
+    let nonfinite = f64::INFINITY * &x;
+    assert!(matches!(
+        Problem::minimize(&nonfinite - &nonfinite).compile(),
+        Err(CvxError::InvalidProblem(_))
+    ));
+}
+
+#[test]
+fn discarded_ratios_preserve_domain_and_data_checks() {
+    let discard = |r: &Expr| index(&vstack(vec![r.clone(), constant(1.0)]), 1);
+    let invalid = quad_over_lin(&constant(1.0), &constant(-1.0));
+    for expr in [discard(&invalid), power(&invalid, 0.0)] {
+        assert_infeasible(Problem::minimize(expr));
+    }
+
+    let rows = isize::MAX as usize / size_of::<f64>();
+    let sparse =
+        CscMatrix::try_from_csc_data(rows, 2, vec![0, 1, 1], vec![0], vec![f64::NAN]).unwrap();
+    for numerator in [constant(f64::INFINITY), constant(sparse)] {
+        for denominator in [-1.0, 0.0] {
+            let ratio = quad_over_lin(&numerator, &constant(denominator));
+            for expr in [discard(&ratio), power(&ratio, 0.0)] {
+                assert!(matches!(
+                    Problem::minimize(expr).compile(),
+                    Err(CvxError::InvalidProblem(_))
+                ));
+            }
+        }
+
+        let discarded = discard(&quad_over_lin(&numerator, &constant(1.0)));
+        assert_constant_solution(&Problem::minimize(discarded), 1.0);
+    }
+    let overflow = quad_over_lin(&constant(f64::MAX), &constant(1.0));
+    assert_constant_solution(&Problem::minimize(discard(&overflow)), 1.0);
+}
+
+#[test]
+fn quadratic_ratios_preserve_nonfinite_data_checks() {
+    let x = variable(());
+    let rows = isize::MAX as usize / size_of::<f64>();
+    let sparse =
+        CscMatrix::try_from_csc_data(rows, 2, vec![0, 1, 1], vec![0], vec![f64::NAN]).unwrap();
+    for ratio in [
+        quad_over_lin(&x, &constant(f64::NEG_INFINITY)),
+        quad_over_lin(&x, &(-sum_squares(&constant(f64::MAX)))),
+        quad_over_lin(&(f64::INFINITY * &x), &constant(-1.0)),
+        quad_over_lin(&constant(f64::INFINITY), &constant(-1.0)),
+        quad_over_lin(&constant(sparse), &constant(0.0)),
+    ] {
+        let problem = Problem::minimize(ratio);
+        assert!(matches!(
+            problem.compile(),
+            Err(CvxError::InvalidProblem(_))
+        ));
+    }
 }
 
 #[test]
@@ -180,13 +473,17 @@ fn quadratic_ratios_preserve_iteration_limits() -> Result<()> {
 }
 
 #[test]
-fn quadratic_ratios_allow_small_positive_denominators() -> Result<()> {
+fn quadratic_ratios_allow_positive_shifts_of_nonpositive_denominators() -> Result<()> {
     let x = variable(());
-    let shifted = &x - norm_inf(&abs(&x)) + constant(1e-8);
-    let solution = Problem::minimize(quad_over_lin(&x, &shifted)).solve()?;
-    assert_eq!(solution.status, SolveStatus::Optimal);
-    assert!(shifted.value(&solution)?.as_scalar()? > 0.0);
-    assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+    for shifted in [
+        -norm_inf(&abs(&x)) + constant(1.0),
+        &x - norm_inf(&abs(&x)) + constant(1e-8),
+    ] {
+        let solution = Problem::minimize(quad_over_lin(&x, &shifted)).solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert!(shifted.value(&solution)?.as_scalar()? > 0.0);
+        assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = 1e-7);
+    }
     Ok(())
 }
 

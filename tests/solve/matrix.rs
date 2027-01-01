@@ -281,6 +281,35 @@ fn cumsum_constraints_preserve_affine_offsets_and_constants() {
 }
 
 #[test]
+fn flattened_cumsum_preserves_column_order_in_bound_duals() -> Result<()> {
+    let x = variable((2, 3));
+    let offset = DMatrix::from_row_slice(2, 3, &[1., 2., 3., 4., 5., 6.]);
+    // Entry i in column-major order appears in 6 - i partial sums, starting at i = 0.
+    let weights = DMatrix::from_fn(2, 3, |row, col| (6 - (2 * col + row)) as f64);
+    let minimum = weights.dot(&offset);
+    let objective = sum(&cumsum(&flatten(&(&x + constant(offset)))));
+    assert_eq!(objective.shape(), Shape::scalar());
+    assert_eq!(objective.sign(), Sign::Unknown);
+    assert_eq!(objective.curvature(), Curvature::Affine);
+
+    let lower = x.ge(0.0);
+    let problem = Problem::minimize(objective.clone()).subject_to([lower.clone()]);
+    assert!(problem.is_dcp());
+    let solution = problem.solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert!((solution.value.unwrap() - minimum).abs() < 1e-6);
+    assert!((objective.value(&solution)?.as_scalar()? - minimum).abs() < 1e-6);
+    let dual = lower.dual_value(&solution)?;
+    assert_eq!(dual.shape(), x.shape());
+    for col in 0..weights.ncols() {
+        for row in 0..weights.nrows() {
+            assert!((dual[(row, col)] - weights[(row, col)]).abs() < TOL);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn cumsum_matrix_objective_finds_columnwise_optimizer() -> Result<()> {
     let x = variable((2, 2));
     let objective = sum(&cumsum(&x)) - select(&x, AxisIndex::Index(1), AxisIndex::Index(0));

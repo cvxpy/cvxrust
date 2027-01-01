@@ -9,6 +9,7 @@ use cvxrust::{Problem, Solution, SolveStatus};
 
 mod atoms;
 mod broadcasting;
+mod composition;
 mod constant_products;
 mod constants;
 mod division;

@@ -19,17 +19,13 @@ pub(crate) mod tests;
 
 pub(crate) use broadcast::{broadcast_arrays, broadcast_pair};
 pub(crate) use constant::{
-    ConstantEvaluation, ConstantEvaluator, all_entries, sparse_reduction_literal,
+    ConstantEvaluation, ConstantEvaluator, all_entries, evaluate_for_canonicalization,
+    sparse_reduction_literal,
 };
 
 /// Evaluate a constant outside a shared analysis.
 pub(crate) fn evaluate_constant(expr: &Expr) -> Option<ConstantEvaluation> {
     ConstantEvaluator::default().evaluate_constant(expr)
-}
-
-/// Evaluate a constant for one canonicalization step.
-pub(crate) fn evaluate_for_canonicalization(expr: &Expr) -> Option<ConstantEvaluation> {
-    ConstantEvaluator::default().evaluate_for_canonicalization(expr)
 }
 
 /// Supplies variable values to [`Expr::value`].

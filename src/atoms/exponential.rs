@@ -38,10 +38,6 @@ impl Atom for Exp {
         Monotonicity::INCREASING
     }
 
-    fn requires_affine(&self, _: usize) -> bool {
-        true
-    }
-
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         Ok(eval_exp(value(&self.0)?.value).into())
     }
@@ -128,7 +124,15 @@ impl Atom for Entropy {
 
 /// Elementwise exponential `exp(x)`.
 ///
-/// Convex for affine `x`.
+/// Convex and increasing, so `x` may be any convex expression.
+///
+/// ```
+/// use cvxrust::prelude::*;
+///
+/// let x = variable(());
+/// assert!(exp(&exp(&x)).is_convex());
+/// assert!(!exp(&sqrt(&x)).is_convex());
+/// ```
 pub fn exp(x: &Expr) -> Expr {
     Expr::atom(Exp(x.clone()))
 }

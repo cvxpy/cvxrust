@@ -21,14 +21,18 @@ fn approx(a: f64, b: f64) -> bool {
 #[test]
 fn test_value_scalar_variable() -> Result<()> {
     let x = variable(());
-    let sol = Problem::minimize(x.clone())
-        .subject_to([x.ge(2.0)])
-        .solve()?;
-    assert_eq!(sol.status, SolveStatus::Optimal);
+    for bound in [2.0, 5.0] {
+        let sol = Problem::minimize(x.clone())
+            .subject_to([x.ge(bound)])
+            .solve()?;
+        assert_eq!(sol.status, SolveStatus::Optimal);
 
-    let value = x.value(&sol)?;
-    assert!(matches!(value, Array::Scalar(_)));
-    assert!(approx(value.as_scalar()?, 2.0));
+        let value = x.value(&sol)?;
+        assert!(matches!(value, Array::Scalar(_)));
+        let stored = sol.primal(x.id()).unwrap();
+        assert!(approx(value.as_scalar()?, stored.as_scalar()?));
+        assert!(approx(value.as_scalar()?, bound));
+    }
     Ok(())
 }
 
@@ -43,14 +47,35 @@ fn test_value_vector_variable_indexing() -> Result<()> {
         vals.as_scalar(),
         Err(CvxError::ShapeMismatch { .. })
     ));
-    // Expression evaluation agrees with direct primal lookup.
     let stored = sol.primal(x.id()).unwrap();
-    assert!(approx(vals[(0, 0)], stored[(0, 0)]));
-    assert!(approx(vals[(1, 0)], stored[(1, 0)]));
-    assert!(approx(vals[(2, 0)], stored[(2, 0)]));
-    // All elements should be approximately 1.0
     for i in 0..3 {
+        assert!(approx(vals[(i, 0)], stored[(i, 0)]));
         assert!(approx(vals[(i, 0)], 1.0));
+    }
+    Ok(())
+}
+
+#[test]
+fn vector_values_match_stored_primals() -> Result<()> {
+    for n in [4, 5] {
+        let x = variable(n);
+        let bounds: Vec<_> = (1..=n).map(|i| i as f64).collect();
+        let sol = Problem::minimize(sum(&x))
+            .subject_to([x.ge(constant(bounds.clone()))])
+            .solve()?;
+        assert_eq!(sol.status, SolveStatus::Optimal);
+        let stored = sol.primal(x.id()).unwrap();
+        let evaluated = x.value(&sol)?;
+        for (i, expected) in bounds.into_iter().enumerate() {
+            assert!(
+                approx(stored[(i, 0)], evaluated[(i, 0)]),
+                "mismatch at row {i}"
+            );
+            assert!(
+                approx(evaluated[(i, 0)], expected),
+                "wrong value at row {i}"
+            );
+        }
     }
     Ok(())
 }
@@ -420,66 +445,6 @@ fn test_value_expression_with_two_variables() -> Result<()> {
 
     let v = diff.value(&sol)?.as_scalar()?;
     assert!(approx(v, -1.0), "expected -1.0, got {v}");
-    Ok(())
-}
-
-// Compare evaluated and stored values
-
-#[test]
-fn test_parity_scalar_variable() -> Result<()> {
-    let x = variable(());
-    let sol = Problem::minimize(x.clone())
-        .subject_to([x.ge(5.0)])
-        .solve()?;
-    assert_eq!(sol.status, SolveStatus::Optimal);
-
-    let stored = sol.primal(x.id()).unwrap();
-    let evaluated = x.value(&sol)?.as_scalar()?;
-    assert!(approx(evaluated, stored.as_scalar()?));
-    assert!(approx(evaluated, 5.0));
-    Ok(())
-}
-
-#[test]
-fn test_parity_vector_variable_all_elements() -> Result<()> {
-    let x = variable(4);
-    let sol = Problem::minimize(sum(&x))
-        .subject_to([x.ge(constant(vec![1.0, 2.0, 3.0, 4.0]))])
-        .solve()?;
-    assert_eq!(sol.status, SolveStatus::Optimal);
-
-    let stored = sol.primal(x.id()).unwrap();
-    let evaluated = x.value(&sol)?;
-    for i in 0..4 {
-        assert!(
-            approx(stored[(i, 0)], evaluated[(i, 0)]),
-            "mismatch at row {i}"
-        );
-        assert!(approx(evaluated[(i, 0)], (i + 1) as f64));
-    }
-    Ok(())
-}
-
-#[test]
-fn test_parity_large_vector_variable() -> Result<()> {
-    let x = variable(5);
-    let sol = Problem::minimize(sum(&x))
-        .subject_to([x.ge(constant(vec![1.0, 2.0, 3.0, 4.0, 5.0]))])
-        .solve()?;
-    assert_eq!(sol.status, SolveStatus::Optimal);
-
-    let stored = sol.primal(x.id()).unwrap();
-    let evaluated = x.value(&sol)?;
-    for i in 0..5 {
-        assert!(
-            approx(stored[(i, 0)], evaluated[(i, 0)]),
-            "mismatch at row {i}"
-        );
-        assert!(
-            approx(evaluated[(i, 0)], (i + 1) as f64),
-            "wrong value at row {i}"
-        );
-    }
     Ok(())
 }
 

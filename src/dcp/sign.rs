@@ -26,6 +26,16 @@ pub enum Sign {
 }
 
 impl Sign {
+    /// An expression that is both nonnegative and nonpositive is zero.
+    pub(crate) fn from_predicates(nonneg: bool, nonpos: bool) -> Self {
+        match (nonneg, nonpos) {
+            (true, true) => Self::Zero,
+            (true, false) => Self::Nonnegative,
+            (false, true) => Self::Nonpositive,
+            (false, false) => Self::Unknown,
+        }
+    }
+
     /// Check if the sign is non-negative (`>= 0`).
     pub fn is_nonneg(self) -> bool {
         matches!(self, Sign::Nonnegative | Sign::Zero)
@@ -101,25 +111,32 @@ impl Expr {
 }
 
 pub(super) fn array_sign(value: &crate::expr::Array) -> Sign {
-    match (value.is_nonneg(), value.is_nonpos()) {
-        (true, true) => Sign::Zero,
-        (true, false) => Sign::Nonnegative,
-        (false, true) => Sign::Nonpositive,
-        (false, false) => Sign::Unknown,
-    }
+    Sign::from_predicates(value.is_nonneg(), value.is_nonpos())
 }
 
 /// How to combine operand signs when the output sign depends on them.
 pub(crate) enum SignRule {
     Preserve,
     Negate,
-    Add,
-    Multiply,
-    Maximum,
-    Minimum,
+    Reduce {
+        result: Sign,
+        combine: fn(Sign, Sign) -> Sign,
+        decisive: Sign,
+    },
 }
 
 impl SignRule {
+    pub(crate) const ADD: Self = Self::Reduce {
+        result: Sign::Zero,
+        combine: add_sign,
+        decisive: Sign::Unknown,
+    };
+    pub(crate) const MULTIPLY: Self = Self::Reduce {
+        result: Sign::Nonnegative,
+        combine: mul_sign,
+        decisive: Sign::Zero,
+    };
+
     pub(super) fn of(kind: &ExprKind) -> Request<Sign, Self> {
         use ExprKind::*;
         use Request::Known;
@@ -136,13 +153,17 @@ impl SignRule {
         }
     }
 
-    pub(super) fn decisive(&self, sign: Sign) -> bool {
-        match self {
-            Self::Maximum => sign.is_nonneg(),
-            Self::Minimum => sign.is_nonpos(),
-            Self::Multiply => sign.is_zero(),
-            Self::Add => sign == Sign::Unknown,
-            _ => false,
+    pub(super) fn consume(&mut self, input: Sign) -> bool {
+        if let Self::Reduce {
+            result,
+            combine,
+            decisive,
+        } = self
+        {
+            *result = combine(*result, input);
+            *result == *decisive
+        } else {
+            false
         }
     }
 
@@ -150,13 +171,7 @@ impl SignRule {
         match self {
             Self::Preserve => signs[0],
             Self::Negate => signs[0].negate(),
-            Self::Add => signs.iter().copied().fold(Sign::Zero, add_sign),
-            Self::Multiply => signs.iter().copied().fold(Sign::Nonnegative, mul_sign),
-            Self::Maximum if signs.iter().any(|s| s.is_nonneg()) => Sign::Nonnegative,
-            Self::Maximum if signs.iter().all(|s| s.is_nonpos()) => Sign::Nonpositive,
-            Self::Minimum if signs.iter().any(|s| s.is_nonpos()) => Sign::Nonpositive,
-            Self::Minimum if signs.iter().all(|s| s.is_nonneg()) => Sign::Nonnegative,
-            Self::Maximum | Self::Minimum => Sign::Unknown,
+            Self::Reduce { result, .. } => result,
         }
     }
 }
@@ -224,6 +239,9 @@ mod tests {
 
         let c = constant(0.0);
         assert_eq!(c.sign(), Sign::Zero);
+
+        let c = constant(vec![-1.0, 1.0]);
+        assert_eq!(c.sign(), Sign::Unknown);
     }
 
     #[test]

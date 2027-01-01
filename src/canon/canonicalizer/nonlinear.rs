@@ -5,25 +5,25 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Nonlinear atoms expressed with auxiliary variables and cone constraints.
 
-use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
+use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms::{self, Atom};
 use crate::canon::LinExpr;
+use crate::dcp::Sign;
+use crate::expr::InducedNorm;
 use crate::expr::power::PowerKind;
-use crate::expr::{InducedNorm, Shape};
 
 impl Canonicalize for atoms::Norm1 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        CanonExpr::Linear(ctx.absolute_value(&args.linear().flatten()).sum())
+        CanonExpr::Linear(ctx.absolute_value(args.linear().flatten()).sum())
     }
 }
 
 impl Canonicalize for atoms::Norm2 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        let t = ctx.new_nonneg_aux_var(Shape::scalar());
-        ctx.constraints.push(ConeConstraint::SecondOrder {
-            t: t.clone(),
-            x: args.linear(),
-        });
+        let x = args.linear();
+        let t = ctx.norm_bound(&x);
+        ctx.constraints
+            .push(ConeConstraint::SecondOrder { t: t.clone(), x });
         CanonExpr::Linear(t)
     }
 }
@@ -40,26 +40,26 @@ impl Canonicalize for atoms::MatrixNorm {
             InducedNorm::One => 0,
             InducedNorm::Infinity => 1,
         };
-        let sums = ctx.absolute_value(&args.linear()).sum_axis(axis);
+        let sums = ctx.absolute_value(args.linear()).sum_axis(axis);
         CanonExpr::Linear(ctx.norm_inf(&sums))
     }
 }
 
 impl Canonicalize for atoms::Abs {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        CanonExpr::Linear(ctx.absolute_value(&args.linear()))
+        CanonExpr::Linear(ctx.absolute_value(args.linear()))
     }
 }
 
 impl Canonicalize for atoms::Pos {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        CanonExpr::Linear(ctx.positive_part(&args.linear()))
+        CanonExpr::Linear(ctx.positive_part(args.linear()))
     }
 }
 
 impl Canonicalize for atoms::NegPart {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        CanonExpr::Linear(ctx.positive_part(&args.linear().neg()))
+        CanonExpr::Linear(ctx.positive_part(args.linear().neg()))
     }
 }
 
@@ -78,23 +78,37 @@ impl Canonicalize for atoms::Minimum {
 }
 
 impl CanonContext<'_> {
-    fn positive_part(&mut self, x: &LinExpr) -> LinExpr {
-        let t = self.new_nonneg_aux_var(x.shape.clone());
+    fn positive_part(&mut self, x: LinExpr) -> LinExpr {
+        match self.affine_sign(&x) {
+            Sign::Nonnegative | Sign::Zero => x,
+            Sign::Nonpositive => LinExpr::zeros(x.shape),
+            Sign::Unknown => self.positive_part_epigraph(&x),
+        }
+    }
+
+    fn positive_part_epigraph(&mut self, x: &LinExpr) -> LinExpr {
+        let t = self.new_aux_var(x.shape.clone(), AuxSign::Nonnegative);
         self.constraints
             .push(ConeConstraint::Nonnegative { a: t.add(&x.neg()) });
         t
     }
 
-    fn absolute_value(&mut self, x: &LinExpr) -> LinExpr {
-        let t = self.positive_part(x);
-        self.constraints
-            .push(ConeConstraint::Nonnegative { a: t.add(x) });
-        t
+    fn absolute_value(&mut self, x: LinExpr) -> LinExpr {
+        match self.affine_sign(&x) {
+            Sign::Nonnegative | Sign::Zero => x,
+            Sign::Nonpositive => x.neg(),
+            Sign::Unknown => {
+                let t = self.positive_part_epigraph(&x);
+                self.constraints
+                    .push(ConeConstraint::Nonnegative { a: t.add(&x) });
+                t
+            }
+        }
     }
 
     fn norm_inf(&mut self, x: &LinExpr) -> LinExpr {
         // One scalar bounds the absolute value of every entry.
-        let t = self.new_nonneg_aux_var(Shape::scalar());
+        let t = self.norm_bound(x);
         let bound = t.expand_scalar(x.shape.clone());
         self.constraints.push(ConeConstraint::Nonnegative {
             a: bound.add(&x.neg()),
@@ -117,7 +131,7 @@ impl CanonContext<'_> {
             .map(|operand| operand.as_linear().shape.clone())
             .reduce(|a, b| a.try_broadcast(&b).unwrap_or_else(|e| panic!("{e}")))
             .unwrap_or_else(|| panic!("{name} requires at least one expression"));
-        let t = self.new_aux_var(shape);
+        let t = self.new_aux_var(shape, AuxSign::Free);
         for operand in args.values {
             let x = operand.into_linear().broadcast_to(&t.shape);
             self.constraints
@@ -131,9 +145,7 @@ impl Canonicalize for atoms::Exp {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (x, 1, t) in the exponential cone to enforce t >= exp(x).
         let cx = args.linear();
-
-        // Create auxiliary variable t for the result
-        let t = ctx.new_nonneg_aux_var(cx.shape.clone());
+        let t = ctx.new_aux_var(cx.shape.clone(), AuxSign::Positive);
 
         // Add one exp cone constraint per element
         let n = cx.size();
@@ -160,7 +172,7 @@ impl Canonicalize for atoms::Log {
         let cx = args.linear();
 
         // Create auxiliary variable t for the result
-        let t = ctx.new_aux_var(cx.shape.clone());
+        let t = ctx.new_aux_var(cx.shape.clone(), AuxSign::Free);
 
         // Add one exp cone constraint per element
         let n = cx.size();
@@ -190,7 +202,7 @@ impl Canonicalize for atoms::Entropy {
         let cx = args.linear();
 
         // Create auxiliary variable t for the result
-        let t = ctx.new_aux_var(cx.shape.clone());
+        let t = ctx.new_aux_var(cx.shape.clone(), AuxSign::Free);
 
         // Add one exp cone constraint per element
         let n = cx.size();
@@ -242,8 +254,13 @@ impl Canonicalize for atoms::Power {
                 .push(ConeConstraint::Nonnegative { a: cx.clone() });
         }
 
-        // Create auxiliary variable t for the result
-        let t = ctx.new_nonneg_aux_var(cx.shape.clone());
+        // For p < 0, the cone enforces t * x^(-p) >= 1, so t > 0.
+        let sign = if kind == PowerKind::Negative {
+            AuxSign::Positive
+        } else {
+            AuxSign::Nonnegative
+        };
+        let t = ctx.new_aux_var(cx.shape.clone(), sign);
 
         // Add one power cone constraint per element
         let n = cx.size();

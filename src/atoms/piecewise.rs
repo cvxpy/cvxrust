@@ -77,6 +77,20 @@ impl Atom for NegPart {
     }
 }
 
+fn maximum_sign(a: Sign, b: Sign) -> Sign {
+    Sign::from_predicates(
+        a.is_nonneg() || b.is_nonneg(),
+        a.is_nonpos() && b.is_nonpos(),
+    )
+}
+
+fn minimum_sign(a: Sign, b: Sign) -> Sign {
+    Sign::from_predicates(
+        a.is_nonneg() && b.is_nonneg(),
+        a.is_nonpos() || b.is_nonpos(),
+    )
+}
+
 pub(crate) struct Maximum(pub(crate) Vec<Expr>);
 
 impl Atom for Maximum {
@@ -93,7 +107,11 @@ impl Atom for Maximum {
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
-        Request::Operands(SignRule::Maximum)
+        Request::Operands(SignRule::Reduce {
+            result: Sign::Nonpositive,
+            combine: maximum_sign,
+            decisive: Sign::Nonnegative,
+        })
     }
 
     fn curvature(&self) -> Curvature {
@@ -134,7 +152,11 @@ impl Atom for Minimum {
     }
 
     fn sign(&self) -> Request<Sign, SignRule> {
-        Request::Operands(SignRule::Minimum)
+        Request::Operands(SignRule::Reduce {
+            result: Sign::Nonnegative,
+            combine: minimum_sign,
+            decisive: Sign::Nonpositive,
+        })
     }
 
     fn curvature(&self) -> Curvature {
@@ -181,6 +203,9 @@ pub fn neg_part(x: &Expr) -> Expr {
 
 /// Elementwise maximum of expressions, with broadcasting.
 ///
+/// Convex for convex arguments. The result is nonnegative if any argument
+/// is nonnegative and nonpositive if all arguments are nonpositive.
+///
 /// # Panics
 ///
 /// Panics on an empty input or incompatible shapes.
@@ -189,6 +214,9 @@ pub fn maximum(exprs: impl IntoIterator<Item = Expr>) -> Expr {
 }
 
 /// Elementwise minimum of expressions, with broadcasting.
+///
+/// Concave for concave arguments. The result is nonpositive if any argument
+/// is nonpositive and nonnegative if all arguments are nonnegative.
 ///
 /// # Panics
 ///

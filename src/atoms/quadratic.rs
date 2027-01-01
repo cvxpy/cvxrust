@@ -92,10 +92,6 @@ impl Atom for SumSquares {
         Some(&self.0)
     }
 
-    fn requires_affine(&self, _: usize) -> bool {
-        true
-    }
-
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
         Ok(Array::Scalar(eval_sum_squares(&value(&self.0)?.value)).into())
     }
@@ -136,20 +132,25 @@ impl Atom for QuadOverLin {
         Some(&self.0[0])
     }
 
-    fn decisive(&self, input: Curvature) -> bool {
-        !input.is_affine()
-    }
-
-    fn requires_affine(&self, index: usize) -> bool {
-        index == 0
-    }
-
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
-        in_ratio_domain(&values[1])
+        let y = values[1].scalar_entry()?;
+        Some(y > 0.0 || at_ratio_origin(&values[0], y))
     }
 
     fn validate(&self) -> crate::Result<()> {
-        crate::problem::validate_scalar(&self.0[1], "quad_over_lin denominator")
+        crate::problem::validate_scalar(&self.0[1], "quad_over_lin denominator")?;
+        // A nonpositive denominator requires a zero numerator. Report invalid
+        // input data before a domain failure can hide the nonfinite literal.
+        if self.0[0]
+            .constant_value()
+            .is_some_and(|x| !crate::expr::eval::all_entries(x, f64::is_finite))
+            && self.0[1].is_nonpos()
+        {
+            return Err(crate::CvxError::InvalidProblem(
+                "quad_over_lin numerator contains a nonfinite value".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
@@ -212,26 +213,39 @@ pub fn quad_form(x: &Expr, p: &Expr) -> Expr {
 
 /// Sum of squares of all entries.
 ///
-/// For vectors, this is `x^T x = ||x||_2^2`; for matrices, it is `||x||_F^2`.
-///
-/// Properties:
-/// - Curvature: Convex
-/// - Sign: Non-negative
-/// - Monotonicity: Increasing for `x >= 0`, decreasing for `x <= 0`
-///
-/// For affine vectors, this is equivalent to `quad_form(x, I)` with identity `I`.
+/// For vectors this is `x^T x = ||x||_2^2`. For matrices it is `||x||_F^2`.
+/// The result is nonnegative and convex when `x` is affine, nonnegative
+/// and convex, or nonpositive and concave.
 pub fn sum_squares(x: &Expr) -> Expr {
     Expr::atom(SumSquares(x.clone()))
 }
 
-/// Sum of squares of all entries of `x`, divided by scalar `y`.
+/// Closed perspective of [`sum_squares`].
 ///
-/// Properties:
-/// - Curvature: Convex (when x is affine and y is concave and positive)
-/// - Sign: Non-negative
-/// - Domain: `y > 0`
+/// For `y > 0`, the value is `sum_squares(x) / y`. At `y = 0`, the value
+/// is zero if every entry of `x` is zero. All other inputs are outside
+/// the domain and evaluate to positive infinity. A nonempty first argument
+/// with strictly positive entries, such as `exp(&x)` or `power(&x, -1.0)`,
+/// requires `y > 0`.
 ///
-/// This is a perspective function and is jointly convex in (x, y).
+/// The function is jointly convex and nonincreasing in `y`. The first
+/// argument follows the composition rules for [`sum_squares`]. The scalar
+/// denominator must be concave or affine.
+///
+/// [`Expr::value`] uses the supplied values exactly. Near the origin, a
+/// solver iterate slightly outside the domain can give positive infinity.
+/// To obtain the epigraph value, minimize `t` subject to
+/// `quad_over_lin(&x, &y).le(&t)`.
+///
+/// ```
+/// use cvxrust::prelude::*;
+///
+/// let x = variable(2);
+/// let y = variable(());
+/// let loss = quad_over_lin(&exp(&x), &y);
+/// let problem = Problem::minimize(loss).subject_to([x.ge(0.0), y.le(2.0)]);
+/// assert!(problem.is_dcp());
+/// ```
 pub fn quad_over_lin(x: &Expr, y: &Expr) -> Expr {
     Expr::atom(QuadOverLin([x.clone(), y.clone()]))
 }
@@ -249,8 +263,9 @@ fn corrected_matrix(x: &Expr, p: &Expr) -> Option<Array> {
     Some(Array::Dense(analysis.matrix))
 }
 
-fn in_ratio_domain(denominator: &Array) -> Option<bool> {
-    Some(denominator.scalar_entry()? > 0.0)
+fn at_ratio_origin(x: &Array, y: f64) -> bool {
+    // Test the entries directly because a nonzero square can underflow.
+    y == 0.0 && crate::expr::eval::all_entries(x, |v| v == 0.0)
 }
 
 fn eval_sum_squares(a: &Array) -> f64 {
@@ -277,6 +292,12 @@ fn eval_quad_over_lin(x: Array, y: Array) -> crate::Result<Array> {
     let y_val = y.scalar_entry().ok_or_else(|| {
         crate::CvxError::InvalidProblem("quad_over_lin: denominator must be scalar".into())
     })?;
+    if at_ratio_origin(&x, y_val) {
+        return Ok(Array::Scalar(0.0));
+    }
+    if y_val <= 0.0 {
+        return Ok(Array::Scalar(f64::INFINITY));
+    }
     let ScaledSquares {
         sum,
         scale,
@@ -335,6 +356,24 @@ mod tests {
         let expr = sum_squares(&x);
         let v = expr.value(&ctx)?.as_scalar()?;
         assert!((v - 14.0).abs() < 1e-10);
+        Ok(())
+    }
+
+    #[test]
+    fn quadratic_ratio_evaluates_the_closed_perspective() -> Result<()> {
+        let ctx = TestCtx::default();
+        let zero = constant(vec![0.0, -0.0]);
+        let origin = quad_over_lin(&zero, &constant(-0.0));
+        assert!(origin.value(&ctx)?.as_scalar()?.abs() < 1e-12);
+
+        for (x, y) in [
+            (zero, -f64::MIN_POSITIVE),
+            (constant(f64::MIN_POSITIVE), 0.0),
+            (constant(1.0), -1.0),
+        ] {
+            let ratio = quad_over_lin(&x, &constant(y));
+            assert_eq!(ratio.value(&ctx)?.as_scalar()?, f64::INFINITY);
+        }
         Ok(())
     }
 

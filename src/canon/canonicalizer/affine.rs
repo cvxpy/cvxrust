@@ -7,23 +7,69 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
+use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
 use crate::atoms;
 use crate::canon::LinExpr;
-use crate::expr::{Expr, ExprKind, Shape};
+use crate::expr::eval::numeric::stored_values;
+use crate::expr::{Array, Expr, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
+fn negated_input(expr: &Expr) -> Option<&Expr> {
+    match expr.kind() {
+        ExprKind::Atom(op) => op.negated_input(),
+        _ => None,
+    }
+}
+
+impl atoms::Add {
+    fn has_opposite_inputs(&self) -> bool {
+        let [a, b] = &self.0;
+        negated_input(b).is_some_and(|x| x.id() == a.id())
+            || negated_input(a).is_some_and(|x| x.id() == b.id())
+    }
+}
+
 impl Canonicalize for atoms::Add {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        // One addition of signed literals preserves the sign. A previously
+        // rounded operand can instead leave a spurious nonzero residual.
+        if self.has_opposite_inputs()
+            || self
+                .0
+                .iter()
+                .all(|x| negated_input(x).unwrap_or(x).is_constant())
+        {
+            return false;
+        }
+        matches!(values, [a, b] if (!a.is_nonneg() && !b.is_nonpos())
+            || (!a.is_nonpos() && !b.is_nonneg()))
+    }
+
     fn input_mode(&self, _: usize) -> InputMode {
         InputMode::Inherit
     }
 
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        args.take().add(args.take())
+        let (left, right) = (args.take(), args.take());
+        // A shared expression minus itself is zero even if its two
+        // occurrences introduced distinct auxiliaries. Keep both domains
+        // and leave nonfinite data visible for validation.
+        match (&left, &right) {
+            (CanonExpr::Linear(x), CanonExpr::Linear(y))
+                if self.has_opposite_inputs() && x.is_finite() && y.is_finite() =>
+            {
+                CanonExpr::Linear(LinExpr::zeros(x.shape.clone()))
+            }
+            _ => left.add(right),
+        }
     }
 }
 
 impl Canonicalize for atoms::Neg {
+    fn negated_input(&self) -> Option<&Expr> {
+        Some(&self.0)
+    }
+
     fn input_mode(&self, _: usize) -> InputMode {
         InputMode::Inherit
     }
@@ -102,10 +148,16 @@ impl Canonicalize for atoms::Mul {
             _ => panic!("cannot canonicalize product of two non-constant expressions"),
         };
         if factor.shape.is_scalar_like() {
-            return scale(other, factor.constant[(0, 0)], &factor.shape);
+            let mut result = scale(other, factor.constant[(0, 0)], &factor.shape);
+            if let CanonExpr::Linear(l) = &mut result {
+                l.may_cancel |= factor.may_cancel;
+                l.rounded_coeffs = true;
+                l.rounded_offset = true;
+            }
+            return result;
         }
         let (factor, other) = factor.broadcast_pair(other.into_linear());
-        CanonExpr::Linear(other.mul_elementwise(&factor.constant))
+        CanonExpr::Linear(other.mul_elementwise(&factor))
     }
 }
 
@@ -123,6 +175,10 @@ fn scale(expr: CanonExpr, scalar: f64, shape: &Shape) -> CanonExpr {
 }
 
 impl Canonicalize for atoms::MatMul {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        values.iter().any(Array::has_mixed_signs)
+    }
+
     fn input_mode(&self, index: usize) -> InputMode {
         product_input_mode(&self.0, index, InputMode::Linear)
     }
@@ -134,22 +190,44 @@ impl Canonicalize for atoms::MatMul {
             .shape
             .try_matmul(&b.shape)
             .unwrap_or_else(|e| panic!("{e}"));
-        if a.coeffs.is_empty() {
+        // Each output entry sums products of the two operands.
+        let may_cancel = a.sum_may_cancel() || b.sum_may_cancel();
+        let mut result = if a.coeffs.is_empty() {
             let left = if a.shape.is_vector() {
                 a.constant.transpose()
             } else {
                 a.constant
             };
-            CanonExpr::Linear(b.left_multiply(&left, shape))
+            b.left_multiply(&left, shape)
         } else if b.coeffs.is_empty() {
-            CanonExpr::Linear(a.right_multiply(&b.constant, shape))
+            a.right_multiply(&b.constant, shape)
         } else {
             panic!("cannot canonicalize matrix product of two non-constant expressions")
-        }
+        };
+        result.may_cancel = may_cancel;
+        result.rounded_coeffs = true;
+        result.rounded_offset = true;
+        CanonExpr::Linear(result)
     }
 }
 
+// With at most two nonzero literals, only one addition can round.
+// Ignore both explicit and implicit zeros without densifying sparse inputs.
+fn folded_sum_may_cancel(input: &Expr, values: &[Array]) -> bool {
+    if let Some(literal) = input.constant_value() {
+        let mut terms = stored_values(literal).iter().filter(|&&v| v != 0.0);
+        if terms.nth(2).is_none() {
+            return false;
+        }
+    }
+    values.iter().any(Array::has_mixed_signs)
+}
+
 impl Canonicalize for atoms::Sum {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        folded_sum_may_cancel(&self.0, values)
+    }
+
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let ca = args.linear();
         CanonExpr::Linear(match self.1 {
@@ -160,6 +238,10 @@ impl Canonicalize for atoms::Sum {
 }
 
 impl Canonicalize for atoms::Trace {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        folded_sum_may_cancel(&self.0, values)
+    }
+
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let ca = args.linear();
         // Trace: sum of diagonal elements
@@ -194,17 +276,26 @@ impl Canonicalize for atoms::Trace {
             coeffs: new_coeffs,
             constant: DMatrix::from_element(1, 1, trace_const),
             shape: Shape::scalar(),
+            may_cancel: ca.sum_may_cancel(),
+            rounded_coeffs: ca.sum_rounds_coeffs(),
+            rounded_offset: ca.rounded_offset || ca.has_offset(),
         })
     }
 }
 
 impl Canonicalize for atoms::Cumsum {
+    fn fold_may_cancel(&self, values: &[Array]) -> bool {
+        folded_sum_may_cancel(&self.0, values)
+    }
+
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         let axis = self.1.unwrap_or(0);
         assert!(axis <= 1, "cumsum axis must be 0 or 1");
 
         let mut cx = args.linear();
         if cx.is_constant() {
+            cx.may_cancel = cx.sum_may_cancel();
+            cx.rounded_offset |= cx.has_offset();
             if axis == 0 {
                 for j in 0..cx.constant.ncols() {
                     for i in 1..cx.constant.nrows() {
@@ -223,7 +314,7 @@ impl Canonicalize for atoms::Cumsum {
         }
         let rows = cx.shape.rows();
         let cols = cx.shape.cols();
-        let y = ctx.new_aux_var(cx.shape.clone());
+        let y = ctx.new_aux_var(cx.shape.clone(), AuxSign::Free);
 
         // Enforce y[i] - y[previous] = x[i], resetting at each axis boundary.
         for col in 0..cols {

@@ -10,11 +10,13 @@ SPDX-License-Identifier: Apache-2.0
 //! - Quadratic objectives become QuadExpr (with P matrix for native QP)
 //! - Nonlinear atoms are reformulated as affine + cone constraints
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{LinExpr, QuadExpr};
+use crate::dcp::Sign;
+use crate::dcp::sign::{add_sign, mul_sign};
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
-use crate::expr::{Expr, ExprId, ExprKind, Shape};
+use crate::expr::{Array, Expr, ExprId, ExprKind, Shape};
 
 mod affine;
 mod nonlinear;
@@ -199,6 +201,16 @@ impl CanonArgs<'_> {
 
 /// Each atom reduces its completed operands without descending into them.
 pub(crate) trait Canonicalize {
+    /// Negation preserves the magnitude of its operand exactly.
+    fn negated_input(&self) -> Option<&Expr> {
+        None
+    }
+
+    /// Can summing these constant operands leave a rounding residual?
+    fn fold_may_cancel(&self, _values: &[Array]) -> bool {
+        false
+    }
+
     fn input_mode(&self, _index: usize) -> InputMode {
         InputMode::Linear
     }
@@ -206,10 +218,20 @@ pub(crate) trait Canonicalize {
     fn canonicalize(&self, context: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr;
 }
 
+/// Bounds guaranteed by the cones introducing an auxiliary variable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuxSign {
+    Free,
+    Nonnegative,
+    /// The caller's cone must guarantee strict positivity of every entry.
+    Positive,
+}
+
 /// Context for canonicalization, tracking auxiliary variables and constraints.
 pub(crate) struct CanonContext<'a> {
     constraints: Vec<ConeConstraint>,
     aux_vars: Vec<(ExprId, Shape)>,
+    aux_signs: HashMap<ExprId, AuxSign>,
     domains: &'a mut VariableDomains,
 }
 
@@ -218,37 +240,81 @@ impl<'a> CanonContext<'a> {
         CanonContext {
             constraints: Vec::new(),
             aux_vars: Vec::new(),
+            aux_signs: HashMap::new(),
             domains,
         }
     }
 
-    /// Create a new auxiliary variable.
-    fn new_aux_var(&mut self, shape: Shape) -> LinExpr {
+    fn new_aux_var(&mut self, shape: Shape, sign: AuxSign) -> LinExpr {
         let var_id = ExprId::new();
         self.aux_vars.push((var_id, shape.clone()));
-        LinExpr::variable(var_id, shape)
+        let t = LinExpr::variable(var_id, shape);
+        if sign != AuxSign::Free {
+            self.aux_signs.insert(var_id, sign);
+            self.constraints
+                .push(ConeConstraint::Nonnegative { a: t.clone() });
+        }
+        t
     }
 
-    /// Create a new non-negative auxiliary variable.
-    fn new_nonneg_aux_var(&mut self, shape: Shape) -> LinExpr {
-        let lin_var = self.new_aux_var(shape);
-        // Add t >= 0 constraint
-        self.constraints
-            .push(ConeConstraint::Nonnegative { a: lin_var.clone() });
-        lin_var
-    }
+    /// Infer a common sign from the offset and each sparse coefficient block.
+    fn affine_sign(&self, x: &LinExpr) -> Sign {
+        fn sign(values: &[f64]) -> Sign {
+            Sign::from_predicates(
+                values.iter().all(|&v| v >= 0.0),
+                values.iter().all(|&v| v <= 0.0),
+            )
+        }
 
-    fn canonicalize_folded(&mut self, value: ConstantEvaluation, shape: Shape) -> CanonExpr {
-        let lin = match value {
-            ConstantEvaluation::Value(value) => LinExpr::from_array(value, shape),
-            ConstantEvaluation::InvalidDomain => {
-                self.constraints.push(ConeConstraint::Zero {
-                    a: LinExpr::scalar(1.0),
-                });
-                LinExpr::zeros(shape)
+        // A rounded residual cannot certify a bound. Leave nonfinite
+        // inputs in the cone for validation.
+        if x.may_cancel || !x.is_finite() {
+            return Sign::Unknown;
+        }
+        let mut result = sign(x.constant.as_slice());
+        for (id, a) in &x.coeffs {
+            let variable = Sign::from_predicates(
+                self.aux_signs.contains_key(id) || self.domains.nonneg.contains(id),
+                self.domains.nonpos.contains(id),
+            );
+            result = add_sign(result, mul_sign(sign(a.values()), variable));
+            if result == Sign::Unknown {
+                break;
             }
+        }
+        result
+    }
+
+    /// A nonzero constant vector or a strictly signed term without
+    /// cancellation rules out the all-zero vector.
+    fn excludes_zero(&self, x: &LinExpr) -> bool {
+        let nonzero_offset = x.has_offset();
+        if x.is_reliable_constant() {
+            return nonzero_offset && x.is_finite();
+        }
+        let strict_term = nonzero_offset
+            || x.coeffs.iter().any(|(id, a)| {
+                self.aux_signs.get(id) == Some(&AuxSign::Positive)
+                    && a.values().iter().any(|&v| v != 0.0)
+            });
+        strict_term && matches!(self.affine_sign(x), Sign::Nonnegative | Sign::Nonpositive)
+    }
+
+    /// A norm or squared norm bound is positive if its input cannot vanish.
+    fn norm_bound(&mut self, x: &LinExpr) -> LinExpr {
+        let sign = if self.excludes_zero(x) {
+            AuxSign::Positive
+        } else {
+            AuxSign::Nonnegative
         };
-        CanonExpr::Linear(lin)
+        self.new_aux_var(Shape::scalar(), sign)
+    }
+
+    fn invalid_domain(&mut self, shape: Shape) -> CanonExpr {
+        self.constraints.push(ConeConstraint::Zero {
+            a: LinExpr::scalar(1.0),
+        });
+        CanonExpr::Linear(LinExpr::zeros(shape))
     }
 
     fn canonicalize_variable(
@@ -315,8 +381,17 @@ impl<'a> CanonContext<'a> {
                 ))),
                 ExprKind::Atom(atom) => {
                     // Fold before scheduling operands, including sparse reductions.
-                    if let Some(value) = evaluate_for_canonicalization(expr) {
-                        results.push(self.canonicalize_folded(value, expr.shape()));
+                    if let Some((value, may_cancel)) = evaluate_for_canonicalization(expr) {
+                        results.push(match value {
+                            ConstantEvaluation::Value(value) => CanonExpr::Linear(LinExpr {
+                                may_cancel,
+                                rounded_offset: !atom
+                                    .negated_input()
+                                    .is_some_and(Expr::is_constant),
+                                ..LinExpr::from_array(value, expr.shape())
+                            }),
+                            ConstantEvaluation::InvalidDomain => self.invalid_domain(expr.shape()),
+                        });
                         continue;
                     }
                     pending.push(Step::Reduce(atom.as_ref(), objective, results.len()));

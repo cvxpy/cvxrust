@@ -16,6 +16,20 @@ use crate::sparse::{
     csc_add, csc_from_triplets, csc_matmul, csc_neg, csc_repeat_rows, csc_scale, dense_to_csc,
 };
 
+fn opposing_signs(a: &[f64], b: &[f64]) -> bool {
+    (a.iter().any(|&v| v > 0.0) && b.iter().any(|&v| v < 0.0))
+        || (a.iter().any(|&v| v < 0.0) && b.iter().any(|&v| v > 0.0))
+}
+
+fn has_nonzero(values: &[f64]) -> bool {
+    values.iter().any(|&v| v != 0.0)
+}
+
+// Adding zero or cancelling exact opposites introduces no rounding.
+fn addition_may_round(a: &[f64], b: &[f64], sum: &[f64]) -> bool {
+    has_nonzero(a) && has_nonzero(b) && has_nonzero(sum)
+}
+
 /// A linear expression in standard form: `sum_i(A_i x_i) + b`.
 ///
 /// Each term is a sparse coefficient matrix multiplied by a variable.
@@ -30,41 +44,44 @@ pub struct LinExpr {
     pub constant: DMatrix<f64>,
     /// Output shape of this expression.
     pub shape: Shape,
+    /// Opposing terms may have left a residual, so signs cannot prove bounds.
+    pub(in crate::canon) may_cancel: bool,
+    /// Arithmetic on variable columns can affect a later subtraction.
+    /// Adding a constant changes only the offset.
+    pub(in crate::canon) rounded_coeffs: bool,
+    /// Whether earlier arithmetic could have rounded the constant term.
+    pub(in crate::canon) rounded_offset: bool,
 }
 
 impl LinExpr {
     /// Create a zero linear expression with the given shape.
     pub fn zeros(shape: Shape) -> Self {
-        let rows = shape.rows();
-        let cols = shape.cols();
-        LinExpr {
-            coeffs: HashMap::new(),
-            constant: DMatrix::zeros(rows, cols),
-            shape,
-        }
+        Self::constant_with_shape(DMatrix::zeros(shape.rows(), shape.cols()), shape)
     }
 
     /// Create a linear expression for a single variable (identity coefficient).
     pub fn variable(var_id: ExprId, shape: Shape) -> Self {
-        let size = shape.size();
-        // Identity matrix: var maps to itself
-        let identity = CscMatrix::identity(size);
-        let mut coeffs = HashMap::new();
-        coeffs.insert(var_id, identity);
-        LinExpr {
-            coeffs,
-            constant: DMatrix::zeros(shape.rows(), shape.cols()),
-            shape,
-        }
+        let identity = CscMatrix::identity(shape.size());
+        let mut result = Self::zeros(shape);
+        result.coeffs.insert(var_id, identity);
+        result
     }
 
     /// Create a constant linear expression.
+    #[cfg(test)]
     pub fn constant(value: DMatrix<f64>) -> Self {
         let shape = Shape::matrix(value.nrows(), value.ncols());
-        LinExpr {
+        Self::constant_with_shape(value, shape)
+    }
+
+    fn constant_with_shape(constant: DMatrix<f64>, shape: Shape) -> Self {
+        Self {
             coeffs: HashMap::new(),
-            constant: value,
+            constant,
             shape,
+            may_cancel: false,
+            rounded_coeffs: false,
+            rounded_offset: false,
         }
     }
 
@@ -72,26 +89,51 @@ impl LinExpr {
     pub(crate) fn from_array(value: Array, shape: Shape) -> Self {
         let matrix = arr_to_dense(value)
             .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
-        Self {
-            shape,
-            ..Self::constant(matrix)
-        }
+        Self::constant_with_shape(matrix, shape)
     }
 
     /// Create a scalar constant.
     pub fn scalar(value: f64) -> Self {
-        LinExpr {
-            coeffs: HashMap::new(),
-            constant: DMatrix::from_element(1, 1, value),
-            shape: Shape::scalar(),
-        }
+        Self::constant_with_shape(DMatrix::from_element(1, 1, value), Shape::scalar())
     }
 
     /// Indexing or scaling can leave a variable with an all-zero coefficient.
     pub fn is_constant(&self) -> bool {
-        self.coeffs
-            .values()
-            .all(|coefficient| coefficient.values().iter().all(|&value| value == 0.0))
+        !self.coeffs.values().any(|a| has_nonzero(a.values()))
+    }
+
+    pub(in crate::canon) fn has_offset(&self) -> bool {
+        has_nonzero(self.constant.as_slice())
+    }
+
+    /// Domain checks also need a reliable offset after the columns cancel.
+    pub(in crate::canon) fn is_reliable_constant(&self) -> bool {
+        !self.may_cancel && self.is_constant()
+    }
+
+    /// Sums can cancel within the offset or within a variable's block.
+    pub(in crate::canon) fn sum_may_cancel(&self) -> bool {
+        let mixed = |values: &[f64]| opposing_signs(values, values);
+        self.may_cancel
+            || mixed(self.constant.as_slice())
+            || self.coeffs.values().any(|a| mixed(a.values()))
+    }
+
+    /// With at most one entry per column, a sum only copies coefficients.
+    pub(in crate::canon) fn sum_rounds_coeffs(&self) -> bool {
+        self.rounded_coeffs
+            || self
+                .coeffs
+                .values()
+                .any(|a| a.col_offsets().windows(2).any(|p| p[1] - p[0] > 1))
+    }
+
+    pub(crate) fn is_finite(&self) -> bool {
+        self.constant.iter().all(|v| v.is_finite())
+            && self
+                .coeffs
+                .values()
+                .all(|c| c.values().iter().all(|v| v.is_finite()))
     }
 
     /// Get the output size (flattened).
@@ -103,11 +145,11 @@ impl LinExpr {
     pub(crate) fn flatten(self) -> Self {
         let size = self.size();
         Self {
-            coeffs: self.coeffs,
             constant: self
                 .constant
                 .reshape_generic(nalgebra::Dyn(size), nalgebra::Dyn(1)),
             shape: Shape::vector(size),
+            ..self
         }
     }
 
@@ -122,6 +164,7 @@ impl LinExpr {
                 .collect(),
             constant: DMatrix::from_element(shape.rows(), shape.cols(), self.constant[(0, 0)]),
             shape,
+            ..*self
         }
     }
 
@@ -150,6 +193,9 @@ impl LinExpr {
     /// Select a scalar by its column-major index.
     pub(crate) fn element(&self, index: usize) -> Self {
         let mut result = Self::scalar(self.constant[index]);
+        result.may_cancel = self.may_cancel;
+        result.rounded_coeffs = self.rounded_coeffs;
+        result.rounded_offset = self.rounded_offset;
         for (&id, coeff) in &self.coeffs {
             let mut row = DMatrix::zeros(1, coeff.ncols());
             for (i, j, value) in coeff.triplet_iter() {
@@ -165,6 +211,9 @@ impl LinExpr {
     /// Sum all entries without materializing dense coefficient matrices.
     pub(crate) fn sum(&self) -> Self {
         let mut result = Self::scalar(self.constant.sum());
+        result.may_cancel = self.sum_may_cancel();
+        result.rounded_coeffs = self.sum_rounds_coeffs();
+        result.rounded_offset = self.rounded_offset || self.has_offset();
         for (&id, coeff) in &self.coeffs {
             let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
             let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
@@ -210,6 +259,9 @@ impl LinExpr {
                 .collect(),
             constant: &selector * &flat,
             shape,
+            may_cancel: self.sum_may_cancel(),
+            rounded_coeffs: self.sum_rounds_coeffs(),
+            rounded_offset: self.rounded_offset || self.has_offset(),
         }
     }
 
@@ -232,6 +284,15 @@ impl LinExpr {
             )
         };
         let new_size = new_shape.size();
+        // Only previously rounded operands can leave a spurious residual.
+        // Track the offset separately from the variable columns.
+        let rounded_offsets = self.rounded_offset || other.rounded_offset;
+        let mut may_cancel = self.may_cancel
+            || other.may_cancel
+            || (rounded_offsets
+                && opposing_signs(self.constant.as_slice(), other.constant.as_slice()));
+        let rounded_inputs = self.rounded_coeffs || other.rounded_coeffs;
+        let mut rounded_coeffs = rounded_inputs;
 
         // Optimization: if self has no coefficients, just clone other's
         let coeffs = if self.coeffs.is_empty() {
@@ -256,7 +317,13 @@ impl LinExpr {
                 let coeff = coeff_for_size(coeff, other.size(), new_size);
                 coeffs
                     .entry(*var_id)
-                    .and_modify(|c| *c = csc_add(c, &coeff))
+                    .and_modify(|c| {
+                        may_cancel |= rounded_inputs && opposing_signs(c.values(), coeff.values());
+                        let sum = csc_add(c, &coeff);
+                        rounded_coeffs = rounded_coeffs
+                            || addition_may_round(c.values(), coeff.values(), sum.values());
+                        *c = sum;
+                    })
                     .or_insert(coeff);
             }
             coeffs
@@ -292,10 +359,19 @@ impl LinExpr {
             );
         };
 
+        let rounded_offset = rounded_offsets
+            || addition_may_round(
+                self.constant.as_slice(),
+                other.constant.as_slice(),
+                new_constant.as_slice(),
+            );
         LinExpr {
             coeffs,
             constant: new_constant,
             shape: new_shape,
+            may_cancel,
+            rounded_coeffs,
+            rounded_offset,
         }
     }
 
@@ -306,11 +382,24 @@ impl LinExpr {
             coeffs,
             constant: -&self.constant,
             shape: self.shape.clone(),
+            ..*self
         }
     }
 
     /// Scale by a scalar.
     pub fn scale(&self, scalar: f64) -> LinExpr {
+        // Scaling an identity or selection matrix simply copies the factor.
+        let rounded_coeffs = match scalar {
+            0.0 => false,
+            1.0 | -1.0 => self.rounded_coeffs,
+            _ => {
+                self.rounded_coeffs
+                    || self
+                        .coeffs
+                        .values()
+                        .any(|a| a.values().iter().any(|&v| v != 0.0 && v.abs() != 1.0))
+            }
+        };
         let coeffs = self
             .coeffs
             .iter()
@@ -320,6 +409,10 @@ impl LinExpr {
             coeffs,
             constant: &self.constant * scalar,
             shape: self.shape.clone(),
+            may_cancel: scalar != 0.0 && self.may_cancel,
+            rounded_coeffs,
+            rounded_offset: scalar != 0.0
+                && (self.rounded_offset || (scalar.abs() != 1.0 && self.has_offset())),
         }
     }
 

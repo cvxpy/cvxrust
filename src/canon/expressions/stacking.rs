@@ -57,6 +57,9 @@ impl LinExpr {
             coeffs,
             shape: Shape::matrix(constant.nrows(), constant.ncols()),
             constant,
+            may_cancel: self.may_cancel || other.may_cancel,
+            rounded_coeffs: self.rounded_coeffs || other.rounded_coeffs,
+            rounded_offset: self.rounded_offset || other.rounded_offset,
         }
     }
 }

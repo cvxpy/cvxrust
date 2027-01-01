@@ -37,11 +37,11 @@ impl Canonicalize for atoms::Reshape {
         );
         // Reshape doesn't change the linear structure, just the shape interpretation
         CanonExpr::Linear(LinExpr {
-            coeffs: ca.coeffs,
             constant: ca
                 .constant
                 .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols())),
             shape: shape.clone(),
+            ..ca
         })
     }
 }
@@ -113,6 +113,7 @@ impl Canonicalize for atoms::Index {
             coeffs: new_coeffs,
             constant: new_const,
             shape: new_shape,
+            ..ca
         })
     }
 }
@@ -162,6 +163,7 @@ impl Canonicalize for atoms::Transpose {
             coeffs: new_coeffs,
             constant: new_const,
             shape: new_shape,
+            ..ca
         })
     }
 }
@@ -201,6 +203,7 @@ impl Canonicalize for atoms::Diag {
                 coeffs: new_coeffs,
                 constant: new_const,
                 shape: Shape::matrix(n, n),
+                ..cx
             })
         } else {
             // Matrix -> diagonal vector: extract diagonal elements
@@ -237,6 +240,7 @@ impl Canonicalize for atoms::Diag {
                 coeffs: new_coeffs,
                 constant: new_const,
                 shape: Shape::vector(diag_size),
+                ..cx
             })
         }
     }

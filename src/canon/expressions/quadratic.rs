@@ -39,9 +39,9 @@ impl QuadExpr {
         QuadExpr {
             quad_coeffs: HashMap::new(),
             linear: LinExpr {
-                coeffs: linear.coeffs,
                 constant: DMatrix::zeros(1, 1),
                 shape: Shape::scalar(),
+                ..linear
             },
             constant,
         }

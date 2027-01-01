@@ -30,6 +30,16 @@ fn assert_optimal(problem: Problem, expected: f64) {
 }
 
 #[test]
+fn cumulative_sum_preserves_constant_coefficients_after_subtraction() {
+    let u = variable(());
+    let x = variable(());
+    let factor = power(&u, 0.0) + constant(2.0) - constant(2.0);
+    let problem =
+        Problem::minimize(cumsum(&factor) * &x).subject_to([x.ge(1.0), x.le(3.0), u.eq(5.0)]);
+    assert_optimal(problem, 1.0);
+}
+
+#[test]
 fn nonlinear_constant_matmul_preserves_signed_values() {
     for entries in [[0.0, 0.0], [-1.0, 2.0]] {
         let values = abs(&constant(DMatrix::from_vec(2, 1, entries.to_vec())));
