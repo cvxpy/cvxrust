@@ -12,7 +12,7 @@ SPDX-License-Identifier: Apache-2.0
 
 pub mod canonicalizer;
 pub(crate) mod constraints;
-pub mod lin_expr;
+mod expressions;
 
 pub use canonicalizer::{ConeConstraint, VariableDomains, canonicalize};
-pub use lin_expr::{LinExpr, QuadExpr};
+pub use expressions::{LinExpr, QuadExpr};

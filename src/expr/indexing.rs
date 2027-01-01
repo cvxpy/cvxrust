@@ -130,7 +130,6 @@ impl IndexSpec {
 #[cfg(test)]
 mod tests {
     use super::IndexSpec;
-    use crate::expr::ExprKind;
     use crate::prelude::*;
     use crate::problem::tests::TOL;
     use nalgebra::DMatrix;
@@ -161,13 +160,13 @@ mod tests {
                 drop_axes: vec![false, true],
             },
         ] {
-            let row = Expr::new(ExprKind::Index(matrix.clone(), spec.clone()));
+            let row = Expr::atom(crate::atoms::Index(matrix.clone(), spec.clone()));
             assert!(matches!(
                 row.value(&context),
                 Err(CvxError::InvalidProblem(_))
             ));
-            let nested = Expr::new(ExprKind::Index(row.clone(), IndexSpec::all()));
-            let indexed_var = Expr::new(ExprKind::Index(variable((2, 3)), spec));
+            let nested = Expr::atom(crate::atoms::Index(row.clone(), IndexSpec::all()));
+            let indexed_var = Expr::atom(crate::atoms::Index(variable((2, 3)), spec));
             for problem in [
                 Problem::minimize(sum(&diag(&row))),
                 Problem::minimize(sum(&nested)),
@@ -188,12 +187,12 @@ mod tests {
         };
         for source in [
             matmul(&eye(2), &x),
-            Expr::new(ExprKind::Sum(x.clone(), Some(1))),
-            Expr::new(ExprKind::Index(x, bad_range)),
+            Expr::atom(crate::atoms::Sum(x.clone(), Some(1))),
+            Expr::atom(crate::atoms::Index(x, bad_range)),
         ] {
             let quadratic = Problem::minimize(quad_form(&source, &eye(2)));
             assert!(!quadratic.is_dcp());
-            let indexed = Expr::new(ExprKind::Index(source, IndexSpec::all()));
+            let indexed = Expr::atom(crate::atoms::Index(source, IndexSpec::all()));
             for objective in [sum(&indexed), indexed] {
                 assert!(matches!(
                     Problem::minimize(objective).solve(),
@@ -225,7 +224,7 @@ mod tests {
                 4.0,
             ),
         ] {
-            let objective = sum(&Expr::new(ExprKind::Index(source, spec)));
+            let objective = sum(&Expr::atom(crate::atoms::Index(source, spec)));
             assert!((objective.value(&solution)?.as_scalar()? - expected).abs() < TOL);
             let result = Problem::minimize(objective)
                 .subject_to([x.eq(column.clone())])

@@ -7,8 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::Array;
-use super::affine::arr_to_dense;
+use super::{Array, arr_to_dense};
 use crate::expr::Shape;
 
 pub(super) fn broadcast_array(
@@ -54,7 +53,7 @@ pub(super) fn broadcast_array(
     )))
 }
 
-pub(super) fn broadcast_pair(
+pub(crate) fn broadcast_pair(
     a: Array,
     a_shape: &Shape,
     b: Array,
@@ -67,7 +66,7 @@ pub(super) fn broadcast_pair(
     ))
 }
 
-pub(super) fn broadcast_arrays(arrays: Vec<(Array, Shape)>) -> crate::Result<Vec<Array>> {
+pub(crate) fn broadcast_arrays(arrays: Vec<(Array, Shape)>) -> crate::Result<Vec<Array>> {
     let Some((_, first_shape)) = arrays.first() else {
         return Ok(Vec::new());
     };

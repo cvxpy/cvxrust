@@ -8,15 +8,14 @@ SPDX-License-Identifier: Apache-2.0
 //! This module implements the curvature rules that determine whether an
 //! expression is convex, concave, affine, or unknown.
 
-use super::analysis::{Analysis, Request};
-use super::composition::{Composition, signed_convex};
-use super::monotonicity::Monotonicity;
-use super::sign::Sign;
+use super::analysis::Analysis;
+
 #[cfg(test)]
 use crate::expr::Array;
-use crate::expr::power::PowerKind;
+
+use crate::expr::Expr;
+#[cfg(test)]
 use crate::expr::semidefinite::{self, Definiteness};
-use crate::expr::{Expr, ExprKind};
 
 /// Curvature of an expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -134,157 +133,6 @@ impl Expr {
     }
 }
 
-/// A curvature rule receives the operand curvatures in expression order.
-/// Only rules that need more information retain references to the inputs.
-pub(super) enum CurvatureRule<'a> {
-    Atom(&'a dyn crate::atoms::Atom),
-    Preserve,
-    Negate,
-    Add,
-    Multiply(&'a Expr, &'a Expr),
-    AffineInput(Curvature),
-    Compose(Composition, Monotonicity),
-    SignedConvex(&'a Expr),
-    QuadForm(&'a Expr, &'a Expr),
-    QuadOverLin,
-    ZeroPower,
-    ConvexPower(&'a Expr),
-}
-
-impl<'a> CurvatureRule<'a> {
-    pub(super) fn of(expr: &'a Expr) -> Request<Curvature, Self> {
-        use ExprKind::*;
-        use Request::{Known, Operands};
-        let rule = match expr.kind() {
-            Variable(_) => return Known(Curvature::Affine),
-            Constant(_) => return Known(Curvature::Constant),
-            Add(..) | VStack(_) | HStack(_) => Self::Add,
-            Neg(_) => Self::Negate,
-            // A scalar reduction can hide an incompatible product's dimensions.
-            MatMul(..) if expr.validate_result_storage().is_err() => {
-                return Known(Curvature::Unknown);
-            }
-            Mul(a, b) | MatMul(a, b) => Self::Multiply(a, b),
-            Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
-            | Cumsum(..) | Diag(_) => Self::Preserve,
-            Atom(atom) => Self::Atom(atom.as_ref()),
-            NormInf(x) | Norm1(x) | Abs(x) | InducedNorm(x, _) => Self::SignedConvex(x),
-            Exp(_) | SumSquares(_) => Self::AffineInput(Curvature::Convex),
-            Entropy(_) => Self::AffineInput(Curvature::Concave),
-            Pos(_) | Maximum(_) => Self::Compose(Composition::Convex, Monotonicity::INCREASING),
-            NegPart(_) => Self::Compose(Composition::Convex, Monotonicity::DECREASING),
-            Log(_) | Minimum(_) => Self::Compose(Composition::Concave, Monotonicity::INCREASING),
-            QuadForm(x, p) => Self::QuadForm(x, p),
-            QuadOverLin(..) => Self::QuadOverLin,
-            Power(x, p) => match PowerKind::classify(*p) {
-                Some(PowerKind::Zero) => Self::ZeroPower,
-                Some(PowerKind::Identity) => Self::Preserve,
-                Some(PowerKind::Even) => Self::SignedConvex(x),
-                Some(PowerKind::Convex) => Self::ConvexPower(x),
-                Some(PowerKind::Concave) => {
-                    Self::Compose(Composition::Concave, Monotonicity::INCREASING)
-                }
-                Some(PowerKind::Negative) => {
-                    Self::Compose(Composition::Convex, Monotonicity::DECREASING)
-                }
-                None => return Known(Curvature::Unknown),
-            },
-        };
-        Operands(rule)
-    }
-
-    pub(super) fn decisive(&self, input: Curvature) -> bool {
-        match self {
-            Self::Compose(outer, direction) => !outer.accepts(input, *direction),
-            // The matrix must be a literal. Its curvature is irrelevant.
-            Self::QuadForm(..) => true,
-            Self::QuadOverLin => !input.is_affine(),
-            Self::Add | Self::Multiply(..) => input == Curvature::Unknown,
-            _ => false,
-        }
-    }
-
-    pub(super) fn apply(
-        self,
-        inputs: &[Curvature],
-        mut sign: impl FnMut(&Expr) -> Sign,
-    ) -> Curvature {
-        match self {
-            Self::Atom(atom) => atom.compose(inputs, &mut sign),
-            Self::Preserve => inputs[0],
-            Self::Negate => inputs[0].negate(),
-            Self::Add => inputs
-                .iter()
-                .copied()
-                .fold(Curvature::Constant, add_curvature),
-            Self::Multiply(a, b) => mul_curvature(a, b, inputs, sign),
-            Self::Compose(outer, direction) => outer.apply(inputs.iter().map(|&c| (c, direction))),
-            Self::SignedConvex(x) => signed_convex(inputs[0], || sign(x)),
-            Self::AffineInput(result) if inputs[0].is_affine() => result,
-            Self::QuadForm(x, p) if inputs[0].is_affine() => quad_form_curvature(x, p),
-            Self::QuadOverLin if inputs[0].is_affine() => {
-                Composition::Convex.apply([(inputs[1], Monotonicity::DECREASING)])
-            }
-            Self::ZeroPower if inputs[0] != Curvature::Unknown => Curvature::Constant,
-            // An epigraph cannot impose a lower bound on a nonlinear input.
-            Self::ConvexPower(x)
-                if inputs[0].is_affine() || (inputs[0].is_convex() && sign(x).is_nonneg()) =>
-            {
-                Curvature::Convex
-            }
-            _ => Curvature::Unknown,
-        }
-    }
-}
-
-fn mul_curvature(
-    a: &Expr,
-    b: &Expr,
-    inputs: &[Curvature],
-    sign: impl FnOnce(&Expr) -> Sign,
-) -> Curvature {
-    // A zero coefficient cannot make an invalid operand DCP.
-    if inputs.contains(&Curvature::Unknown) {
-        return Curvature::Unknown;
-    }
-    let (coefficient, other) = match (inputs[0], inputs[1]) {
-        (Curvature::Constant, Curvature::Constant) => return Curvature::Constant,
-        (Curvature::Constant, other) => (a, other),
-        (other, Curvature::Constant) => (b, other),
-        _ => return Curvature::Unknown,
-    };
-    match sign(coefficient) {
-        Sign::Zero => Curvature::Constant,
-        Sign::Nonnegative => other,
-        Sign::Nonpositive => other.negate(),
-        Sign::Unknown if other.is_affine() => Curvature::Affine,
-        Sign::Unknown => Curvature::Unknown,
-    }
-}
-
-fn quad_form_curvature(x: &Expr, p: &Expr) -> Curvature {
-    let Some(p) = p.constant_value() else {
-        return Curvature::Unknown;
-    };
-    let Ok(x_shape) = x.try_shape() else {
-        return Curvature::Unknown;
-    };
-    let p_shape = p.shape();
-    if x_shape.ndim() > 2
-        || x_shape.cols() != 1
-        || x_shape.rows() != p_shape.rows()
-        || p_shape.rows() != p_shape.cols()
-    {
-        return Curvature::Unknown;
-    }
-    match semidefinite::analyze(p).map(|a| a.kind) {
-        Some(Definiteness::Zero) => Curvature::Constant,
-        Some(Definiteness::Psd) => Curvature::Convex,
-        Some(Definiteness::Nsd) => Curvature::Concave,
-        _ => Curvature::Unknown,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,7 +216,7 @@ mod tests {
     fn test_neg_flips_curvature() {
         let x = variable(5);
         let n = crate::norm2(&x);
-        let neg_n = Expr::new(ExprKind::Neg(n));
+        let neg_n = Expr::atom(crate::atoms::Neg(n));
         assert_eq!(neg_n.curvature(), Curvature::Concave);
     }
 

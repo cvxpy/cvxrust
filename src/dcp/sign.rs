@@ -9,8 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 //! or have unknown sign. Sign information is used in DCP composition rules.
 
 use super::analysis::{Analysis, Request};
-use crate::expr::power::PowerKind;
-use crate::expr::semidefinite::{self, Definiteness};
+
 use crate::expr::{Expr, ExprKind};
 
 /// Sign of an expression.
@@ -123,7 +122,7 @@ pub(crate) enum SignRule {
 impl SignRule {
     pub(super) fn of(kind: &ExprKind) -> Request<Sign, Self> {
         use ExprKind::*;
-        use Request::{Known, Operands};
+        use Request::Known;
         match kind {
             Variable(v) => Known(if v.nonneg {
                 Sign::Nonnegative
@@ -133,35 +132,7 @@ impl SignRule {
                 Sign::Unknown
             }),
             Constant(c) => Known(array_sign(&c.value)),
-            // Stacking combines sign information just like addition.
-            Add(..) | VStack(_) | HStack(_) => Operands(Self::Add),
-            Neg(_) => Operands(Self::Negate),
-            Mul(..) | MatMul(..) => Operands(Self::Multiply),
-            Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
-            | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
             Atom(atom) => atom.sign(),
-            Norm1(_) | NormInf(_) | InducedNorm(..) | Abs(_) | Pos(_) | NegPart(_)
-            | SumSquares(_) | QuadOverLin(..) | Exp(_) => Known(Sign::Nonnegative),
-            Maximum(_) => Operands(Self::Maximum),
-            Minimum(_) => Operands(Self::Minimum),
-            QuadForm(_, p) => Known(
-                match p
-                    .constant_value()
-                    .and_then(semidefinite::analyze)
-                    .map(|a| a.kind)
-                {
-                    Some(Definiteness::Zero) => Sign::Zero,
-                    Some(Definiteness::Psd) => Sign::Nonnegative,
-                    Some(Definiteness::Nsd) => Sign::Nonpositive,
-                    _ => Sign::Unknown,
-                },
-            ),
-            Log(_) | Entropy(_) => Known(Sign::Unknown),
-            Power(_, p) => match PowerKind::classify(*p) {
-                Some(PowerKind::Identity) => Operands(Self::Preserve),
-                Some(_) => Known(Sign::Nonnegative),
-                None => Known(Sign::Unknown),
-            },
         }
     }
 

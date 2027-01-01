@@ -5,7 +5,6 @@ SPDX-License-Identifier: Apache-2.0
 
 use super::finish_solution;
 use crate::dcp::Analysis;
-use crate::expr::ExprKind;
 use crate::prelude::*;
 use approx::assert_abs_diff_eq;
 
@@ -294,8 +293,8 @@ fn incompatible_stack_operands_return_errors() -> Result<()> {
     let context = Problem::minimize(constant(0.0)).solve()?;
     assert_eq!(context.status, SolveStatus::Optimal);
     for expr in [
-        Expr::new(ExprKind::HStack(vec![ones(2), ones(3)])),
-        Expr::new(ExprKind::VStack(vec![ones((1, 2)), ones((1, 3))])),
+        Expr::atom(crate::atoms::HStack(vec![ones(2), ones(3)])),
+        Expr::atom(crate::atoms::VStack(vec![ones((1, 2)), ones((1, 3))])),
     ] {
         assert!(matches!(
             expr.value(&context),

@@ -3,56 +3,53 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Internal broadcasting helpers for atom construction and canonicalization.
+//! Broadcast operands when constructing arithmetic and elementwise atoms.
 
-use crate::atoms::affine::{matmul, promote};
+use super::arithmetic::{Promote, matmul};
 use crate::expr::{Expr, Shape, ones};
 
-pub(crate) fn broadcast_exprs(lhs: Expr, rhs: Expr) -> (Expr, Expr) {
-    let mut exprs = broadcast_elementwise_exprs([lhs, rhs]).1;
-    let rhs = exprs.pop().expect("binary broadcast should return rhs");
-    let lhs = exprs.pop().expect("binary broadcast should return lhs");
-    (lhs, rhs)
+pub(super) fn broadcast_exprs(lhs: Expr, rhs: Expr) -> (Expr, Expr) {
+    let left = lhs.shape();
+    let right = rhs.shape();
+    let target = broadcast_shape(&left, &right);
+    (
+        broadcast_to(lhs, &left, &target),
+        broadcast_to(rhs, &right, &target),
+    )
 }
 
-pub(crate) fn broadcast_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Option<Expr> {
-    if expr_shape == target_shape
-        || (expr_shape.rows() == target_shape.rows() && expr_shape.cols() == target_shape.cols())
-    {
-        return Some(expr);
+fn broadcast_shape(left: &Shape, right: &Shape) -> Shape {
+    left.broadcast(right)
+        .unwrap_or_else(|| panic!("cannot broadcast shapes {left} and {right}"))
+}
+
+fn broadcast_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Expr {
+    if expr_shape.rows() == target_shape.rows() && expr_shape.cols() == target_shape.cols() {
+        return expr;
     }
 
     if expr_shape.is_scalar_like() {
-        return Some(promote(&expr, target_shape.clone()));
+        return Expr::atom(Promote(expr, target_shape.clone()));
     }
 
     broadcast_2d_to(expr, expr_shape, target_shape)
+        .unwrap_or_else(|| panic!("cannot broadcast shape {expr_shape} to {target_shape}"))
 }
 
-pub(crate) fn broadcast_elementwise_exprs(
-    exprs: impl IntoIterator<Item = Expr>,
-) -> (Shape, Vec<Expr>) {
-    let exprs: Vec<Expr> = exprs.into_iter().collect();
+pub(super) fn broadcast_elementwise_exprs(exprs: Vec<Expr>) -> Vec<Expr> {
     let target_shape = exprs
         .iter()
-        .map(|expr| expr.shape())
-        .reduce(|acc, shape| {
-            acc.broadcast(&shape)
-                .unwrap_or_else(|| panic!("cannot broadcast shapes {} and {}", acc, shape))
-        })
+        .map(Expr::shape)
+        .reduce(|acc, shape| broadcast_shape(&acc, &shape))
         .expect("elementwise atom requires at least one expression");
 
-    let exprs = exprs
+    exprs
         .into_iter()
         .map(|expr| {
             let expr_shape = expr.shape();
-            broadcast_to(expr, &expr_shape, &target_shape).unwrap_or_else(|| {
-                panic!("cannot broadcast shape {} to {}", expr_shape, target_shape)
-            })
+            broadcast_to(expr, &expr_shape, &target_shape)
         })
-        .collect();
-
-    (target_shape, exprs)
+        .collect()
 }
 
 fn broadcast_2d_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Option<Expr> {
@@ -81,7 +78,7 @@ fn broadcast_2d_to(expr: Expr, expr_shape: &Shape, target_shape: &Shape) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use crate::expr::ExprKind;
+
     use crate::prelude::*;
     use crate::problem::tests::{TOL, solve};
     use crate::sparse::csc_from_triplets;
@@ -98,8 +95,8 @@ mod tests {
         ] {
             for (a, b) in [(x.clone(), scalar.clone()), (scalar, x.clone())] {
                 for (expr, expected) in [
-                    (Expr::new(ExprKind::Add(a.clone(), b.clone())), 6.0),
-                    (Expr::new(ExprKind::Mul(a.clone(), b.clone())), 4.0),
+                    (Expr::atom(crate::atoms::Add([a.clone(), b.clone()])), 6.0),
+                    (Expr::atom(crate::atoms::Mul([a.clone(), b.clone()])), 4.0),
                 ] {
                     for problem in [
                         Problem::minimize(sum(&expr)).subject_to([x.eq(1.0)]),
@@ -124,8 +121,8 @@ mod tests {
         ] {
             for args in [vec![x.clone(), scalar.clone()], vec![scalar, x.clone()]] {
                 for (expr, minimize, expected) in [
-                    (Expr::new(ExprKind::Maximum(args.clone())), true, 4.0),
-                    (Expr::new(ExprKind::Minimum(args)), false, -1.0),
+                    (Expr::atom(crate::atoms::Maximum(args.clone())), true, 4.0),
+                    (Expr::atom(crate::atoms::Minimum(args)), false, -1.0),
                 ] {
                     assert_eq!(expr.shape(), Shape::vector(2));
                     let problem = if minimize {
@@ -158,11 +155,11 @@ mod tests {
         ];
         for (problem, expected) in [
             (
-                Problem::minimize(sum(&Expr::new(ExprKind::Maximum(args.clone())))),
+                Problem::minimize(sum(&Expr::atom(crate::atoms::Maximum(args.clone())))),
                 10.0,
             ),
             (
-                Problem::maximize(sum(&Expr::new(ExprKind::Minimum(args)))),
+                Problem::maximize(sum(&Expr::atom(crate::atoms::Minimum(args)))),
                 -7.0,
             ),
         ] {
@@ -197,8 +194,8 @@ mod tests {
                 for expression in [
                     &empty + &source,
                     &source + &empty,
-                    Expr::new(ExprKind::Add(empty.clone(), source.clone())),
-                    Expr::new(ExprKind::Add(source.clone(), empty.clone())),
+                    Expr::atom(crate::atoms::Add([empty.clone(), source.clone()])),
+                    Expr::atom(crate::atoms::Add([source.clone(), empty.clone()])),
                 ] {
                     assert_eq!(expression.shape(), empty.shape());
                     let solution = Problem::minimize(sum(&expression))
@@ -242,8 +239,8 @@ mod tests {
         [
             weight * expr,
             expr * weight,
-            Expr::new(ExprKind::Mul(weight.clone(), expr.clone())),
-            Expr::new(ExprKind::Mul(expr.clone(), weight.clone())),
+            Expr::atom(crate::atoms::Mul([weight.clone(), expr.clone()])),
+            Expr::atom(crate::atoms::Mul([expr.clone(), weight.clone()])),
         ]
     }
 

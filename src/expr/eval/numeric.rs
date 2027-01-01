@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Numerical operations shared by atom families.
 
-use super::{Array, affine::arr_to_dense};
+use super::{Array, arr_to_dense};
 
 pub(crate) fn eval_elementwise(a: Array, f: impl Fn(f64) -> f64) -> Array {
     match a {

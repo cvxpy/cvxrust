@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 //!
 //! Expressions form an immutable DAG (directed acyclic graph) using `Arc` for sharing.
 
-use crate::atoms::Atom;
+use crate::atoms::{Atom, ShapeRule};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -103,79 +103,12 @@ pub(crate) enum InducedNorm {
 }
 
 pub(crate) enum ExprKind {
-    Atom(Box<dyn Atom>),
-    // Leaf nodes
     /// A decision variable.
     Variable(VariableData),
     /// A constant value.
     Constant(ConstantData),
-
-    // Affine atoms
-    /// Elementwise addition with broadcasting: `a + b`.
-    Add(Expr, Expr),
-    /// Elementwise negation: `-a`.
-    Neg(Expr),
-    /// Elementwise multiplication with broadcasting: `a * b`.
-    ///
-    /// DCP requires a constant operand. Use [`ExprKind::MatMul`] for matrix multiplication.
-    Mul(Expr, Expr),
-    /// Promote a scalar-like expression to a larger shape.
-    Promote(Expr, Shape),
-    /// Summation with optional axis.
-    Sum(Expr, Option<usize>),
-    /// Reshape to new shape.
-    Reshape(Expr, Shape),
-    /// Indexing/slicing.
-    Index(Expr, IndexSpec),
-    /// Vertical stack: `[a; b; ...]`.
-    VStack(Vec<Expr>),
-    /// Horizontal stack: `[a, b, ...]`.
-    HStack(Vec<Expr>),
-    /// Transpose.
-    Transpose(Expr),
-    /// Matrix trace.
-    Trace(Expr),
-    /// Matrix-vector or matrix-matrix multiplication.
-    MatMul(Expr, Expr),
-
-    // Nonlinear atoms
-    /// L1 norm of all entries.
-    Norm1(Expr),
-    /// Largest absolute entry.
-    NormInf(Expr),
-    /// Matrix norm induced by the corresponding vector norm.
-    InducedNorm(Expr, InducedNorm),
-    /// Absolute value (elementwise).
-    Abs(Expr),
-    /// Positive part: `max(x, 0)` (elementwise).
-    Pos(Expr),
-    /// Negative part: `max(-x, 0)` (elementwise).
-    NegPart(Expr),
-    /// Maximum of expressions.
-    Maximum(Vec<Expr>),
-    /// Minimum of expressions.
-    Minimum(Vec<Expr>),
-    /// Quadratic form: `x^T P x`.
-    QuadForm(Expr, Expr),
-    /// Sum of squares of all entries.
-    SumSquares(Expr),
-    /// `sum_squares(x) / y` for scalar `y`.
-    QuadOverLin(Expr, Expr),
-    /// Exponential: `exp(x)` (elementwise).
-    Exp(Expr),
-    /// Natural logarithm: `log(x)` (elementwise).
-    Log(Expr),
-    /// Entropy: `-x * log(x)` (elementwise).
-    Entropy(Expr),
-    /// Power: `x^p` (elementwise).
-    Power(Expr, f64),
-
-    // Additional affine atoms
-    /// Cumulative sum preserving shape: `None` or `Some(0)` accumulates down
-    /// each matrix column, and `Some(1)` accumulates across each row.
-    Cumsum(Expr, Option<usize>),
-    /// Diagonal matrix from vector (or diagonal of matrix).
-    Diag(Expr),
+    /// A mathematical operation with ordered arguments.
+    Atom(Box<dyn Atom>),
 }
 
 impl fmt::Debug for Expr {
@@ -188,40 +121,18 @@ impl fmt::Debug for Expr {
         let mut node = f.debug_struct("Expr");
         node.field("id", &self.id());
         match self.kind() {
-            Variable(v) => node.field("variable", v),
-            Constant(c) => node.field("constant", c),
-            Add(a, b) => node.field("add", &(a.id(), b.id())),
-            Neg(a) => node.field("neg", &a.id()),
-            Mul(a, b) => node.field("mul", &(a.id(), b.id())),
-            Promote(a, shape) => node.field("promote", &(a.id(), shape)),
-            Sum(a, axis) => node.field("sum", &(a.id(), axis)),
-            Reshape(a, shape) => node.field("reshape", &(a.id(), shape)),
-            Index(a, spec) => node.field("index", &(a.id(), spec)),
-            VStack(args) => node.field("vstack", &ids(args)),
-            HStack(args) => node.field("hstack", &ids(args)),
-            Transpose(a) => node.field("transpose", &a.id()),
-            Trace(a) => node.field("trace", &a.id()),
-            MatMul(a, b) => node.field("matmul", &(a.id(), b.id())),
-            Norm1(a) => node.field("norm1", &a.id()),
-            Atom(atom) => node.field(atom.name(), &ids(atom.args())),
-            NormInf(a) => node.field("norm_inf", &a.id()),
-            InducedNorm(a, order) => node.field("induced_norm", &(a.id(), order)),
-            Abs(a) => node.field("abs", &a.id()),
-            Pos(a) => node.field("pos", &a.id()),
-            NegPart(a) => node.field("neg_part", &a.id()),
-            Maximum(args) => node.field("maximum", &ids(args)),
-            Minimum(args) => node.field("minimum", &ids(args)),
-            QuadForm(x, p) => node.field("quad_form", &(x.id(), p.id())),
-            SumSquares(a) => node.field("sum_squares", &a.id()),
-            QuadOverLin(x, y) => node.field("quad_over_lin", &(x.id(), y.id())),
-            Exp(a) => node.field("exp", &a.id()),
-            Log(a) => node.field("log", &a.id()),
-            Entropy(a) => node.field("entropy", &a.id()),
-            Power(a, p) => node.field("power", &(a.id(), p)),
-            Cumsum(a, axis) => node.field("cumsum", &(a.id(), axis)),
-            Diag(a) => node.field("diag", &a.id()),
+            Variable(v) => {
+                node.field("variable", v);
+            }
+            Constant(c) => {
+                node.field("constant", c);
+            }
+            Atom(atom) => {
+                node.field(atom.name(), &ids(atom.args()));
+                atom.debug_fields(&mut node);
+            }
         }
-        .finish()
+        node.finish()
     }
 }
 
@@ -303,7 +214,7 @@ impl Expr {
 
     // Validate nested products before allocating either operand. Inspecting
     // dimensions and constructing constraints do not require dense storage.
-    pub(super) fn try_evaluation_shape(&self) -> crate::Result<Shape> {
+    pub(crate) fn try_evaluation_shape(&self) -> crate::Result<Shape> {
         self.infer_shape(Shape::try_dense_matmul)
     }
 
@@ -318,8 +229,7 @@ impl Expr {
             Combine(Shape, Combine),
             Sum(usize),
             Index(&'a IndexSpec),
-            Transpose,
-            Diag,
+            Transform(fn(&Shape) -> Shape),
             Matrix,
         }
 
@@ -335,73 +245,46 @@ impl Expr {
                 if expr.is_shared() && !expr.is_variable() && !expr.is_constant() {
                     pending.push(Pending::Remember(expr.id()));
                 }
-                match expr.kind() {
+                let rule = match expr.kind() {
                     ExprKind::Atom(atom) => atom.shape(),
-                    ExprKind::Variable(v) => v.shape.clone(),
-                    ExprKind::Constant(c) => c.shape.clone(),
-                    ExprKind::Promote(_, shape) | ExprKind::Reshape(_, shape) => shape.clone(),
-                    ExprKind::Sum(_, None)
-                    | ExprKind::Trace(_)
-                    | ExprKind::Norm1(_)
-                    | ExprKind::NormInf(_)
-                    | ExprKind::InducedNorm(..)
-                    | ExprKind::QuadForm(_, _)
-                    | ExprKind::SumSquares(_)
-                    | ExprKind::QuadOverLin(_, _) => Shape::scalar(),
-                    ExprKind::Neg(a)
-                    | ExprKind::Abs(a)
-                    | ExprKind::Pos(a)
-                    | ExprKind::NegPart(a)
-                    | ExprKind::Exp(a)
-                    | ExprKind::Log(a)
-                    | ExprKind::Entropy(a)
-                    | ExprKind::Power(a, _)
-                    | ExprKind::Cumsum(a, _) => {
+                    ExprKind::Variable(v) => ShapeRule::Fixed(&v.shape),
+                    ExprKind::Constant(c) => ShapeRule::Fixed(&c.shape),
+                };
+                match rule {
+                    ShapeRule::Fixed(shape) => shape.clone(),
+                    ShapeRule::Scalar => Shape::scalar(),
+                    ShapeRule::Same(a) => {
                         expr = a;
                         continue;
                     }
-                    ExprKind::Add(a, b) | ExprKind::Mul(a, b) => {
-                        pending.push(Pending::Right(b, Shape::try_broadcast));
-                        expr = a;
-                        continue;
-                    }
-                    ExprKind::MatMul(a, b) => {
+                    ShapeRule::MatMul(a, b) => {
                         pending.push(Pending::Right(b, matmul));
                         expr = a;
                         continue;
                     }
-                    ExprKind::Sum(a, Some(axis)) => {
-                        pending.push(Pending::Sum(*axis));
+                    ShapeRule::Sum(a, axis) => {
+                        pending.push(Pending::Sum(axis));
                         expr = a;
                         continue;
                     }
-                    ExprKind::Index(a, spec) => {
+                    ShapeRule::Index(a, spec) => {
                         pending.push(Pending::Index(spec));
                         expr = a;
                         continue;
                     }
-                    ExprKind::Transpose(a) => {
-                        pending.push(Pending::Transpose);
+                    ShapeRule::Transform(a, transform) => {
+                        pending.push(Pending::Transform(transform));
                         expr = a;
                         continue;
                     }
-                    ExprKind::Diag(a) => {
-                        pending.push(Pending::Diag);
-                        expr = a;
-                        continue;
-                    }
-                    ExprKind::VStack(exprs)
-                    | ExprKind::HStack(exprs)
-                    | ExprKind::Maximum(exprs)
-                    | ExprKind::Minimum(exprs) => {
+                    ShapeRule::Broadcast(exprs) | ShapeRule::Stack(exprs, _) => {
                         if let Some((first, rest)) = exprs.split_first() {
-                            let combine: Combine = match expr.kind() {
-                                ExprKind::VStack(_) => Shape::try_vstack,
-                                ExprKind::HStack(_) => Shape::try_hstack,
+                            let combine: Combine = match rule {
+                                ShapeRule::Stack(_, combine) => combine,
                                 _ => Shape::try_broadcast,
                             };
                             pending.extend(rest.iter().rev().map(|e| Pending::Right(e, combine)));
-                            if matches!(expr.kind(), ExprKind::VStack(_) | ExprKind::HStack(_)) {
+                            if matches!(rule, ShapeRule::Stack(..)) {
                                 pending.push(Pending::Matrix);
                             }
                             expr = first;
@@ -425,9 +308,7 @@ impl Expr {
                     Pending::Combine(left, combine) => combine(&left, &shape)?,
                     Pending::Sum(axis) => shape.try_sum_axis(axis)?,
                     Pending::Index(spec) => spec.try_output_shape(&shape)?,
-                    Pending::Transpose => shape.transpose(),
-                    Pending::Diag if shape.is_vector() => Shape::matrix(shape.rows(), shape.rows()),
-                    Pending::Diag => Shape::vector(shape.rows().min(shape.cols())),
+                    Pending::Transform(transform) => transform(&shape),
                     Pending::Matrix => Shape::matrix(shape.rows(), shape.cols()),
                 };
             }
@@ -510,6 +391,25 @@ mod tests {
     }
 
     #[test]
+    fn debug_output_includes_atom_parameters() {
+        use crate::prelude::*;
+
+        fn check(expr: Expr, parameter: impl fmt::Debug) {
+            let output = format!("{expr:?}");
+            assert!(output.contains(&format!("{parameter:?}")), "{output}");
+        }
+
+        let x = variable((2, 3));
+        check(power(&x, 2.5), 2.5);
+        check(sum_axis(&x, 0), Some(0));
+        check(cumsum_axis(&x, 1), Some(1));
+        check(reshape(&x, (3, 2)), Shape::matrix(3, 2));
+        check(promote(&variable(()), 3), Shape::vector(3));
+        check(index(&variable(3), 1), IndexSpec::element(vec![1]));
+        check(norm(&x, f64::INFINITY), InducedNorm::Infinity);
+    }
+
+    #[test]
     fn dropping_deep_expressions_preserves_shared_nodes() {
         let x = crate::expr::variable(());
         let shared = (0..20_000).fold(x.clone(), |v, _| -v);
@@ -555,11 +455,11 @@ mod tests {
         }));
 
         assert_eq!(
-            Expr::new(ExprKind::Sum(x.clone(), Some(0))).shape(),
+            Expr::atom(crate::atoms::Sum(x.clone(), Some(0))).shape(),
             Shape::vector(3)
         );
         assert_eq!(
-            Expr::new(ExprKind::Sum(x, Some(1))).shape(),
+            Expr::atom(crate::atoms::Sum(x, Some(1))).shape(),
             Shape::vector(2)
         );
     }
@@ -574,7 +474,7 @@ mod tests {
             nonpos: false,
         }));
 
-        let _ = Expr::new(ExprKind::Sum(x, Some(2))).shape();
+        let _ = Expr::atom(crate::atoms::Sum(x, Some(2))).shape();
     }
 
     #[test]
@@ -593,7 +493,7 @@ mod tests {
             nonpos: false,
         }));
 
-        let _ = Expr::new(ExprKind::VStack(vec![x, y])).shape();
+        let _ = Expr::atom(crate::atoms::VStack(vec![x, y])).shape();
     }
 
     #[test]
@@ -612,6 +512,6 @@ mod tests {
             nonpos: false,
         }));
 
-        let _ = Expr::new(ExprKind::HStack(vec![x, y])).shape();
+        let _ = Expr::atom(crate::atoms::HStack(vec![x, y])).shape();
     }
 }

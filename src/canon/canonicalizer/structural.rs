@@ -7,38 +7,27 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonContext, CanonExpr};
-use crate::canon::lin_expr::LinExpr;
-use crate::expr::{Expr, IndexSpec, Shape};
-use crate::sparse::{csc_repeat_rows, csc_to_dense, dense_to_csc};
+use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize};
+use crate::atoms;
+use crate::canon::LinExpr;
+use crate::expr::Shape;
+use crate::sparse::{csc_to_dense, dense_to_csc};
 
-impl CanonContext<'_> {
-    pub(super) fn canonicalize_promote(&mut self, expr: &Expr, target_shape: &Shape) -> CanonExpr {
-        let lin = self.canonicalize_expr(expr, false).as_linear().clone();
-        if lin.shape.size() != 1 {
-            return CanonExpr::Linear(lin);
+impl Canonicalize for atoms::Promote {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let Self(_, target_shape) = self;
+        let value = args.take();
+        if value.as_linear().size() != 1 {
+            return value;
         }
-
-        let coeffs = lin
-            .coeffs
-            .iter()
-            .map(|(var_id, coeff)| (*var_id, csc_repeat_rows(coeff, target_shape.size())))
-            .collect();
-        let constant = DMatrix::from_element(
-            target_shape.rows(),
-            target_shape.cols(),
-            lin.constant[(0, 0)],
-        );
-
-        CanonExpr::Linear(LinExpr {
-            coeffs,
-            constant,
-            shape: target_shape.clone(),
-        })
+        CanonExpr::Linear(value.as_linear().expand_scalar(target_shape.clone()))
     }
+}
 
-    pub(super) fn canonicalize_reshape(&mut self, a: &Expr, shape: &Shape) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false).as_linear().clone();
+impl Canonicalize for atoms::Reshape {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let Self(_, shape) = self;
+        let ca = args.linear();
         assert_eq!(
             ca.shape.size(),
             shape.size(),
@@ -55,9 +44,12 @@ impl CanonContext<'_> {
             shape: shape.clone(),
         })
     }
+}
 
-    pub(super) fn canonicalize_index(&mut self, a: &Expr, spec: &IndexSpec) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false).as_linear().clone();
+impl Canonicalize for atoms::Index {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let Self(_, spec) = self;
+        let ca = args.linear();
         let new_shape = spec.output_shape(&ca.shape);
         let input_rows = ca.shape.rows();
         let input_cols = ca.shape.cols();
@@ -123,9 +115,11 @@ impl CanonContext<'_> {
             shape: new_shape,
         })
     }
+}
 
-    pub(super) fn canonicalize_transpose(&mut self, a: &Expr) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false).as_linear().clone();
+impl Canonicalize for atoms::Transpose {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let ca = args.linear();
         let m = ca.shape.rows();
         let n = ca.shape.cols();
         let new_shape = ca.shape.transpose();
@@ -170,10 +164,11 @@ impl CanonContext<'_> {
             shape: new_shape,
         })
     }
+}
 
-    pub(super) fn canonicalize_diag(&mut self, x: &Expr) -> CanonExpr {
-        // Vector to diagonal matrix (simplified for v1.0)
-        let cx = self.canonicalize_expr(x, false).as_linear().clone();
+impl Canonicalize for atoms::Diag {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let cx = args.linear();
 
         if cx.shape.is_vector() {
             // Vector -> diagonal matrix: n -> (n, n)

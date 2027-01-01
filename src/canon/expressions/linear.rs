@@ -3,24 +3,24 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Linear and quadratic expression representations for canonicalization.
-//!
-//! After canonicalization, expressions are represented in standard form:
-//! - Linear: `sum_i(A_i x_i) + b`
-//! - Quadratic: `x^T P x + q^T x + r`
+//! Linear expressions and their coefficient matrices.
 
 use std::collections::HashMap;
 
 use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
 
-use crate::expr::{ExprId, Shape};
-use crate::sparse::{csc_add, csc_neg, csc_scale};
+use crate::expr::eval::arr_to_dense;
+use crate::expr::{Array, ExprId, Shape};
+use crate::sparse::{
+    csc_add, csc_from_triplets, csc_matmul, csc_neg, csc_repeat_rows, csc_scale, dense_to_csc,
+};
 
 /// A linear expression in standard form: `sum_i(A_i x_i) + b`.
 ///
 /// Each term is a sparse coefficient matrix multiplied by a variable.
-/// The constant term `b` is a dense vector.
+/// The constant term `b` is stored with the output dimensions.
+/// Coefficient rows follow the column-major order of its entries.
 #[derive(Debug, Clone)]
 pub struct LinExpr {
     /// Coefficient matrices for each variable: `var_id -> coefficient matrix`.
@@ -68,6 +68,16 @@ impl LinExpr {
         }
     }
 
+    /// Keep the declared shape because vectors and column matrices share storage.
+    pub(crate) fn from_array(value: Array, shape: Shape) -> Self {
+        let matrix = arr_to_dense(value)
+            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
+        Self {
+            shape,
+            ..Self::constant(matrix)
+        }
+    }
+
     /// Create a scalar constant.
     pub fn scalar(value: f64) -> Self {
         LinExpr {
@@ -87,6 +97,120 @@ impl LinExpr {
     /// Get the output size (flattened).
     pub fn size(&self) -> usize {
         self.shape.size()
+    }
+
+    /// Flatten in column-major order, which already matches the coefficient rows.
+    pub(crate) fn flatten(self) -> Self {
+        let size = self.size();
+        Self {
+            coeffs: self.coeffs,
+            constant: self
+                .constant
+                .reshape_generic(nalgebra::Dyn(size), nalgebra::Dyn(1)),
+            shape: Shape::vector(size),
+        }
+    }
+
+    /// Repeat a scalar expression at each entry of the target shape.
+    pub(crate) fn expand_scalar(&self, shape: Shape) -> Self {
+        debug_assert_eq!(self.size(), 1);
+        Self {
+            coeffs: self
+                .coeffs
+                .iter()
+                .map(|(&id, coeff)| (id, csc_repeat_rows(coeff, shape.size())))
+                .collect(),
+            constant: DMatrix::from_element(shape.rows(), shape.cols(), self.constant[(0, 0)]),
+            shape,
+        }
+    }
+
+    /// Broadcast a lowered operand without rebuilding the expression tree.
+    pub(crate) fn broadcast_to(mut self, shape: &Shape) -> Self {
+        if self.shape.rows() == shape.rows() && self.shape.cols() == shape.cols() {
+            self.shape = shape.clone();
+            self
+        } else if self.shape.is_scalar_like() {
+            self.expand_scalar(shape.clone())
+        } else if self.shape.rows() == 1 {
+            self.left_multiply(&DMatrix::from_element(shape.rows(), 1, 1.0), shape.clone())
+        } else {
+            self.right_multiply(&DMatrix::from_element(1, shape.cols(), 1.0), shape.clone())
+        }
+    }
+
+    pub(crate) fn broadcast_pair(self, other: Self) -> (Self, Self) {
+        let shape = self
+            .shape
+            .try_broadcast(&other.shape)
+            .unwrap_or_else(|e| panic!("{e}"));
+        (self.broadcast_to(&shape), other.broadcast_to(&shape))
+    }
+
+    /// Select a scalar by its column-major index.
+    pub(crate) fn element(&self, index: usize) -> Self {
+        let mut result = Self::scalar(self.constant[index]);
+        for (&id, coeff) in &self.coeffs {
+            let mut row = DMatrix::zeros(1, coeff.ncols());
+            for (i, j, value) in coeff.triplet_iter() {
+                if i == index {
+                    row[(0, j)] = *value;
+                }
+            }
+            result.coeffs.insert(id, dense_to_csc(&row));
+        }
+        result
+    }
+
+    /// Sum all entries without materializing dense coefficient matrices.
+    pub(crate) fn sum(&self) -> Self {
+        let mut result = Self::scalar(self.constant.sum());
+        for (&id, coeff) in &self.coeffs {
+            let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
+            let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
+            result.coeffs.insert(id, dense_to_csc(&row));
+        }
+        result
+    }
+
+    /// Apply the same summation matrix to the coefficients and the constant.
+    pub(crate) fn sum_axis(&self, axis: usize) -> Self {
+        let shape = self
+            .shape
+            .try_sum_axis(axis)
+            .unwrap_or_else(|err| panic!("{err}"));
+        if shape.is_scalar() {
+            return self.sum();
+        }
+
+        // Each column of the selector sends one input entry to its output sum.
+        let size = self.size();
+        let mut rows = Vec::with_capacity(size);
+        for col in 0..self.shape.cols() {
+            for row in 0..self.shape.rows() {
+                rows.push(if axis == 0 { col } else { row });
+            }
+        }
+        let selector = csc_from_triplets(
+            shape.size(),
+            size,
+            rows,
+            (0..size).collect(),
+            vec![1.0; size],
+        );
+        let flat = self
+            .constant
+            .clone()
+            .reshape_generic(nalgebra::Dyn(size), nalgebra::Dyn(1));
+        Self {
+            coeffs: self
+                .coeffs
+                .iter()
+                .map(|(&id, coeff)| (id, csc_matmul(&selector, coeff)))
+                .collect(),
+            constant: &selector * &flat,
+            shape,
+        }
     }
 
     /// Add two linear expressions.
@@ -216,138 +340,12 @@ fn coeff_for_size(
         return coeff.clone();
     }
     if source_size == 1 {
-        let mut rows = Vec::new();
-        let mut cols = Vec::new();
-        let mut vals = Vec::new();
-        for (row, col, val) in coeff.triplet_iter() {
-            debug_assert_eq!(row, 0);
-            for target_row in 0..target_size {
-                rows.push(target_row);
-                cols.push(col);
-                vals.push(*val);
-            }
-        }
-        return crate::sparse::triplets_to_csc(target_size, coeff.ncols(), &rows, &cols, &vals);
+        debug_assert_eq!(coeff.nrows(), 1);
+        return csc_repeat_rows(coeff, target_size);
     }
     panic!(
         "cannot resize coefficient rows from {} to {}",
         coeff.nrows(),
         target_size
     );
-}
-
-/// A quadratic expression: `x^T P x + q^T x + r`.
-///
-/// Stuffing doubles `P` for Clarabel's `(1/2) x^T P x` convention.
-#[derive(Debug, Clone)]
-pub struct QuadExpr {
-    /// Symmetric `P`, stored as `(var_i, var_j) -> P_{ij}`.
-    /// Both `(i, j)` and `(j, i)` blocks are stored.
-    pub quad_coeffs: HashMap<(ExprId, ExprId), CscMatrix<f64>>,
-    /// Linear term: `q^T x`.
-    pub linear: LinExpr,
-    /// Constant term: `r`.
-    pub constant: f64,
-}
-
-impl QuadExpr {
-    /// Create a quadratic expression from a linear expression.
-    pub fn from_linear(linear: LinExpr) -> Self {
-        let constant = if linear.constant.nrows() == 1 && linear.constant.ncols() == 1 {
-            linear.constant[(0, 0)]
-        } else {
-            0.0
-        };
-        QuadExpr {
-            quad_coeffs: HashMap::new(),
-            linear: LinExpr {
-                coeffs: linear.coeffs,
-                constant: DMatrix::zeros(1, 1),
-                shape: Shape::scalar(),
-            },
-            constant,
-        }
-    }
-
-    /// Check if this is purely linear (no quadratic terms).
-    #[cfg(test)]
-    pub fn is_linear(&self) -> bool {
-        self.quad_coeffs.is_empty()
-    }
-
-    /// Add two quadratic expressions.
-    pub fn add(&self, other: &QuadExpr) -> QuadExpr {
-        let mut quad_coeffs = self.quad_coeffs.clone();
-        for (key, coeff) in &other.quad_coeffs {
-            quad_coeffs
-                .entry(*key)
-                .and_modify(|c| *c = csc_add(c, coeff))
-                .or_insert_with(|| coeff.clone());
-        }
-        QuadExpr {
-            quad_coeffs,
-            linear: self.linear.add(&other.linear),
-            constant: self.constant + other.constant,
-        }
-    }
-
-    /// Scale by a scalar.
-    pub fn scale(&self, scalar: f64) -> QuadExpr {
-        let quad_coeffs = self
-            .quad_coeffs
-            .iter()
-            .map(|(k, v)| (*k, csc_scale(v, scalar)))
-            .collect();
-        QuadExpr {
-            quad_coeffs,
-            linear: self.linear.scale(scalar),
-            constant: self.constant * scalar,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_lin_expr_zeros() {
-        let e = LinExpr::zeros(Shape::vector(5));
-        assert!(e.is_constant());
-        assert_eq!(e.size(), 5);
-    }
-
-    #[test]
-    fn test_lin_expr_variable() {
-        let var_id = ExprId::new();
-        let e = LinExpr::variable(var_id, Shape::vector(3));
-        assert!(!e.is_constant());
-        assert_eq!(e.variables(), vec![var_id]);
-    }
-
-    #[test]
-    fn test_lin_expr_add() {
-        let var1 = ExprId::new();
-        let var2 = ExprId::new();
-        let e1 = LinExpr::variable(var1, Shape::vector(3));
-        let e2 = LinExpr::variable(var2, Shape::vector(3));
-        let sum = e1.add(&e2);
-        assert_eq!(sum.variables().len(), 2);
-    }
-
-    #[test]
-    #[should_panic(expected = "cannot add linear expressions with shapes (2,) and (3,)")]
-    fn test_lin_expr_add_incompatible_shapes_panics() {
-        let e1 = LinExpr::variable(ExprId::new(), Shape::vector(2));
-        let e2 = LinExpr::variable(ExprId::new(), Shape::vector(3));
-        let _ = e1.add(&e2);
-    }
-
-    #[test]
-    fn test_quad_expr_from_linear() {
-        let var_id = ExprId::new();
-        let lin = LinExpr::variable(var_id, Shape::scalar());
-        let quad = QuadExpr::from_linear(lin);
-        assert!(quad.is_linear());
-    }
 }

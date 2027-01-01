@@ -107,7 +107,7 @@ fn filled_constant(shape: Shape, value: f64) -> Expr {
         1 => constant(vec![value; shape.rows()]),
         2 => constant(DMatrix::from_element(shape.rows(), shape.cols(), value)),
         // Preserve the full shape so value() and solve() can report the invalid rank.
-        _ => Expr::new(ExprKind::Promote(constant(value), shape)),
+        _ => Expr::atom(crate::atoms::Promote(constant(value), shape)),
     }
 }
 

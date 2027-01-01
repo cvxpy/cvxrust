@@ -3,31 +3,37 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Atom functions for building expressions.
-//!
-//! Atoms are the building blocks of optimization problems. They include:
-//!
-//! - **Affine atoms**: Operations that preserve linearity (add, mul, sum, reshape, etc.)
-//! - **Nonlinear atoms**: Operations with specific curvature (norms, quadratic forms, etc.)
+//! Private atom families with public constructors re-exported by the crate.
 
+mod arithmetic;
 mod atom;
+mod broadcast;
+mod exponential;
 mod norms;
-pub(crate) use atom::Atom;
-pub(crate) use norms::Norm2;
-pub use norms::{norm_fro, norm2};
+mod piecewise;
+mod power;
+mod quadratic;
+mod reductions;
+mod structural;
 
-pub mod affine;
-pub(crate) mod broadcast;
-pub mod nonlinear;
+pub(crate) use arithmetic::{Add, MatMul, Mul, Neg, Promote, add_exprs, mul_exprs, sub_exprs};
+pub(crate) use atom::{Atom, ShapeRule};
+pub(crate) use exponential::{Entropy, Exp, Log};
+pub(crate) use norms::{Abs, MatrixNorm, Norm1, Norm2, NormInf};
+pub(crate) use piecewise::{Maximum, Minimum, NegPart, Pos};
+pub(crate) use power::Power;
+pub(crate) use quadratic::{QuadForm, QuadOverLin, SumSquares};
+pub(crate) use reductions::{Cumsum, Sum, Trace};
+pub(crate) use structural::{Diag, HStack, Index, Reshape, Transpose, VStack};
 
-// Re-export affine operations
-pub use affine::{
-    cumsum, cumsum_axis, diag, dot, flatten, hstack, index, index_col, matmul, promote, reshape,
-    select, slice, slice_cols, sum, sum_axis, trace, transpose, vstack,
+pub use arithmetic::{dot, matmul, promote};
+pub use reductions::{cumsum, cumsum_axis, sum, sum_axis, trace};
+pub use structural::{
+    diag, flatten, hstack, index, index_col, reshape, select, slice, slice_cols, transpose, vstack,
 };
 
-// Re-export nonlinear atoms
-pub use nonlinear::{
-    abs, entropy, exp, log, maximum, minimum, neg_part, norm, norm_inf, norm1, pos, power,
-    quad_form, quad_over_lin, sqrt, sum_squares,
-};
+pub use exponential::{entropy, exp, log};
+pub use norms::{abs, norm, norm_fro, norm_inf, norm1, norm2};
+pub use piecewise::{maximum, minimum, neg_part, pos};
+pub use power::{power, sqrt};
+pub use quadratic::{quad_form, quad_over_lin, sum_squares};

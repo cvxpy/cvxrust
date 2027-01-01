@@ -9,10 +9,10 @@ use std::slice;
 
 use rustc_hash::FxHashMap;
 
-use super::curvature::{Curvature, CurvatureRule};
+use super::curvature::Curvature;
 use super::sign::{Sign, SignRule, array_sign};
 use crate::expr::eval::{ConstantEvaluation, ConstantEvaluator};
-use crate::expr::{Expr, ExprId, ExprKind};
+use crate::expr::{Array, Expr, ExprId, ExprKind};
 
 /// Results live for one query. A variable declaration belongs to its
 /// occurrence, so two variable leaves with the same ID can differ in sign.
@@ -42,6 +42,17 @@ pub(crate) enum Request<T, Rule> {
     Operands(Rule),
 }
 
+fn folded_sign(expr: &Expr, value: &Array) -> Sign {
+    match (expr.kind(), value) {
+        // A promotion repeats one scalar. Empty arrays satisfy both sign predicates.
+        (ExprKind::Atom(atom), Array::Dense(m)) if atom.promoted_input().is_some() => m
+            .as_slice()
+            .first()
+            .map_or(Sign::Zero, |&x| array_sign(&Array::Scalar(x))),
+        _ => array_sign(value),
+    }
+}
+
 impl Analysis {
     pub(super) fn sign(&mut self, root: &Expr) -> Sign {
         self.analyze(
@@ -61,7 +72,7 @@ impl Analysis {
             return SignRule::of(expr.kind());
         }
         match self.constants.evaluate_constant(expr) {
-            Some(ConstantEvaluation::Value(value)) => Request::Known(array_sign(&value)),
+            Some(ConstantEvaluation::Value(value)) => Request::Known(folded_sign(expr, &value)),
             Some(ConstantEvaluation::InvalidDomain) => Request::Known(Sign::Unknown),
             None => SignRule::of(expr.kind()),
         }
@@ -74,19 +85,38 @@ impl Analysis {
             root,
             |a| &mut a.curvatures,
             Self::curvature_rule,
-            CurvatureRule::decisive,
-            |a, rule, inputs| rule.apply(inputs, |x| a.sign(x)),
+            |atom, input| atom.decisive(input),
+            |a, rule, inputs| rule.compose(inputs, &mut |x| a.sign(x)),
         )
     }
 
-    fn curvature_rule<'a>(&mut self, expr: &'a Expr) -> Request<Curvature, CurvatureRule<'a>> {
+    fn curvature_rule<'a>(
+        &mut self,
+        expr: &'a Expr,
+    ) -> Request<Curvature, &'a dyn crate::atoms::Atom> {
         #[cfg(test)]
         self.curvature_visits.push(expr.id());
-        // Indexing may discard overflowing entries before compilation.
-        if expr.is_constant() || self.constants.folds_for_curvature(expr) {
+        let atom = match expr.kind() {
+            ExprKind::Variable(_) => return Request::Known(Curvature::Affine),
+            ExprKind::Constant(_) => return Request::Known(Curvature::Constant),
+            ExprKind::Atom(atom) => atom,
+        };
+        if let Some(result) = self.constants.fold_for_curvature(expr) {
+            // Products can request a coefficient's sign after its array is
+            // released. Scalar reductions have a different overflow policy.
+            if let ConstantEvaluation::Value(value @ (Array::Dense(_) | Array::Sparse(_))) = result
+            {
+                self.signs
+                    .entry(expr.id())
+                    .or_insert_with(|| folded_sign(expr, &value));
+            }
             return Request::Known(Curvature::Constant);
         }
-        CurvatureRule::of(expr)
+        if !atom.valid_parameters() || !atom.valid_curvature_input(expr) {
+            Request::Known(Curvature::Unknown)
+        } else {
+            Request::Operands(atom.as_ref())
+        }
     }
 
     // Visit operands from left to right. A cache hit contributes the same
@@ -141,15 +171,7 @@ impl Analysis {
                             pending_start: pending.len(),
                             results_start: results.len(),
                         });
-                        match expr.kind() {
-                            ExprKind::Atom(atom) => pending.push(atom.args()),
-                            ExprKind::VStack(args)
-                            | ExprKind::HStack(args)
-                            | ExprKind::Maximum(args)
-                            | ExprKind::Minimum(args) => pending.push(args),
-                            kind => kind
-                                .for_each_child_rev(|child| pending.push(slice::from_ref(child))),
-                        }
+                        pending.push(expr.kind().args());
                         continue;
                     }
                 }
@@ -180,6 +202,43 @@ impl Analysis {
 mod tests {
     use super::*;
     use crate::prelude::*;
+
+    #[test]
+    fn promoted_constants_keep_their_folded_sign() {
+        for (expr, expected) in [
+            (promote(&constant(2.0), 4), Sign::Nonnegative),
+            (
+                promote(&(constant(1.0) - constant(2.0)), (2, 3)),
+                Sign::Nonpositive,
+            ),
+            (promote(&constant(0.0), 3), Sign::Zero),
+            (promote(&constant(-1.0), (0, 3)), Sign::Zero),
+        ] {
+            assert_eq!(expr.sign(), expected);
+            let mut analysis = Analysis::default();
+            assert_eq!(analysis.curvature(&expr), Curvature::Constant);
+            assert_eq!(analysis.sign(&expr), expected);
+            assert_eq!(analysis.fold_count(expr.id()), 1);
+        }
+    }
+
+    #[test]
+    fn single_use_coefficients_keep_signs_without_retaining_arrays() {
+        let x = exp(&variable(2));
+        for (values, expected) in [
+            ([1.0, 0.0], Curvature::Convex),
+            ([-1.0, 0.0], Curvature::Concave),
+            ([0.0, 0.0], Curvature::Constant),
+            ([1.0, -1.0], Curvature::Unknown),
+        ] {
+            let coefficient = constant(values.to_vec()) + constant(0.0);
+            let product = &coefficient * &x;
+            let mut analysis = Analysis::default();
+            assert_eq!(analysis.curvature(&product), expected);
+            assert_eq!(analysis.fold_count(coefficient.id()), 1);
+            assert_eq!(analysis.constants.cached_array_count(), 0);
+        }
+    }
 
     #[test]
     fn retained_soc_constraints_cache_curvature_without_array_values() {
@@ -275,6 +334,18 @@ mod tests {
             assert_eq!(analysis.curvature(&expr), Curvature::Unknown);
             assert!(!analysis.curvature_visits.contains(&later.id()));
         }
+    }
+
+    #[test]
+    fn invalid_exponents_skip_the_argument() {
+        let input = promote(&constant(1.0), 16);
+        let mut analysis = Analysis::default();
+        assert_eq!(
+            analysis.curvature(&power(&input, f64::NAN)),
+            Curvature::Unknown
+        );
+        assert_eq!(analysis.curvature_count(input.id()), 0);
+        assert_eq!(analysis.fold_count(input.id()), 0);
     }
 
     #[test]

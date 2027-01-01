@@ -22,51 +22,16 @@ impl Expr {
 }
 
 impl ExprKind {
-    // Push children in reverse so a stack processes operands from left to right.
-    pub(crate) fn for_each_child_rev<'a>(&'a self, mut visit: impl FnMut(&'a Expr)) {
+    pub(crate) fn args(&self) -> &[Expr] {
         match self {
-            ExprKind::Variable(_) | ExprKind::Constant(_) => {}
-            ExprKind::Atom(atom) => atom.args().iter().rev().for_each(visit),
-
-            ExprKind::Add(a, b)
-            | ExprKind::Mul(a, b)
-            | ExprKind::MatMul(a, b)
-            | ExprKind::QuadForm(a, b)
-            | ExprKind::QuadOverLin(a, b) => {
-                visit(b);
-                visit(a);
-            }
-            ExprKind::Neg(a)
-            | ExprKind::Promote(a, _)
-            | ExprKind::Sum(a, _)
-            | ExprKind::Reshape(a, _)
-            | ExprKind::Index(a, _)
-            | ExprKind::Transpose(a)
-            | ExprKind::Trace(a)
-            | ExprKind::Norm1(a)
-            | ExprKind::NormInf(a)
-            | ExprKind::InducedNorm(a, _)
-            | ExprKind::Abs(a)
-            | ExprKind::Pos(a)
-            | ExprKind::NegPart(a)
-            | ExprKind::SumSquares(a)
-            | ExprKind::Exp(a)
-            | ExprKind::Log(a)
-            | ExprKind::Entropy(a)
-            | ExprKind::Power(a, _)
-            | ExprKind::Cumsum(a, _)
-            | ExprKind::Diag(a) => {
-                visit(a);
-            }
-            ExprKind::VStack(exprs)
-            | ExprKind::HStack(exprs)
-            | ExprKind::Maximum(exprs)
-            | ExprKind::Minimum(exprs) => {
-                for e in exprs.iter().rev() {
-                    visit(e);
-                }
-            }
+            ExprKind::Atom(atom) => atom.args(),
+            ExprKind::Variable(_) | ExprKind::Constant(_) => &[],
         }
+    }
+
+    // Push children in reverse so a stack processes operands from left to right.
+    pub(crate) fn for_each_child_rev<'a>(&'a self, visit: impl FnMut(&'a Expr)) {
+        self.args().iter().rev().for_each(visit);
     }
 }
 
@@ -78,18 +43,12 @@ mod tests {
 
     #[test]
     fn test_visit_calls_parent_before_children() {
-        let expr = sum(&promote(&constant(1.0), 3));
-        let mut nodes = Vec::new();
-        expr.visit(&mut |node| nodes.push(node.clone()));
-
-        assert!(matches!(
-            nodes.iter().map(Expr::kind).collect::<Vec<_>>().as_slice(),
-            [
-                ExprKind::Sum(..),
-                ExprKind::Promote(..),
-                ExprKind::Constant(_)
-            ]
-        ));
+        let value = constant(1.0);
+        let promoted = promote(&value, 3);
+        let expr = sum(&promoted);
+        let mut ids = Vec::new();
+        expr.visit(&mut |node| ids.push(node.id()));
+        assert_eq!(ids, [expr.id(), promoted.id(), value.id()]);
     }
 
     #[test]
@@ -99,7 +58,7 @@ mod tests {
         let x_id = x.id();
         let y_id = y.id();
         let shared = &y + &x;
-        let expr = Expr::new(ExprKind::Maximum(vec![
+        let expr = Expr::atom(crate::atoms::Maximum(vec![
             shared.clone(),
             -x.with_variable_data(|v| v.nonneg = true),
             constant(0.0),

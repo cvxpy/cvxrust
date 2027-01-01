@@ -11,8 +11,6 @@ use rustc_hash::FxHashMap;
 
 use super::{Array, Expr, ExprId};
 use crate::expr::ExprKind;
-use crate::expr::power::PowerKind;
-use crate::expr::semidefinite::{self, Definiteness};
 
 #[derive(Clone)]
 pub(crate) enum ConstantEvaluation {
@@ -23,18 +21,12 @@ pub(crate) enum ConstantEvaluation {
 /// Scalar reductions that can consume a sparse operand without dense storage.
 pub(super) fn reduction_input(expr: &Expr) -> Option<&Expr> {
     match expr.kind() {
-        ExprKind::Atom(atom) => atom.sparse_input(),
-        ExprKind::Norm1(x)
-        | ExprKind::NormInf(x)
-        | ExprKind::InducedNorm(x, _)
-        | ExprKind::Sum(x, None)
-        | ExprKind::SumSquares(x)
-        | ExprKind::QuadOverLin(x, _) => Some(x),
+        ExprKind::Atom(atom) => atom.sparse_reduction_input(),
         _ => None,
     }
 }
 
-pub(crate) fn sparse_reduction_input(expr: &Expr) -> Option<&Array> {
+pub(crate) fn sparse_reduction_literal(expr: &Expr) -> Option<&Array> {
     reduction_input(expr)?
         .constant_value()
         .filter(|v| matches!(v, Array::Sparse(_)))
@@ -69,10 +61,9 @@ impl ConstantEvaluator {
         fold_constant(self, expr, FoldMode::Canonicalization)
     }
 
-    /// Curvature uses the same overflow rules as canonicalization, but
-    /// only needs to know whether the expression folds.
-    pub(crate) fn folds_for_curvature(&mut self, expr: &Expr) -> bool {
-        fold_constant(self, expr, FoldMode::Curvature).is_some()
+    /// Curvature uses the same overflow rules as canonicalization.
+    pub(crate) fn fold_for_curvature(&mut self, expr: &Expr) -> Option<ConstantEvaluation> {
+        fold_constant(self, expr, FoldMode::Curvature)
     }
 
     #[cfg(test)]
@@ -175,7 +166,7 @@ fn fold_constant(
                 }
             }
         }
-        if matches!(expr.kind(), ExprKind::Power(_, p) if PowerKind::classify(*p).is_none()) {
+        if matches!(expr.kind(), ExprKind::Atom(atom) if !atom.valid_parameters()) {
             return None;
         }
         expr.validate_result_storage().ok()?;
@@ -186,8 +177,8 @@ fn fold_constant(
         if allow_nonfinite {
             if let Some(value) = reduction_input(expr).and_then(Expr::constant_value) {
                 results.push(Value(value.clone()));
-                if let ExprKind::QuadOverLin(_, y) = expr.kind() {
-                    pending.push(Visit(y, false));
+                for arg in expr.kind().args()[1..].iter().rev() {
+                    pending.push(Visit(arg, false));
                 }
                 continue;
             }
@@ -196,20 +187,7 @@ fn fold_constant(
         // Let indexing discard nonfinite entries through affine operations.
         // Domain violations always propagate, even from an unselected entry.
         let allow_child = match expr.kind() {
-            ExprKind::Index(..) => true,
-            ExprKind::Neg(_)
-            | ExprKind::Add(..)
-            | ExprKind::Mul(..)
-            | ExprKind::MatMul(..)
-            | ExprKind::Sum(..)
-            | ExprKind::Cumsum(..)
-            | ExprKind::Trace(_)
-            | ExprKind::VStack(_)
-            | ExprKind::HStack(_)
-            | ExprKind::Transpose(_)
-            | ExprKind::Reshape(..)
-            | ExprKind::Promote(..)
-            | ExprKind::Diag(_) => allow_nonfinite,
+            ExprKind::Atom(atom) => atom.allow_nonfinite_inputs(allow_nonfinite),
             _ => false,
         };
         expr.kind()
@@ -221,39 +199,16 @@ fn fold_constant(
 fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<ConstantEvaluation> {
     use ConstantEvaluation::{InvalidDomain, Value};
 
-    let corrected_matrix = if let ExprKind::QuadForm(x, p) = expr.kind() {
-        let p = p.constant_value()?;
-        let analysis = semidefinite::analyze(p)?;
-        let shape = x.try_shape().ok()?;
-        if analysis.kind == Definiteness::Indefinite
-            || shape.cols() != 1
-            || shape.rows() != analysis.matrix.nrows()
-        {
-            return None;
-        }
-        Some(analysis.matrix)
-    } else {
-        None
-    };
+    if let ExprKind::Atom(atom) = expr.kind() {
+        atom.prepare_fold(&mut values)?;
+    }
     if invalid {
         // A domain violation can only represent infeasibility for a well-shaped expression.
         expr.try_shape().ok()?;
         return Some(InvalidDomain);
     }
-    if let Some(matrix) = corrected_matrix {
-        // Use the same semidefinite correction as quadratic canonicalization.
-        values[1] = Array::Dense(matrix);
-    }
-
     let in_domain = match expr.kind() {
         ExprKind::Atom(atom) => atom.in_domain(&values)?,
-        ExprKind::Log(_) => all_entries(&values[0], |x| x > 0.0),
-        ExprKind::Entropy(_) => all_entries(&values[0], |x| x >= 0.0),
-        ExprKind::QuadOverLin(_, _) => values[1].scalar_entry()? > 0.0,
-        ExprKind::Power(_, p) => {
-            let kind = PowerKind::classify(*p)?;
-            all_entries(&values[0], |x| kind.contains(x))
-        }
         _ => true,
     };
     if !in_domain {
@@ -267,7 +222,7 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
     Some(Value(value))
 }
 
-fn all_entries(array: &Array, predicate: impl Fn(f64) -> bool) -> bool {
+pub(crate) fn all_entries(array: &Array, predicate: impl Fn(f64) -> bool) -> bool {
     match array {
         Array::Scalar(v) => predicate(*v),
         Array::Dense(m) => m.iter().all(|&v| predicate(v)),
@@ -573,6 +528,19 @@ mod tests {
         ] {
             assert!(evaluate_constant(&expression).is_none());
         }
+    }
+
+    #[test]
+    fn invalid_child_domains_cannot_hide_indefinite_quadratic_forms() {
+        let x = log(&constant(vec![-1.0, 1.0]));
+        let identity = constant(nalgebra::DMatrix::identity(2, 2));
+        let indefinite = constant(nalgebra::DMatrix::from_vec(2, 2, vec![1.0, 0.0, 0.0, -1.0]));
+
+        assert!(matches!(
+            evaluate_constant(&quad_form(&x, &identity)),
+            Some(ConstantEvaluation::InvalidDomain)
+        ));
+        assert!(evaluate_constant(&quad_form(&x, &indefinite)).is_none());
     }
 
     #[test]

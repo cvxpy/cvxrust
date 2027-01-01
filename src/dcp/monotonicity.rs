@@ -14,6 +14,10 @@ pub(crate) struct Monotonicity {
 }
 
 impl Monotonicity {
+    pub const NEITHER: Self = Self {
+        nondecreasing: false,
+        nonincreasing: false,
+    };
     pub const INCREASING: Self = Self {
         nondecreasing: true,
         nonincreasing: false,

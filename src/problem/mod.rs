@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use crate::constraints::{Constraint, ConstraintId, ConstraintKind};
 use crate::dcp::Analysis;
 use crate::error::{CvxError, Result};
-use crate::expr::eval::{evaluate_constant, sparse_reduction_input};
+use crate::expr::eval::{evaluate_constant, sparse_reduction_literal};
 use crate::expr::{Expr, ExprId, ExprKind, Shape};
 use crate::solver::{Settings, Solution, SolveStatus};
 
@@ -71,20 +71,17 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
                 validate_variable_shape(&v.shape, shapes.insert(node.id(), v.shape.clone()))?;
             }
             ExprKind::Constant(c) => c.shape.validate_storage()?,
-            ExprKind::MatMul(a, b) => validate_matmul(a, b)?,
-            ExprKind::QuadOverLin(_, y) => validate_scalar(y, "quad_over_lin denominator")?,
-            ExprKind::Promote(_, shape) | ExprKind::Reshape(_, shape) => {
-                shape.validate_storage()?
+            ExprKind::Atom(atom) => {
+                atom.validate()?;
+                node.validate_result_storage()?;
             }
-            ExprKind::Index(source, spec) => spec.validate_for(&source.try_shape()?)?,
-            _ => node.validate_result_storage()?,
         }
 
         // Sparse reductions read the literal directly. Only the denominator
         // needs a visit, and only an oversized numerator requires proof that
         // the ratio can be folded without building a dense cone.
-        if let Some(input) = sparse_reduction_input(node) {
-            if let ExprKind::QuadOverLin(_, y) = node.kind() {
+        if let Some(input) = sparse_reduction_literal(node) {
+            for y in node.kind().args()[1..].iter().rev() {
                 let mut fold = inside_fold;
                 if !inside_fold {
                     if let Err(error) = input.shape().validate_storage() {
@@ -109,17 +106,7 @@ fn check_and_collect_shapes(expr: &Expr, shapes: &mut VariableShapes) -> Result<
     Ok(())
 }
 
-// Check the product before DCP analysis can fold its operands or their domains.
-fn validate_matmul(a: &Expr, b: &Expr) -> Result<()> {
-    let left = a.try_shape()?;
-    let right = b.try_shape()?;
-    let shape = left.matmul(&right).ok_or_else(|| {
-        CvxError::NotDcp(format!("cannot matrix-multiply shapes {left} and {right}"))
-    })?;
-    shape.validate_storage()
-}
-
-fn validate_scalar(expr: &Expr, name: &str) -> Result<()> {
+pub(crate) fn validate_scalar(expr: &Expr, name: &str) -> Result<()> {
     if expr.try_shape()?.is_scalar_like() {
         Ok(())
     } else {

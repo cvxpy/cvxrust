@@ -7,346 +7,161 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonContext, CanonExpr, ConeConstraint};
-use crate::atoms::broadcast::broadcast_exprs;
-use crate::canon::lin_expr::LinExpr;
-use crate::expr::{Array, Expr, ExprKind, Shape};
+use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
+use crate::atoms;
+use crate::canon::LinExpr;
+use crate::expr::{Expr, ExprKind, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
-impl CanonContext<'_> {
-    pub(super) fn canonicalize_constant(&self, value: Array, shape: Shape) -> LinExpr {
-        let matrix = match value {
-            Array::Scalar(v) => DMatrix::from_element(1, 1, v),
-            Array::Dense(m) => m,
-            Array::Sparse(s) => csc_to_dense(&s),
-        };
-        // Array storage alone cannot distinguish a vector from a column matrix.
-        let mut lin = LinExpr::constant(
-            matrix.reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols())),
-        );
-        lin.shape = shape;
-        lin
+impl Canonicalize for atoms::Add {
+    fn input_mode(&self, _: usize) -> InputMode {
+        InputMode::Inherit
     }
 
-    pub(super) fn canonicalize_mul(
-        &mut self,
-        a: &Expr,
-        b: &Expr,
-        for_objective: bool,
-    ) -> CanonExpr {
-        let result_shape = a
-            .shape()
-            .broadcast(&b.shape())
-            .unwrap_or_else(|| panic!("cannot broadcast shapes {} and {}", a.shape(), b.shape()));
-        // Direct ExprKind::Mul operands need the same broadcasting as operator-built ones.
-        let (a, b) = broadcast_exprs(a.clone(), b.clone());
-        let (a, b) = (&a, &b);
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        args.take().add(args.take())
+    }
+}
 
-        // Variable-free nonlinear atoms can still introduce auxiliary coefficients.
-        let a_is_const = a.curvature().is_constant();
-        let b_is_const = b.curvature().is_constant();
+impl Canonicalize for atoms::Neg {
+    fn input_mode(&self, _: usize) -> InputMode {
+        InputMode::Inherit
+    }
 
-        // Handle scalar multiplication first (most common case)
-        let scalar_operand = scalar_constant_value(a)
-            .map(|scalar| (scalar, b))
-            .or_else(|| scalar_constant_value(b).map(|scalar| (scalar, a)));
-        if let Some((scalar, other)) = scalar_operand {
-            return match self.canonicalize_expr(other, for_objective) {
-                CanonExpr::Linear(l) => CanonExpr::Linear(LinExpr {
-                    shape: result_shape,
-                    ..l.scale(scalar)
-                }),
-                CanonExpr::Quadratic(q) => CanonExpr::Quadratic(q.scale(scalar)),
-            };
-        }
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        args.take().neg()
+    }
+}
 
-        let (constant, other) = match (a_is_const, b_is_const) {
-            (true, false) => (a, b),
-            (false, true) => (b, a),
-            (true, true) => {
-                let ca = self.canonicalize_expr(a, false).as_linear().clone();
-                let cb = self.canonicalize_expr(b, false).as_linear().clone();
-                let result = ca.constant.component_mul(&cb.constant);
-                return CanonExpr::Linear(LinExpr {
-                    coeffs: std::collections::HashMap::new(),
-                    constant: result,
-                    shape: result_shape,
-                });
-            }
-            (false, false) => {
-                panic!("cannot canonicalize product of two non-constant expressions")
-            }
+fn product_input_mode(args: &[Expr; 2], index: usize, default_mode: InputMode) -> InputMode {
+    // A literal already supplies the coefficient. Otherwise identify a
+    // computed coefficient before lowering, as in (0 * x + 1) * y.
+    if args.iter().any(Expr::is_constant) || !args[index].curvature().is_constant() {
+        default_mode
+    } else {
+        InputMode::Coefficient
+    }
+}
+
+impl CanonArgs<'_> {
+    fn product_operand(&mut self, expr: &Expr) -> CanonExpr {
+        let value = self.take();
+        let CanonExpr::Linear(mut x) = value else {
+            return value;
         };
-        let constant = self.canonicalize_expr(constant, false).as_linear().clone();
-        if constant.shape.is_scalar() {
-            let scalar = constant.constant[(0, 0)];
-            return match self.canonicalize_expr(other, for_objective) {
-                CanonExpr::Linear(l) => CanonExpr::Linear(LinExpr {
-                    shape: result_shape,
-                    ..l.scale(scalar)
-                }),
-                CanonExpr::Quadratic(q) => CanonExpr::Quadratic(q.scale(scalar)),
-            };
+        // After enforcing domains, drop zero blocks before products densify them.
+        x.coeffs
+            .retain(|_, block| block.values().iter().any(|&v| v != 0.0));
+        // Overflow can hide a zero multiplier. Only then revisit curvature
+        // to keep a computed constant's overflow in the affected entries.
+        if x.coeffs
+            .values()
+            .any(|block| block.values().iter().any(|v| !v.is_finite()))
+            && expr.curvature().is_constant()
+        {
+            x = x.into_coefficient();
         }
-        let other = self.canonicalize_expr(other, false).as_linear().clone();
-        CanonExpr::Linear(LinExpr {
-            shape: result_shape,
-            ..self.elementwise_mul_const_lin(&constant.constant, &other)
+        CanonExpr::Linear(x)
+    }
+}
+
+impl atoms::Mul {
+    // A promoted literal can scale sparse coefficients directly.
+    fn scalar_factor(&self) -> Option<(usize, f64)> {
+        self.0.iter().enumerate().find_map(|(i, expr)| {
+            let mut value = expr;
+            while let ExprKind::Atom(atom) = value.kind() {
+                value = atom.promoted_input()?;
+            }
+            Some((i, value.constant_value()?.scalar_entry()?))
         })
     }
+}
 
-    fn elementwise_mul_const_lin(&self, c: &DMatrix<f64>, lin: &LinExpr) -> LinExpr {
-        // Element-wise multiplication: diag(c) lin
-        // For flat representation, this scales each row of coefficients by corresponding c value
-        let c_flat: Vec<f64> = c.iter().copied().collect();
-        let size = lin.shape.size();
-        assert_eq!(
-            c_flat.len(),
-            size,
-            "elementwise multiplication requires matching sizes after broadcasting"
-        );
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &lin.coeffs {
-            let coeff_dense = csc_to_dense(coeff);
-            assert_eq!(
-                coeff_dense.nrows(),
-                size,
-                "linear coefficient rows must match expression size"
-            );
-            let mut new_coeff = DMatrix::zeros(size, coeff_dense.ncols());
-            for i in 0..size {
-                for j in 0..coeff_dense.ncols() {
-                    new_coeff[(i, j)] = c_flat[i] * coeff_dense[(i, j)];
-                }
-            }
-            new_coeffs.insert(*var_id, dense_to_csc(&new_coeff));
-        }
-
-        let c_shaped = DMatrix::from_vec(lin.shape.rows(), lin.shape.cols(), c_flat);
-        let new_const = c_shaped.component_mul(&lin.constant);
-
-        LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape: lin.shape.clone(),
-        }
-    }
-
-    pub(super) fn canonicalize_matmul(&mut self, a: &Expr, b: &Expr) -> CanonExpr {
-        let a_is_const = a.curvature().is_constant();
-        let b_is_const = b.curvature().is_constant();
-        let result_shape = a.shape().matmul(&b.shape()).unwrap_or_else(|| {
-            panic!(
-                "cannot matrix-multiply shapes {} and {}",
-                a.shape(),
-                b.shape()
-            )
-        });
-
-        if a_is_const && !b_is_const {
-            // A is constant expression, B has variables: A B is affine in B
-            let ca = self.canonicalize_expr(a, false).as_linear().clone();
-            let cb = self.canonicalize_expr(b, false).as_linear().clone();
-            let left = if a.shape().is_vector() {
-                ca.constant.transpose()
+impl Canonicalize for atoms::Mul {
+    fn input_mode(&self, index: usize) -> InputMode {
+        if let Some((i, _)) = self.scalar_factor() {
+            return if index == i {
+                InputMode::Skip
             } else {
-                ca.constant
+                InputMode::Inherit
             };
-            let a_arr = Array::Dense(left);
-            return CanonExpr::Linear(self.matmul_const_lin(&a_arr, &cb, result_shape));
         }
-        if b_is_const && !a_is_const {
-            // B is constant expression, A has variables: A B is affine in A
-            let ca = self.canonicalize_expr(a, false).as_linear().clone();
-            let cb = self.canonicalize_expr(b, false).as_linear().clone();
-            let b_arr = Array::Dense(cb.constant);
-            return CanonExpr::Linear(self.lin_matmul_const(&ca, &b_arr, result_shape));
+        product_input_mode(&self.0, index, InputMode::Inherit)
+    }
+
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        if let Some((i, scalar)) = self.scalar_factor() {
+            return scale(args.take(), scalar, &self.0[i].shape());
         }
-        if a_is_const && b_is_const {
-            // Both constant - evaluate and return constant
-            let ca = self.canonicalize_expr(a, false).as_linear().clone();
-            let cb = self.canonicalize_expr(b, false).as_linear().clone();
-            let left = if a.shape().is_vector() {
-                ca.constant.transpose()
+        let a = args.product_operand(&self.0[0]);
+        let b = args.product_operand(&self.0[1]);
+        let (factor, other) = match (a, b) {
+            (CanonExpr::Linear(c), other) if c.coeffs.is_empty() => (c, other),
+            (other, CanonExpr::Linear(c)) if c.coeffs.is_empty() => (c, other),
+            _ => panic!("cannot canonicalize product of two non-constant expressions"),
+        };
+        if factor.shape.is_scalar_like() {
+            return scale(other, factor.constant[(0, 0)], &factor.shape);
+        }
+        let (factor, other) = factor.broadcast_pair(other.into_linear());
+        CanonExpr::Linear(other.mul_elementwise(&factor.constant))
+    }
+}
+
+fn scale(expr: CanonExpr, scalar: f64, shape: &Shape) -> CanonExpr {
+    match expr {
+        CanonExpr::Linear(l) => {
+            let shape = l
+                .shape
+                .try_broadcast(shape)
+                .unwrap_or_else(|e| panic!("{e}"));
+            CanonExpr::Linear(l.broadcast_to(&shape).scale(scalar))
+        }
+        CanonExpr::Quadratic(q) => CanonExpr::Quadratic(q.scale(scalar)),
+    }
+}
+
+impl Canonicalize for atoms::MatMul {
+    fn input_mode(&self, index: usize) -> InputMode {
+        product_input_mode(&self.0, index, InputMode::Linear)
+    }
+
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let a = args.product_operand(&self.0[0]).into_linear();
+        let b = args.product_operand(&self.0[1]).into_linear();
+        let shape = a
+            .shape
+            .try_matmul(&b.shape)
+            .unwrap_or_else(|e| panic!("{e}"));
+        if a.coeffs.is_empty() {
+            let left = if a.shape.is_vector() {
+                a.constant.transpose()
             } else {
-                ca.constant
+                a.constant
             };
-            let result = left * cb.constant;
-            return CanonExpr::Linear(LinExpr {
-                coeffs: std::collections::HashMap::new(),
-                constant: result.reshape_generic(
-                    nalgebra::Dyn(result_shape.rows()),
-                    nalgebra::Dyn(result_shape.cols()),
-                ),
-                shape: result_shape,
-            });
-        }
-        panic!("cannot canonicalize matrix product of two non-constant expressions")
-    }
-
-    fn matmul_const_lin(&self, a: &Array, b: &LinExpr, shape: Shape) -> LinExpr {
-        // For matrix expression A E where E has shape (m, n):
-        // vec(A E) = kron(I_n, A) vec(E), where kron is the Kronecker product.
-        // Transform each coefficient matrix C to kron(I_n, A) C.
-        let a_mat = match a {
-            Array::Dense(m) => m.clone(),
-            Array::Scalar(v) => DMatrix::from_element(1, 1, *v),
-            Array::Sparse(s) => csc_to_dense(s),
-        };
-
-        let p = a_mat.nrows(); // rows of A
-        let m = b.shape.rows(); // rows of E (should equal a_mat.ncols())
-        let n = b.shape.cols(); // cols of E and result
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &b.coeffs {
-            // Transform coefficient using Kronecker identity:
-            // kron(I_n, A) c = vec(A reshape(c, m, n)) for each column c
-            let coeff_dense = csc_to_dense(coeff);
-            let var_size = coeff_dense.ncols();
-            let new_size = p * n;
-
-            let mut new_coeff_data = DMatrix::zeros(new_size, var_size);
-            for j in 0..var_size {
-                // Extract column j, reshape to (m, n), left-multiply by A, reshape back
-                let col: Vec<f64> = (0..coeff_dense.nrows())
-                    .map(|i| coeff_dense[(i, j)])
-                    .collect();
-                // Reshape to (m, n) - column-major order
-                let mat = DMatrix::from_vec(m, n, col);
-                // Left multiply by A
-                let result = &a_mat * &mat;
-                // Store back as column (column-major order)
-                for (idx, val) in result.iter().enumerate() {
-                    new_coeff_data[(idx, j)] = *val;
-                }
-            }
-            new_coeffs.insert(*var_id, dense_to_csc(&new_coeff_data));
-        }
-
-        let new_const = (&a_mat * &b.constant)
-            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
-
-        LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape,
-        }
-    }
-
-    fn lin_matmul_const(&self, a: &LinExpr, b: &Array, shape: Shape) -> LinExpr {
-        // For matrix expression E B where E has shape (m, n):
-        // vec(E B) = kron(B^T, I_m) vec(E).
-        // Transform each coefficient matrix C to kron(B^T, I_m) C.
-        let b_mat = match b {
-            Array::Dense(m) => m.clone(),
-            Array::Scalar(v) => DMatrix::from_element(1, 1, *v),
-            Array::Sparse(s) => csc_to_dense(s),
-        };
-
-        let (m, n) = if a.shape.is_vector() {
-            (1, a.shape.size())
+            CanonExpr::Linear(b.left_multiply(&left, shape))
+        } else if b.coeffs.is_empty() {
+            CanonExpr::Linear(a.right_multiply(&b.constant, shape))
         } else {
-            (a.shape.rows(), a.shape.cols())
-        };
-        let p = b_mat.ncols(); // cols of result
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &a.coeffs {
-            // Transform coefficient using Kronecker identity:
-            // kron(B^T, I_m) c = vec(reshape(c, m, n) B) for each column c
-            let coeff_dense = csc_to_dense(coeff);
-            let var_size = coeff_dense.ncols();
-            let new_size = m * p;
-
-            let mut new_coeff_data = DMatrix::zeros(new_size, var_size);
-            for j in 0..var_size {
-                // Extract column j, reshape to (m, n), multiply by B, reshape back
-                let col: Vec<f64> = (0..coeff_dense.nrows())
-                    .map(|i| coeff_dense[(i, j)])
-                    .collect();
-                // Reshape to (m, n) - column-major order
-                let mat = DMatrix::from_vec(m, n, col);
-                // Right multiply by B
-                let result = &mat * &b_mat;
-                // Store back as column (column-major order)
-                for (idx, val) in result.iter().enumerate() {
-                    new_coeff_data[(idx, j)] = *val;
-                }
-            }
-            new_coeffs.insert(*var_id, dense_to_csc(&new_coeff_data));
-        }
-
-        let left = a
-            .constant
-            .clone()
-            .reshape_generic(nalgebra::Dyn(m), nalgebra::Dyn(n));
-        let new_const = (left * &b_mat)
-            .reshape_generic(nalgebra::Dyn(shape.rows()), nalgebra::Dyn(shape.cols()));
-
-        LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape,
+            panic!("cannot canonicalize matrix product of two non-constant expressions")
         }
     }
+}
 
-    pub(super) fn canonicalize_sum(&mut self, a: &Expr, axis: Option<usize>) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false);
-        match axis {
-            Some(axis) => self.canonicalize_sum_axis_lin(ca.as_linear(), axis),
-            None => self.canonicalize_sum_lin(ca.as_linear()),
-        }
-    }
-
-    fn canonicalize_sum_axis_lin(&mut self, x: &LinExpr, axis: usize) -> CanonExpr {
-        if x.shape.ndim() <= 1 {
-            assert_eq!(axis, 0, "axis {} out of bounds for shape {}", axis, x.shape);
-            return self.canonicalize_sum_lin(x);
-        }
-
-        let rows = x.shape.rows();
-        let cols = x.shape.cols();
-        let (out_size, mut s_rows, mut s_cols, mut s_vals) = match axis {
-            0 => (cols, Vec::new(), Vec::new(), Vec::new()),
-            1 => (rows, Vec::new(), Vec::new(), Vec::new()),
-            _ => panic!("axis {} out of bounds for shape {}", axis, x.shape),
-        };
-
-        for col in 0..cols {
-            for row in 0..rows {
-                let input_idx = row + col * rows;
-                let output_idx = if axis == 0 { col } else { row };
-                s_rows.push(output_idx);
-                s_cols.push(input_idx);
-                s_vals.push(1.0);
-            }
-        }
-
-        let selector =
-            crate::sparse::triplets_to_csc(out_size, x.size(), &s_rows, &s_cols, &s_vals);
-
-        let mut new_coeffs = std::collections::HashMap::new();
-        for (var_id, coeff) in &x.coeffs {
-            new_coeffs.insert(*var_id, crate::sparse::csc_matmul(&selector, coeff));
-        }
-
-        let flat_const = x
-            .constant
-            .clone()
-            .reshape_generic(nalgebra::Dyn(x.size()), nalgebra::Dyn(1));
-        let new_const = &selector * &flat_const;
-
-        CanonExpr::Linear(LinExpr {
-            coeffs: new_coeffs,
-            constant: new_const,
-            shape: Shape::vector(out_size),
+impl Canonicalize for atoms::Sum {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let ca = args.linear();
+        CanonExpr::Linear(match self.1 {
+            Some(axis) => ca.sum_axis(axis),
+            None => ca.sum(),
         })
     }
+}
 
-    pub(super) fn canonicalize_trace(&mut self, a: &Expr) -> CanonExpr {
-        let ca = self.canonicalize_expr(a, false).as_linear().clone();
+impl Canonicalize for atoms::Trace {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let ca = args.linear();
         // Trace: sum of diagonal elements
         let n = ca.shape.rows().min(ca.shape.cols());
         let nrows = ca.shape.rows();
@@ -381,24 +196,14 @@ impl CanonContext<'_> {
             shape: Shape::scalar(),
         })
     }
+}
 
-    pub(super) fn canonicalize_sum_lin(&mut self, x: &LinExpr) -> CanonExpr {
-        // Each column multiplies one variable entry. Sum its stored values
-        // directly so reducing a length-n variable never needs a dense n x n identity.
-        let mut result = LinExpr::scalar(x.constant.sum());
-        for (&var_id, coeff) in &x.coeffs {
-            let sums = coeff.col_iter().map(|col| col.values().iter().sum::<f64>());
-            let row = DMatrix::from_iterator(1, coeff.ncols(), sums);
-            result.coeffs.insert(var_id, dense_to_csc(&row));
-        }
-        CanonExpr::Linear(result)
-    }
-
-    pub(super) fn canonicalize_cumsum(&mut self, x: &Expr, axis: Option<usize>) -> CanonExpr {
-        let axis = axis.unwrap_or(0);
+impl Canonicalize for atoms::Cumsum {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let axis = self.1.unwrap_or(0);
         assert!(axis <= 1, "cumsum axis must be 0 or 1");
 
-        let mut cx = self.canonicalize_expr(x, false).as_linear().clone();
+        let mut cx = args.linear();
         if cx.is_constant() {
             if axis == 0 {
                 for j in 0..cx.constant.ncols() {
@@ -418,7 +223,7 @@ impl CanonContext<'_> {
         }
         let rows = cx.shape.rows();
         let cols = cx.shape.cols();
-        let (_, y) = self.new_aux_var(cx.shape.clone());
+        let y = ctx.new_aux_var(cx.shape.clone());
 
         // Enforce y[i] - y[previous] = x[i], resetting at each axis boundary.
         for col in 0..cols {
@@ -429,26 +234,18 @@ impl CanonContext<'_> {
                     1 if col > 0 => Some(i - rows),
                     _ => None,
                 };
-                let yi = self.extract_element(&y, i);
-                let xi = self.extract_element(&cx, i);
+                let yi = y.element(i);
+                let xi = cx.element(i);
                 let mut diff = yi.add(&xi.scale(-1.0));
                 if let Some(previous) = previous {
-                    let yi_prev = self.extract_element(&y, previous);
+                    let yi_prev = y.element(previous);
                     diff = diff.add(&yi_prev.scale(-1.0));
                 }
-                self.constraints.push(ConeConstraint::Zero { a: diff });
+                ctx.constraints.push(ConeConstraint::Zero { a: diff });
             }
         }
 
         CanonExpr::Linear(y)
-    }
-}
-
-fn scalar_constant_value(expr: &Expr) -> Option<f64> {
-    match expr.kind() {
-        ExprKind::Constant(c) => c.value.scalar_entry(),
-        ExprKind::Promote(a, _) => scalar_constant_value(a),
-        _ => None,
     }
 }
 
@@ -458,6 +255,53 @@ mod tests {
     use crate::prelude::*;
     use crate::problem::tests::{assert_infeasible, solve};
     use nalgebra::DMatrix;
+
+    #[test]
+    fn literal_products_drop_zero_coefficient_blocks() {
+        let x = variable(3);
+        let a = 0.0 * &x + ones(3);
+        let w = ones(3);
+        for product in [&w * &a, &a * &w, matmul(&ones((1, 3)), &a), dot(&a, &w)] {
+            let result = canonicalize(&product, false, &mut VariableDomains::default());
+            assert!(result.expr.as_linear().coeffs.is_empty());
+        }
+    }
+
+    #[test]
+    fn literal_products_keep_overflow_local_to_its_entry() {
+        let x = variable(());
+        let a = f64::MAX * &x;
+        let v = vstack(vec![constant(4.0), 0.0 * (&a + &a)]);
+        for product in [&v * ones(2), ones(2) * &v, matmul(&v, &ones((1, 1)))] {
+            let sums = cumsum(&product);
+            let prefix = |i| Problem::minimize(index(&sums, i)).subject_to([x.eq(0.0)]);
+            solve(&prefix(0), 4.0);
+            assert!(matches!(
+                prefix(1).compile(),
+                Err(CvxError::InvalidProblem(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn literal_products_preserve_computed_coefficient_domains() {
+        let x = variable(2);
+        let y = variable(2);
+        let a = 0.0 * log(&x) + ones(2);
+        let weights = constant(vec![2.0, 3.0]);
+        let matrix = constant(DMatrix::from_vec(2, 2, vec![2.0, 0.0, 0.0, 3.0]));
+        for coefficient in [
+            &weights * &a,
+            &a * &weights,
+            matmul(&matrix, &a),
+            matmul(&a, &matrix),
+        ] {
+            let objective = sum(&(&coefficient * &y));
+            let problem = Problem::minimize(objective).subject_to([y.eq(1.0)]);
+            solve(&problem.clone().subject_to([x.eq(1.0)]), 5.0);
+            assert_infeasible(problem.subject_to([x.eq(-1.0)]));
+        }
+    }
 
     #[test]
     fn constant_products_preserve_shapes_and_domains() {

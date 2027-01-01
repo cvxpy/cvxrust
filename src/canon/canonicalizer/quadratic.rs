@@ -7,21 +7,27 @@ SPDX-License-Identifier: Apache-2.0
 
 use nalgebra::DMatrix;
 
-use super::{CanonContext, CanonExpr, ConeConstraint};
-use crate::canon::lin_expr::{LinExpr, QuadExpr};
+use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
+use crate::atoms;
+use crate::canon::{LinExpr, QuadExpr};
+use crate::expr::Shape;
 use crate::expr::semidefinite::{self, Definiteness};
-use crate::expr::{Expr, Shape};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
-impl CanonContext<'_> {
-    pub(super) fn canonicalize_quad_form(
-        &mut self,
-        x: &Expr,
-        p: &Expr,
-        for_objective: bool,
-    ) -> CanonExpr {
+impl Canonicalize for atoms::QuadForm {
+    fn input_mode(&self, index: usize) -> InputMode {
+        // The matrix is a literal parameter used directly below.
+        if index == 0 {
+            InputMode::Linear
+        } else {
+            InputMode::Skip
+        }
+    }
+
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let [_, p] = &self.0;
         // Retain x's bounds when P = 0.
-        let cx = self.canonicalize_expr(x, false).as_linear().clone();
+        let cx = args.linear();
         let p_value = p
             .constant_value()
             .expect("quad_form requires a constant matrix");
@@ -41,7 +47,7 @@ impl CanonContext<'_> {
             _ => panic!("quad_form requires a PSD or NSD matrix"),
         };
 
-        if for_objective {
+        if args.for_objective {
             // x = sum_i A_i v_i + b gives Q_{ij} = A_i^T P A_j,
             // q_i = 2 A_i^T P b, and r = b^T P b.
             let coeffs: Vec<_> = cx
@@ -84,16 +90,47 @@ impl CanonContext<'_> {
             constant: &factor * &cx.constant,
             shape: Shape::vector(factor.nrows()),
         };
-        let epigraph = self.canonicalize_sum_squares_lin(&weighted_x, false);
+        let epigraph = ctx.canonicalize_sum_squares_lin(&weighted_x, false);
         CanonExpr::Linear(epigraph.as_linear().scale(sign))
     }
+}
 
-    pub(super) fn canonicalize_sum_squares(&mut self, x: &Expr, for_objective: bool) -> CanonExpr {
-        let cx = self.canonicalize_expr(x, false).as_linear().clone();
-        let cx = self.flatten_lin(&cx);
-        self.canonicalize_sum_squares_lin(&cx, for_objective)
+impl Canonicalize for atoms::SumSquares {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let cx = args.linear().flatten();
+        ctx.canonicalize_sum_squares_lin(&cx, args.for_objective)
     }
+}
 
+impl Canonicalize for atoms::QuadOverLin {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let [_, y] = &self.0;
+        // ||x||_2^2 / y: introduce t with ||[2 x; t - y]||_2 <= t + y.
+        let cx = args.linear().flatten();
+        let cy = args.linear();
+        // The closed cone admits x = 0 at y = 0, even when y can never be positive.
+        let nonpositive = if cy.is_constant() {
+            cy.constant[(0, 0)] <= 0.0
+        } else {
+            y.is_nonpos()
+        };
+        if nonpositive {
+            ctx.constraints.push(ConeConstraint::Zero {
+                a: LinExpr::scalar(1.0),
+            });
+        }
+        let t = ctx.new_nonneg_aux_var(Shape::scalar());
+
+        let soc_t = t.add(&cy);
+        let soc_x = t.add(&cy.neg()).vstack(&cx.scale(2.0));
+        ctx.constraints
+            .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
+
+        CanonExpr::Linear(t)
+    }
+}
+
+impl CanonContext<'_> {
     fn canonicalize_sum_squares_lin(&mut self, x: &LinExpr, for_objective: bool) -> CanonExpr {
         if for_objective {
             // ||A x + c||_2^2 = x^T A^T A x + 2 c^T A x + ||c||_2^2.
@@ -128,36 +165,10 @@ impl CanonContext<'_> {
             });
         }
 
-        let (_, t) = self.new_nonneg_aux_var(Shape::scalar());
+        let t = self.new_nonneg_aux_var(Shape::scalar());
         let one = LinExpr::scalar(1.0);
         let soc_t = t.add(&one);
-        let soc_x = self.vstack_lin(&t.add(&one.neg()), &x.scale(2.0));
-        self.constraints
-            .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
-
-        CanonExpr::Linear(t)
-    }
-
-    pub(super) fn canonicalize_quad_over_lin(&mut self, x: &Expr, y: &Expr) -> CanonExpr {
-        // ||x||_2^2 / y: introduce t with ||[2 x; t - y]||_2 <= t + y.
-        let cx = self.canonicalize_expr(x, false).as_linear().clone();
-        let cx = self.flatten_lin(&cx);
-        let cy = self.canonicalize_expr(y, false).as_linear().clone();
-        // The closed cone admits x = 0 at y = 0, even when y can never be positive.
-        let nonpositive = if cy.is_constant() {
-            cy.constant[(0, 0)] <= 0.0
-        } else {
-            y.is_nonpos()
-        };
-        if nonpositive {
-            self.constraints.push(ConeConstraint::Zero {
-                a: LinExpr::scalar(1.0),
-            });
-        }
-        let (_, t) = self.new_nonneg_aux_var(Shape::scalar());
-
-        let soc_t = t.add(&cy);
-        let soc_x = self.vstack_lin(&t.add(&cy.neg()), &cx.scale(2.0));
+        let soc_x = t.add(&one.neg()).vstack(&x.scale(2.0));
         self.constraints
             .push(ConeConstraint::SecondOrder { t: soc_t, x: soc_x });
 
