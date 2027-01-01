@@ -13,6 +13,7 @@ SPDX-License-Identifier: Apache-2.0
 use std::collections::{HashMap, HashSet};
 
 use super::{LinExpr, QuadExpr};
+use crate::atoms::ElementwiseDomain;
 use crate::dcp::Sign;
 use crate::dcp::sign::{add_sign, mul_sign};
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
@@ -208,6 +209,11 @@ impl CanonArgs<'_> {
 
 /// Each atom reduces its completed operands without descending into them.
 pub(crate) trait Canonicalize {
+    /// Can a literal operand alone rule out this domain for the result?
+    fn literal_violates_domain(&self, _domain: ElementwiseDomain) -> bool {
+        false
+    }
+
     /// Negation preserves the magnitude of its operand exactly.
     fn negated_input(&self) -> Option<&Expr> {
         None

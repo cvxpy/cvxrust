@@ -79,16 +79,28 @@ fn sparse_domain_checks_include_implicit_zeros() -> Result<()> {
 #[test]
 fn unselected_entries_must_belong_to_the_atom_domain() {
     let x = variable(());
-    let zero = vstack(vec![x.clone(), constant(0.0)]);
-    let negative = vstack(vec![x.clone(), constant(-1e-12)]);
-    for expr in [
-        -log(&zero),
-        power(&zero, -1.0),
-        -entropy(&negative),
-        -sqrt(&negative),
-        power(&negative, 3.0),
-    ] {
-        assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([x.eq(1.0)]));
+    let shifted = &x + constant(1.0) + constant(0.1);
+    for first in [x.clone(), &x + &x, shifted.clone()] {
+        let zero = vstack(vec![first.clone(), constant(0.0)]);
+        let negative = vstack(vec![first, constant(-1e-12)]);
+        for expr in [
+            -log(&zero),
+            power(&zero, -1.0),
+            -entropy(&negative),
+            -sqrt(&negative),
+            power(&negative, 3.0),
+        ] {
+            assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([x.eq(1.0)]));
+        }
+    }
+
+    let row = hstack(vec![shifted, constant(0.0)]);
+    assert_infeasible(Problem::maximize(index(&flatten(&log(&row)), 0)).subject_to([x.eq(1.0)]));
+
+    let v = variable(2);
+    let masked = constant(vec![1.0, 0.0]) * &v;
+    for expr in [-log(&masked), power(&masked, -1.0)] {
+        assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([v.eq(1.0)]));
     }
 }
 
@@ -96,12 +108,23 @@ fn unselected_entries_must_belong_to_the_atom_domain() {
 fn strict_domains_survive_zero_weights_and_powers() {
     let x = variable(());
     let nonpositive = VariableBuilder::new(()).nonpos().build();
-    for input in [0.0 * &x, &x - &x, nonpositive] {
+    for input in [
+        0.0 * &x,
+        &x - &x,
+        &nonpositive + &nonpositive,
+        nonpositive,
+        minimum([x.clone(), constant(0.0)]),
+        -maximum([x.clone(), constant(0.0)]),
+    ] {
         for expr in [log(&input), power(&input, -1.0)] {
             assert_infeasible(Problem::minimize(0.0 * &expr));
             assert_infeasible(Problem::minimize(power(&expr, 0.0)));
         }
     }
+
+    let capped = minimum([x.clone(), constant(1.0)]);
+    let problem = Problem::maximize(log(&capped)).subject_to([x.eq(2.0)]);
+    solve_sign_attribute(&problem, 0.0);
 }
 
 #[test]

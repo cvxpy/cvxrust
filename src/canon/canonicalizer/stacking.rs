@@ -6,17 +6,32 @@ SPDX-License-Identifier: Apache-2.0
 //! Canonicalize vertical and horizontal stacks.
 
 use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize};
-use crate::atoms;
+use crate::atoms::{self, ElementwiseDomain};
 use crate::canon::LinExpr;
-use crate::expr::Shape;
+use crate::expr::{Expr, Shape};
+
+fn invalid_literal(inputs: &[Expr], domain: ElementwiseDomain) -> bool {
+    inputs
+        .iter()
+        .filter_map(Expr::constant_value)
+        .any(|value| !domain.contains_all(value))
+}
 
 impl Canonicalize for atoms::VStack {
+    fn literal_violates_domain(&self, domain: ElementwiseDomain) -> bool {
+        invalid_literal(&self.0, domain)
+    }
+
     fn canonicalize(&self, _: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
         stack(args, LinExpr::vstack)
     }
 }
 
 impl Canonicalize for atoms::HStack {
+    fn literal_violates_domain(&self, domain: ElementwiseDomain) -> bool {
+        invalid_literal(&self.0, domain)
+    }
+
     fn canonicalize(&self, _: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
         stack(args, LinExpr::hstack)
     }

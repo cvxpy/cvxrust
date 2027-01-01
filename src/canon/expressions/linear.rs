@@ -342,8 +342,10 @@ impl LinExpr {
                     .and_modify(|c| {
                         may_cancel |= rounded_inputs && opposing_signs(c.values(), coeff.values());
                         let sum = csc_add(c, &coeff);
+                        // Doubling identical finite coefficients is exact unless it overflows.
                         rounded_coeffs = rounded_coeffs
-                            || addition_may_round(c.values(), coeff.values(), sum.values());
+                            || (*c != coeff
+                                && addition_may_round(c.values(), coeff.values(), sum.values()));
                         *c = sum;
                     })
                     .or_insert(coeff);
