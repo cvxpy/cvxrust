@@ -329,6 +329,8 @@ fn quadratic_ratios_respect_indexed_bounds_and_minima() -> Result<()> {
         index(&pair, 0),
         min,
         index(&nested, 0),
+        // Since y <= 0, the selected entry min(-y, 0) is always zero.
+        index(&vstack(vec![minimum([-&y, constant(0.0)]), one.clone()]), 0),
         // Neither operand dominates, but DCP still proves the minimum is nonpositive.
         minimum([y.clone(), variable(())]),
     ] {
