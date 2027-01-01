@@ -148,19 +148,68 @@ fn square_root_requires_an_attainable_zero() -> Result<()> {
 }
 
 #[test]
-fn literal_weights_preserve_a_nonzero_norm() {
+fn affine_transformations_preserve_a_nonzero_norm() {
     let x = variable(2);
     let e = exp(&x);
     for weighted in [
+        &e - constant(0.0),
+        (constant(1.0) + constant(1.0)) * &e,
         constant(vec![1.0, 1.0]) * &e,
         constant(vec![1.0, 0.0]) * &e,
         2.0 * (3.0 * &e),
         matmul(&constant(vec![1.0, 1.0]), &e),
+        matmul(&diag(&constant(vec![1.0, 1.0])), &e),
     ] {
         let n = norm2(&weighted);
-        assert_infeasible(Problem::minimize(quad_over_lin(&n, &constant(0.0))));
+        let ratio = quad_over_lin(&n, &constant(0.0));
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(constant(0.0)).subject_to([ratio.le(1.0)]));
         assert_infeasible(Problem::maximize(sqrt(&(-n))));
     }
+}
+
+#[test]
+fn coefficient_underflow_allows_a_zero_positive_part() -> Result<()> {
+    let x = variable(());
+    let y = variable(());
+    let tiny = f64::from_bits(1);
+    // Both terms equal tiny at the fixed point, but 0.5 * tiny rounds to zero.
+    let difference = tiny * exp(&x) - 0.5 * (tiny * &y);
+    // Multiplying by a computed weight drops empty coefficient blocks.
+    for input in [&difference * (constant(1.0) + constant(1.0)), difference] {
+        let solution = Problem::maximize(sqrt(&(-norm2(&pos(&input)))))
+            .subject_to([x.eq(0.0), y.eq(2.0)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert!(solution.value.unwrap().abs() < TOL);
+    }
+
+    // One coefficient of the same variable survives the multiplication.
+    let v = VariableBuilder::new(2).nonneg().build();
+    let difference = tiny * exp(&x) + tiny * index(&v, 0) - 0.5 * (tiny * index(&v, 1));
+    let solution = Problem::maximize(sqrt(&(-norm2(&pos(&difference)))))
+        .subject_to([x.eq(0.0), index(&v, 0).eq(1.0), index(&v, 1).eq(4.0)])
+        .solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert!(solution.value.unwrap().abs() < TOL);
+    Ok(())
+}
+
+#[test]
+fn rounded_offsets_allow_a_zero_ratio_denominator() -> Result<()> {
+    let x = variable(());
+    // Both functions vanish at one. Folding 49 * 49^(-1) rounds it down.
+    let one = 49.0 * power(&constant(49.0), -1.0);
+    for offset in [log(&one), -entropy(&one)] {
+        let residual = offset + &x - &x;
+        let denominator = minimum([x.clone(), constant(0.0)]) + residual;
+        let solution = Problem::minimize(quad_over_lin(&constant(0.0), &denominator))
+            .subject_to([x.eq(2.0)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert!(denominator.value(&solution)?.as_scalar()?.abs() < TOL);
+    }
+    Ok(())
 }
 
 #[test]

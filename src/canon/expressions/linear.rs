@@ -106,9 +106,9 @@ impl LinExpr {
         has_nonzero(self.constant.as_slice())
     }
 
-    /// Domain checks also need a reliable offset after the columns cancel.
+    /// Rounded columns can vanish through underflow instead of cancellation.
     pub(in crate::canon) fn is_reliable_constant(&self) -> bool {
-        !self.may_cancel && self.is_constant()
+        !self.may_cancel && !self.rounded_coeffs && self.is_constant()
     }
 
     /// Rounding can erase a nonzero term or leave a residual after cancellation.

@@ -10,7 +10,7 @@ use crate::atoms::{self, Atom, ElementwiseDomain};
 use crate::canon::LinExpr;
 use crate::dcp::Sign;
 use crate::expr::power::PowerKind;
-use crate::expr::{ExprId, InducedNorm};
+use crate::expr::{Array, ExprId, InducedNorm};
 
 impl Canonicalize for atoms::Norm1 {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -227,6 +227,11 @@ impl Canonicalize for atoms::Exp {
 }
 
 impl Canonicalize for atoms::Log {
+    fn fold_may_cancel(&self, _: &[Array]) -> bool {
+        // A rounded input can fall on either side of one, where log changes sign.
+        !self.0.is_constant()
+    }
+
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (t, 1, x) in the exponential cone to enforce t <= log(x).
         let cx = args.linear();
@@ -256,6 +261,11 @@ impl Canonicalize for atoms::Log {
 }
 
 impl Canonicalize for atoms::Entropy {
+    fn fold_may_cancel(&self, _: &[Array]) -> bool {
+        // Entropy has the same zero crossing at one as log.
+        !self.0.is_constant()
+    }
+
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // entropy(x) = -x * log(x)
         // Using exp cone: (t, x, 1) in K_{exp} means x * exp(t/x) <= 1

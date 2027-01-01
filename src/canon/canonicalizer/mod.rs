@@ -213,7 +213,7 @@ pub(crate) trait Canonicalize {
         None
     }
 
-    /// Can summing these constant operands leave a rounding residual?
+    /// Can folding these operands leave a rounding residual at zero?
     fn fold_may_cancel(&self, _values: &[Array]) -> bool {
         false
     }
@@ -320,6 +320,11 @@ impl<'a> CanonContext<'a> {
         }
         let mut result = sign(x.constant.as_slice());
         for (id, a) in &x.coeffs {
+            // Rounding can erase an opposing coefficient. For rounded maps
+            // only propagate signs through strictly positive cone bounds.
+            if x.rounded_coeffs && self.aux_signs.get(id) != Some(&AuxSign::Positive) {
+                return Sign::Unknown;
+            }
             result = add_sign(result, mul_sign(sign(a.values()), self.variable_sign(id)));
             if result == Sign::Unknown {
                 break;
@@ -446,10 +451,7 @@ impl<'a> CanonContext<'a> {
                         results.push(match value {
                             ConstantEvaluation::Value(value) => CanonExpr::Linear(LinExpr {
                                 may_cancel,
-                                rounded_offset: !atom
-                                    .negated_input()
-                                    .or_else(|| atom.promoted_input())
-                                    .is_some_and(Expr::is_constant),
+                                rounded_offset: folded_offset_may_round(expr),
                                 ..LinExpr::from_array(value, expr.shape())
                             }),
                             ConstantEvaluation::InvalidDomain => {
@@ -481,4 +483,15 @@ impl<'a> CanonContext<'a> {
         }
         results.pop().expect("root was canonicalized")
     }
+}
+
+// Negation and scalar promotion preserve literal entries exactly.
+fn folded_offset_may_round(mut expr: &Expr) -> bool {
+    while let ExprKind::Atom(atom) = expr.kind() {
+        let Some(input) = atom.negated_input().or_else(|| atom.promoted_input()) else {
+            return true;
+        };
+        expr = input;
+    }
+    false
 }

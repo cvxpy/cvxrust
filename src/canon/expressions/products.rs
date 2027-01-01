@@ -32,7 +32,7 @@ impl LinExpr {
 
     // Multiplication preserves an exact zero offset.
     pub(in crate::canon) fn product_rounds_offset(&self, other: &Self) -> bool {
-        self.rounded_offset || other.rounded_offset || (self.has_offset() && other.has_offset())
+        (self.rounded_offset || self.has_offset()) && (other.rounded_offset || other.has_offset())
     }
 
     /// Multiply elementwise by a constant after broadcasting.
