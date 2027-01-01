@@ -111,6 +111,29 @@ impl LinExpr {
         !self.may_cancel && self.is_constant()
     }
 
+    /// A fixed nonzero offset in a row with no variable terms prevents the
+    /// whole vector from vanishing, even when other rows have unknown signs.
+    pub(in crate::canon) fn has_fixed_nonzero_entry(&self) -> bool {
+        // A rounded cancellation can leave a residual in an otherwise empty row.
+        if self.size() <= 1
+            || self.may_cancel
+            || self.rounded_offset
+            || self.rounded_coeffs
+            || !self.is_finite()
+        {
+            return false;
+        }
+        let mut fixed: Vec<_> = self.constant.iter().map(|&v| v != 0.0).collect();
+        for block in self.coeffs.values() {
+            for (&row, &value) in block.row_indices().iter().zip(block.values()) {
+                if value != 0.0 {
+                    fixed[row] = false;
+                }
+            }
+        }
+        fixed.contains(&true)
+    }
+
     /// Sums can cancel within the offset or within a variable's block.
     pub(in crate::canon) fn sum_may_cancel(&self) -> bool {
         let mixed = |values: &[f64]| opposing_signs(values, values);

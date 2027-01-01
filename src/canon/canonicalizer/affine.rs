@@ -293,6 +293,11 @@ impl Canonicalize for atoms::Cumsum {
         assert!(axis <= 1, "cumsum axis must be 0 or 1");
 
         let mut cx = args.linear();
+        let rows = cx.shape.rows();
+        let cols = cx.shape.cols();
+        if [rows, cols][axis] == 1 {
+            return CanonExpr::Linear(cx);
+        }
         if cx.is_constant() {
             cx.may_cancel = cx.sum_may_cancel();
             cx.rounded_offset |= cx.has_offset();
@@ -312,8 +317,6 @@ impl Canonicalize for atoms::Cumsum {
             cx.coeffs.clear();
             return CanonExpr::Linear(cx);
         }
-        let rows = cx.shape.rows();
-        let cols = cx.shape.cols();
         let y = ctx.new_aux_var(cx.shape.clone(), AuxSign::Free);
 
         // Enforce y[i] - y[previous] = x[i], resetting at each axis boundary.

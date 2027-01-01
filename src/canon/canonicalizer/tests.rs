@@ -122,28 +122,28 @@ fn test_canonicalize_variable() {
 }
 
 #[test]
-fn test_canonicalize_cumsum_raw_axis_one_scalar_and_vector() {
-    for shape in [Shape::scalar(), Shape::vector(3)] {
+fn cumsum_along_a_singleton_axis_is_the_identity() {
+    for (shape, axis) in [
+        (Shape::scalar(), 0),
+        (Shape::scalar(), 1),
+        (Shape::vector(3), 1),
+        (Shape::matrix(1, 3), 0),
+        (Shape::matrix(3, 1), 1),
+    ] {
         let x = variable(shape.clone());
         let x_id = x.id();
-        let expr = Expr::atom(crate::atoms::Cumsum(x, Some(1)));
+        let expr = Expr::atom(crate::atoms::Cumsum(x, Some(axis)));
         let result = canonicalize(&expr, false, &mut CanonState::default());
-        assert_eq!(result.expr.as_linear().shape, shape);
-        assert_eq!(result.aux_vars.len(), 1);
-        assert_eq!(result.constraints.len(), shape.size());
-
-        // With one column, accumulation along axis 1 leaves every value unchanged.
-        let values = DMatrix::from_fn(shape.size(), 1, |i, _| i as f64 + 1.0);
-        let y_id = result.aux_vars[0].0;
-        for constraint in &result.constraints {
-            let ConeConstraint::Zero { a } = constraint else {
-                panic!("expected a cumulative sum equality");
-            };
-            let residual = csc_to_dense(&a.coeffs[&x_id]) * &values
-                + csc_to_dense(&a.coeffs[&y_id]) * &values
-                + &a.constant;
-            assert_abs_diff_eq!(residual[(0, 0)], 0.0, epsilon = 1e-10);
-        }
+        assert!(result.aux_vars.is_empty());
+        assert!(result.constraints.is_empty());
+        let lin = result.expr.as_linear();
+        assert_eq!(lin.shape, shape);
+        assert!(!lin.has_offset());
+        assert_abs_diff_eq!(
+            csc_to_dense(&lin.coeffs[&x_id]),
+            DMatrix::identity(shape.size(), shape.size()),
+            epsilon = 1e-12
+        );
     }
 }
 
