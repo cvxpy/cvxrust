@@ -137,6 +137,7 @@ impl Expr {
 /// A curvature rule receives the operand curvatures in expression order.
 /// Only rules that need more information retain references to the inputs.
 pub(super) enum CurvatureRule<'a> {
+    Atom(&'a dyn crate::atoms::Atom),
     Preserve,
     Negate,
     Add,
@@ -166,7 +167,8 @@ impl<'a> CurvatureRule<'a> {
             Mul(a, b) | MatMul(a, b) => Self::Multiply(a, b),
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
             | Cumsum(..) | Diag(_) => Self::Preserve,
-            NormInf(x) | Norm1(x) | Norm2(x) | Abs(x) | InducedNorm(x, _) => Self::SignedConvex(x),
+            Atom(atom) => Self::Atom(atom.as_ref()),
+            NormInf(x) | Norm1(x) | Abs(x) | InducedNorm(x, _) => Self::SignedConvex(x),
             Exp(_) | SumSquares(_) => Self::AffineInput(Curvature::Convex),
             Entropy(_) => Self::AffineInput(Curvature::Concave),
             Pos(_) | Maximum(_) => Self::Compose(Composition::Convex, Monotonicity::INCREASING),
@@ -202,8 +204,13 @@ impl<'a> CurvatureRule<'a> {
         }
     }
 
-    pub(super) fn apply(self, inputs: &[Curvature], sign: impl FnOnce(&Expr) -> Sign) -> Curvature {
+    pub(super) fn apply(
+        self,
+        inputs: &[Curvature],
+        mut sign: impl FnMut(&Expr) -> Sign,
+    ) -> Curvature {
         match self {
+            Self::Atom(atom) => atom.compose(inputs, &mut sign),
             Self::Preserve => inputs[0],
             Self::Negate => inputs[0].negate(),
             Self::Add => inputs
@@ -339,7 +346,7 @@ mod tests {
     #[test]
     fn test_norm_is_convex() {
         let x = variable(5);
-        let n = Expr::new(ExprKind::Norm2(x));
+        let n = crate::norm2(&x);
         assert_eq!(n.curvature(), Curvature::Convex);
         assert!(n.is_convex());
         assert!(!n.is_concave());
@@ -360,7 +367,7 @@ mod tests {
     #[test]
     fn test_neg_flips_curvature() {
         let x = variable(5);
-        let n = Expr::new(ExprKind::Norm2(x));
+        let n = crate::norm2(&x);
         let neg_n = Expr::new(ExprKind::Neg(n));
         assert_eq!(neg_n.curvature(), Curvature::Concave);
     }

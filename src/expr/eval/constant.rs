@@ -23,8 +23,8 @@ pub(crate) enum ConstantEvaluation {
 /// Scalar reductions that can consume a sparse operand without dense storage.
 pub(super) fn reduction_input(expr: &Expr) -> Option<&Expr> {
     match expr.kind() {
+        ExprKind::Atom(atom) => atom.sparse_input(),
         ExprKind::Norm1(x)
-        | ExprKind::Norm2(x)
         | ExprKind::NormInf(x)
         | ExprKind::InducedNorm(x, _)
         | ExprKind::Sum(x, None)
@@ -48,10 +48,16 @@ pub(crate) struct ConstantEvaluator {
     folds: FxHashMap<ExprId, usize>,
 }
 
+enum FoldMode {
+    Value,
+    Canonicalization,
+    Curvature,
+}
+
 impl ConstantEvaluator {
     /// Return None for variable-dependent or unsupported numerical expressions.
     pub(crate) fn evaluate_constant(&mut self, expr: &Expr) -> Option<ConstantEvaluation> {
-        fold_constant(self, expr, false)
+        fold_constant(self, expr, FoldMode::Value)
     }
 
     /// Keep overflowing reductions scalar. Indexing may discard them before we
@@ -60,19 +66,39 @@ impl ConstantEvaluator {
         &mut self,
         expr: &Expr,
     ) -> Option<ConstantEvaluation> {
-        fold_constant(self, expr, reduction_input(expr).is_some())
+        fold_constant(self, expr, FoldMode::Canonicalization)
+    }
+
+    /// Curvature uses the same overflow rules as canonicalization, but
+    /// only needs to know whether the expression folds.
+    pub(crate) fn folds_for_curvature(&mut self, expr: &Expr) -> bool {
+        fold_constant(self, expr, FoldMode::Curvature).is_some()
     }
 
     #[cfg(test)]
     pub(crate) fn fold_count(&self, id: ExprId) -> usize {
         self.folds.get(&id).copied().unwrap_or(0)
     }
+
+    #[cfg(test)]
+    pub(crate) fn cached_array_count(&self) -> usize {
+        self.shared
+            .values()
+            .flatten()
+            .filter(|value| {
+                matches!(
+                    value,
+                    ConstantEvaluation::Value(Array::Dense(_) | Array::Sparse(_))
+                )
+            })
+            .count()
+    }
 }
 
 fn fold_constant(
     evaluator: &mut ConstantEvaluator,
     expr: &Expr,
-    allow_nonfinite: bool,
+    mode: FoldMode,
 ) -> Option<ConstantEvaluation> {
     use ConstantEvaluation::{InvalidDomain, Value};
 
@@ -94,7 +120,7 @@ fn fold_constant(
 
     // Keep pending operations on the heap. Fold in operand order so domain
     // errors and nonfinite intermediate results retain their usual meaning.
-    let root = expr.id();
+    let allow_nonfinite = !matches!(mode, FoldMode::Value) && reduction_input(expr).is_some();
     let mut pending = vec![Visit(expr, allow_nonfinite)];
     let mut results = Vec::new();
     while let Some(step) = pending.pop() {
@@ -119,11 +145,12 @@ fn fold_constant(
                     return None;
                 }
                 if let Entry::Occupied(mut entry) = evaluator.shared.entry((expr.id(), allow)) {
-                    // Caller handles can keep a whole chain alive. Only retain
-                    // intermediate arrays used by multiple operand edges.
-                    if expr.id() != root
-                        && matches!(result, Value(Array::Dense(_) | Array::Sparse(_)))
-                        && !expr.is_shared_constant_operand()
+                    // A cloned constraint can share a root with no parent edges.
+                    // Analysis caches its curvature. Direct value queries can
+                    // still reuse the array through a cloned root.
+                    let uses = expr.constant_operand_count();
+                    if matches!(result, Value(Array::Dense(_) | Array::Sparse(_)))
+                        && (uses == 1 || (uses == 0 && matches!(mode, FoldMode::Curvature)))
                     {
                         entry.remove();
                     } else {
@@ -219,6 +246,7 @@ fn fold_node(expr: &Expr, mut values: Vec<Array>, invalid: bool) -> Option<Const
     }
 
     let in_domain = match expr.kind() {
+        ExprKind::Atom(atom) => atom.in_domain(&values)?,
         ExprKind::Log(_) => all_entries(&values[0], |x| x > 0.0),
         ExprKind::Entropy(_) => all_entries(&values[0], |x| x >= 0.0),
         ExprKind::QuadOverLin(_, _) => values[1].scalar_entry()? > 0.0,
@@ -464,6 +492,21 @@ mod tests {
         let mut evaluator = ConstantEvaluator::default();
         assert!(evaluator.evaluate_constant(chain.last().unwrap()).is_some());
         assert!(evaluator.shared.is_empty());
+    }
+
+    #[test]
+    fn retained_bounds_do_not_keep_single_use_fold_roots_in_the_cache() {
+        let x = crate::variable(128);
+        let bounds: Vec<_> = (1..=16)
+            .map(|i| promote(&constant(f64::from(i)), 128))
+            .collect();
+        let constraints: Vec<_> = bounds.iter().map(|b| x.le(b)).collect();
+        let mut evaluator = ConstantEvaluator::default();
+        for bound in &bounds {
+            assert!(evaluator.evaluate_for_canonicalization(bound).is_some());
+        }
+        assert!(evaluator.shared.is_empty());
+        drop(constraints);
     }
 
     #[test]

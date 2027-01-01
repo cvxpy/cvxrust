@@ -111,7 +111,7 @@ pub(super) fn array_sign(value: &crate::expr::Array) -> Sign {
 }
 
 /// How to combine operand signs when the output sign depends on them.
-pub(super) enum SignRule {
+pub(crate) enum SignRule {
     Preserve,
     Negate,
     Add,
@@ -139,7 +139,8 @@ impl SignRule {
             Mul(..) | MatMul(..) => Operands(Self::Multiply),
             Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
             | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
-            Norm1(_) | Norm2(_) | NormInf(_) | InducedNorm(..) | Abs(_) | Pos(_) | NegPart(_)
+            Atom(atom) => atom.sign(),
+            Norm1(_) | NormInf(_) | InducedNorm(..) | Abs(_) | Pos(_) | NegPart(_)
             | SumSquares(_) | QuadOverLin(..) | Exp(_) => Known(Sign::Nonnegative),
             Maximum(_) => Operands(Self::Maximum),
             Minimum(_) => Operands(Self::Minimum),
@@ -257,7 +258,7 @@ mod tests {
     #[test]
     fn test_norm_sign() {
         let x = variable(5);
-        let n = Expr::new(ExprKind::Norm2(x));
+        let n = crate::norm2(&x);
         assert_eq!(n.sign(), Sign::Nonnegative);
     }
 

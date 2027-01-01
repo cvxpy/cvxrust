@@ -26,6 +26,7 @@ impl ExprKind {
     pub(crate) fn for_each_child_rev<'a>(&'a self, mut visit: impl FnMut(&'a Expr)) {
         match self {
             ExprKind::Variable(_) | ExprKind::Constant(_) => {}
+            ExprKind::Atom(atom) => atom.args().iter().rev().for_each(visit),
 
             ExprKind::Add(a, b)
             | ExprKind::Mul(a, b)
@@ -43,7 +44,6 @@ impl ExprKind {
             | ExprKind::Transpose(a)
             | ExprKind::Trace(a)
             | ExprKind::Norm1(a)
-            | ExprKind::Norm2(a)
             | ExprKind::NormInf(a)
             | ExprKind::InducedNorm(a, _)
             | ExprKind::Abs(a)

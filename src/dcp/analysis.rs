@@ -37,7 +37,7 @@ struct Frame<'a, Rule> {
 }
 
 /// A query can finish at this node or need facts from its operands.
-pub(super) enum Request<T, Rule> {
+pub(crate) enum Request<T, Rule> {
     Known(T),
     Operands(Rule),
 }
@@ -83,7 +83,7 @@ impl Analysis {
         #[cfg(test)]
         self.curvature_visits.push(expr.id());
         // Indexing may discard overflowing entries before compilation.
-        if expr.is_constant() || self.constants.evaluate_for_canonicalization(expr).is_some() {
+        if expr.is_constant() || self.constants.folds_for_curvature(expr) {
             return Request::Known(Curvature::Constant);
         }
         CurvatureRule::of(expr)
@@ -142,6 +142,7 @@ impl Analysis {
                             results_start: results.len(),
                         });
                         match expr.kind() {
+                            ExprKind::Atom(atom) => pending.push(atom.args()),
                             ExprKind::VStack(args)
                             | ExprKind::HStack(args)
                             | ExprKind::Maximum(args)
@@ -181,7 +182,43 @@ mod tests {
     use crate::prelude::*;
 
     #[test]
-    fn deep_negations_on_a_small_stack() {
+    fn retained_soc_constraints_cache_curvature_without_array_values() {
+        let t = variable(());
+        let constraints: Vec<_> = (1..=16)
+            .map(|i| Constraint::soc(t.clone(), promote(&constant(i), 128)))
+            .collect();
+        let problem = Problem::minimize(t).subject_to(constraints.clone());
+        let mut analysis = Analysis::default();
+        for (original, constraint) in constraints.iter().zip(problem.constraints()) {
+            let bound = original.expressions()[1].id();
+            assert!(original.is_dcp_with(&mut analysis));
+            assert!(constraint.is_dcp_with(&mut analysis));
+            assert_eq!(analysis.curvature_count(bound), 1);
+            assert_eq!(analysis.fold_count(bound), 1);
+        }
+        assert_eq!(analysis.constants.cached_array_count(), 0);
+    }
+
+    #[test]
+    fn cloned_soc_constraints_retain_only_the_shared_array() {
+        let t = variable(());
+        let shared = promote(&constant(1.0), 128);
+        let constraints = [
+            Constraint::soc(t.clone(), -&shared),
+            Constraint::soc(t, &shared + constant(2.0)),
+        ];
+        let mut analysis = Analysis::default();
+        for constraint in &constraints {
+            assert!(constraint.clone().is_dcp_with(&mut analysis));
+            assert!(constraint.is_dcp_with(&mut analysis));
+            assert_eq!(analysis.fold_count(constraint.expressions()[1].id()), 1);
+            assert_eq!(analysis.constants.cached_array_count(), 1);
+        }
+        assert_eq!(analysis.fold_count(shared.id()), 1);
+    }
+
+    #[test]
+    fn deep_negations_and_nested_norms_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
@@ -191,6 +228,13 @@ mod tests {
                 // The outer atom needs the sign of the whole nonlinear chain.
                 assert_eq!(abs(&expr).curvature(), Curvature::Convex);
                 assert!(Problem::minimize(expr).is_dcp());
+
+                let x = variable(2);
+                let nested = (0..20_000).fold(exp(&x), |e, _| norm2(&e));
+                assert!(nested.shape().is_scalar());
+                assert_eq!(nested.variables(), [x.id()]);
+                assert!(format!("{nested:?}").len() < 256);
+                assert!(Problem::minimize(nested).is_dcp());
             })
             .unwrap()
             .join()
@@ -213,7 +257,7 @@ mod tests {
     fn signed_composition_reuses_signs_and_skips_affine_arguments() {
         let x = variable(());
         let y = exp(&x);
-        let expr = norm2(&y) + abs(&y) + abs(&x);
+        let expr = norm2(&y) + abs(&y) + abs(&x) + norm2(&x);
         let mut analysis = Analysis::default();
         assert_eq!(analysis.curvature(&expr), Curvature::Convex);
         assert_eq!(analysis.sign_visits, [y.id()]);
@@ -255,7 +299,7 @@ mod tests {
     #[test]
     fn pruning_a_wide_minimum_resumes_its_parent_at_the_next_operand() {
         let x = variable(());
-        let positive = exp(&x);
+        let positive = norm2(&exp(&x));
         let negative = -&positive;
         let skipped = log(&x);
         let inner = minimum(

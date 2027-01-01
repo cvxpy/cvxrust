@@ -136,7 +136,7 @@ fn test_canonicalize_cumsum_invalid_axis_variable() {
 #[test]
 fn test_canonicalize_norm2() {
     let x = variable(5);
-    let n = Expr::new(ExprKind::Norm2(x));
+    let n = crate::norm2(&x);
     let result = canonicalize(&n, false, &mut VariableDomains::default());
     // The auxiliary variable t satisfies t >= 0 and ||x||_2 <= t.
     assert_eq!(result.constraints.len(), 2);
