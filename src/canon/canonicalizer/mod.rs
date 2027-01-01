@@ -140,14 +140,14 @@ impl CanonExpr {
 /// Reuse it across expressions in the same problem, retaining the constraints
 /// and auxiliary variables returned by every call to [`canonicalize`].
 #[derive(Default)]
-pub struct VariableDomains {
+pub struct CanonState {
     nonneg: HashSet<ExprId>,
     nonpos: HashSet<ExprId>,
     /// Shared exp node ID to its strictly positive auxiliary variable.
     exp_epigraphs: HashMap<ExprId, (ExprId, Shape)>,
 }
 
-/// Canonicalize an expression using explicit variable domain state.
+/// Canonicalize one expression in a problem.
 ///
 /// This converts the expression tree into affine form plus cone constraints.
 /// For objectives, quadratic expressions are preserved for native QP support.
@@ -155,15 +155,11 @@ pub struct VariableDomains {
 /// on clones with the same variable ID combine, so opposite signs require zero.
 /// Only variables referenced by the expression contribute bounds.
 ///
-/// Reuse `domains` across expressions whose results form one problem. Each call
+/// Reuse `state` across expressions whose results form one problem. Each call
 /// returns only newly emitted bounds and auxiliary variables. For an
 /// independent result, use fresh state.
-pub fn canonicalize(
-    expr: &Expr,
-    for_objective: bool,
-    domains: &mut VariableDomains,
-) -> CanonResult {
-    let mut ctx = CanonContext::new(domains);
+pub fn canonicalize(expr: &Expr, for_objective: bool, state: &mut CanonState) -> CanonResult {
+    let mut ctx = CanonContext::new(state);
     let canon_expr = ctx.canonicalize_expr(expr, for_objective);
     CanonResult {
         expr: canon_expr,
@@ -234,16 +230,16 @@ pub(crate) struct CanonContext<'a> {
     constraints: Vec<ConeConstraint>,
     aux_vars: Vec<(ExprId, Shape)>,
     aux_signs: HashMap<ExprId, AuxSign>,
-    domains: &'a mut VariableDomains,
+    state: &'a mut CanonState,
 }
 
 impl<'a> CanonContext<'a> {
-    fn new(domains: &'a mut VariableDomains) -> Self {
+    fn new(state: &'a mut CanonState) -> Self {
         CanonContext {
             constraints: Vec::new(),
             aux_vars: Vec::new(),
             aux_signs: HashMap::new(),
-            domains,
+            state,
         }
     }
 
@@ -280,8 +276,8 @@ impl<'a> CanonContext<'a> {
         let mut result = sign(x.constant.as_slice());
         for (id, a) in &x.coeffs {
             let variable = Sign::from_predicates(
-                self.aux_signs.contains_key(id) || self.domains.nonneg.contains(id),
-                self.domains.nonpos.contains(id),
+                self.aux_signs.contains_key(id) || self.state.nonneg.contains(id),
+                self.state.nonpos.contains(id),
             );
             result = add_sign(result, mul_sign(sign(a.values()), variable));
             if result == Sign::Unknown {
@@ -331,11 +327,11 @@ impl<'a> CanonContext<'a> {
         nonpos: bool,
     ) -> CanonExpr {
         let lin = LinExpr::variable(id, shape);
-        if nonneg && self.domains.nonneg.insert(id) {
+        if nonneg && self.state.nonneg.insert(id) {
             self.constraints
                 .push(ConeConstraint::Nonnegative { a: lin.clone() });
         }
-        if nonpos && self.domains.nonpos.insert(id) {
+        if nonpos && self.state.nonpos.insert(id) {
             self.constraints
                 .push(ConeConstraint::Nonnegative { a: lin.neg() });
         }
@@ -390,7 +386,7 @@ impl<'a> CanonContext<'a> {
                     // A shared parent can reference an exp with just one owner.
                     let shared_id = (shared_parent || expr.is_shared()).then_some(expr.id());
                     if let Some((id, shape)) =
-                        shared_id.and_then(|id| self.domains.exp_epigraphs.get(&id))
+                        shared_id.and_then(|id| self.state.exp_epigraphs.get(&id))
                     {
                         // Each root has its own sign information.
                         self.aux_signs.insert(*id, AuxSign::Positive);

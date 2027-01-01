@@ -147,7 +147,7 @@ impl Canonicalize for atoms::Exp {
         let cx = args.linear();
         let (id, t) = ctx.new_aux_var_with_id(cx.shape.clone(), AuxSign::Positive);
         if let Some(expr_id) = args.shared_id {
-            ctx.domains
+            ctx.state
                 .exp_epigraphs
                 .insert(expr_id, (id, t.shape.clone()));
         }

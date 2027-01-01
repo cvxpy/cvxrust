@@ -12,7 +12,7 @@ use nalgebra_sparse::CscMatrix;
 
 use super::{Cone, Objective, Problem, finish_solution};
 use crate::canon::constraints::canonicalize_constraint;
-use crate::canon::{ConeConstraint, LinExpr, VariableDomains, canonicalize};
+use crate::canon::{CanonState, ConeConstraint, LinExpr, canonicalize};
 use crate::constraints::{ConstraintId, ConstraintKind};
 use crate::error::{CvxError, Result};
 use crate::expr::{ExprId, Shape};
@@ -43,10 +43,10 @@ struct DualRecovery {
 impl CompiledProblem {
     pub(super) fn new(problem: &Problem, mut variables: Vec<(ExprId, Shape)>) -> Result<Self> {
         let original_count = variables.len();
-        let mut domains = VariableDomains::default();
+        let mut state = CanonState::default();
         let canonical = match &problem.objective {
-            Objective::Minimize(e) => canonicalize(e, true, &mut domains),
-            Objective::Maximize(e) => canonicalize(&-e, true, &mut domains),
+            Objective::Minimize(e) => canonicalize(e, true, &mut state),
+            Objective::Maximize(e) => canonicalize(&-e, true, &mut state),
         };
         let quadratic = canonical.expr.into_quadratic();
         variables.extend(canonical.aux_vars);
@@ -54,7 +54,7 @@ impl CompiledProblem {
         let mut explicit = Vec::with_capacity(problem.constraints.len());
 
         for constraint in &problem.constraints {
-            let canonical = canonicalize_constraint(constraint, &mut domains);
+            let canonical = canonicalize_constraint(constraint, &mut state);
             // The first cone represents the explicit constraint. Subsequent
             // cones model its component expressions and domain restrictions.
             explicit.push(cones.len());
