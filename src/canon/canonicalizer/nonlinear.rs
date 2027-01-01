@@ -160,85 +160,43 @@ impl CanonContext<'_> {
         }
         CanonExpr::Linear(t)
     }
+
+    // The three atoms differ in the order of the cone coordinates.
+    fn exponential_cones(
+        &mut self,
+        mut args: CanonArgs<'_>,
+        sign: AuxSign,
+        coordinates: impl Fn(LinExpr, LinExpr, LinExpr) -> (LinExpr, LinExpr, LinExpr),
+    ) -> CanonExpr {
+        let input = args.linear();
+        let t = self.new_shared_aux_var(args.shared_id, input.shape.clone(), sign);
+        for i in 0..input.size() {
+            let (x, y, z) = coordinates(input.element(i), t.element(i), LinExpr::scalar(1.0));
+            self.constraints
+                .push(ConeConstraint::Exponential { x, y, z });
+        }
+        CanonExpr::Linear(t)
+    }
 }
 
 impl Canonicalize for atoms::Exp {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        // Place each (x, 1, t) in the exponential cone to enforce t >= exp(x).
-        let cx = args.linear();
-        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Positive);
-
-        // Add one exp cone constraint per element
-        let n = cx.size();
-        for i in 0..n {
-            let xi = cx.element(i);
-            let ti = t.element(i);
-            let one_scalar = LinExpr::scalar(1.0);
-
-            // (x_i, 1, t_i) in K_{exp} means t_i >= exp(x_i)
-            ctx.constraints.push(ConeConstraint::Exponential {
-                x: xi,
-                y: one_scalar,
-                z: ti,
-            });
-        }
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        // (x, 1, t) enforces t >= exp(x).
+        ctx.exponential_cones(args, AuxSign::Positive, |x, t, one| (x, one, t))
     }
 }
 
 impl Canonicalize for atoms::Log {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        // Place each (t, 1, x) in the exponential cone to enforce t <= log(x).
-        let cx = args.linear();
-        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
-
-        // Add one exp cone constraint per element
-        let n = cx.size();
-        for i in 0..n {
-            let xi = cx.element(i);
-            let ti = t.element(i);
-            let one_scalar = LinExpr::scalar(1.0);
-
-            // (t_i, 1, x_i) in K_{exp} means 1 * exp(t_i/1) <= x_i
-            // which simplifies to exp(t_i) <= x_i, so t_i <= log(x_i)
-            ctx.constraints.push(ConeConstraint::Exponential {
-                x: ti,
-                y: one_scalar,
-                z: xi,
-            });
-        }
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        // (t, 1, x) enforces t <= log(x).
+        ctx.exponential_cones(args, AuxSign::Free, |x, t, one| (t, one, x))
     }
 }
 
 impl Canonicalize for atoms::Entropy {
-    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        // entropy(x) = -x * log(x)
-        // Using exp cone: (t, x, 1) in K_{exp} means x * exp(t/x) <= 1
-        // which gives t <= -x * log(x) = entropy(x) (hypograph)
-        let cx = args.linear();
-        let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
-
-        // Add one exp cone constraint per element
-        let n = cx.size();
-        for i in 0..n {
-            let xi = cx.element(i);
-            let ti = t.element(i);
-            let one_scalar = LinExpr::scalar(1.0);
-
-            // (t_i, x_i, 1) in K_{exp} means x_i * exp(t_i/x_i) <= 1
-            // i.e., exp(t_i/x_i) <= 1/x_i, i.e., t_i/x_i <= -log(x_i)
-            // i.e., t_i <= -x_i * log(x_i) = entropy(x_i)
-            ctx.constraints.push(ConeConstraint::Exponential {
-                x: ti,
-                y: xi,
-                z: one_scalar,
-            });
-        }
-
-        CanonExpr::Linear(t)
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        // (t, x, 1) enforces t <= -x * log(x).
+        ctx.exponential_cones(args, AuxSign::Free, |x, t, one| (t, x, one))
     }
 }
 

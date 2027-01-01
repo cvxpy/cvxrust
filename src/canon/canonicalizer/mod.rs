@@ -143,14 +143,17 @@ impl CanonExpr {
 pub struct CanonState {
     nonneg: HashSet<ExprId>,
     nonpos: HashSet<ExprId>,
-    shared_aux: HashMap<ExprId, SharedAux>,
+    shared: HashMap<ExprId, SharedResult>,
 }
 
-/// Enough to reconstruct the same variable in another canonicalization call.
-struct SharedAux {
-    id: ExprId,
-    shape: Shape,
-    sign: AuxSign,
+/// Reuse the result without emitting its cones or contradiction again.
+enum SharedResult {
+    Variable {
+        id: ExprId,
+        shape: Shape,
+        sign: AuxSign,
+    },
+    InvalidDomain(Shape),
 }
 
 /// Canonicalize one expression in a problem.
@@ -264,9 +267,9 @@ impl<'a> CanonContext<'a> {
         let var_id = ExprId::new();
         self.aux_vars.push((var_id, shape.clone()));
         if let Some(expr_id) = shared_id {
-            self.state.shared_aux.insert(
+            self.state.shared.insert(
                 expr_id,
-                SharedAux {
+                SharedResult::Variable {
                     id: var_id,
                     shape: shape.clone(),
                     sign,
@@ -282,13 +285,16 @@ impl<'a> CanonContext<'a> {
         t
     }
 
-    fn reuse_aux_var(&mut self, expr_id: ExprId) -> Option<LinExpr> {
-        let aux = self.state.shared_aux.get(&expr_id)?;
-        // Each call tracks the signs of its own nonnegative auxiliaries.
-        if aux.sign != AuxSign::Free {
-            self.aux_signs.insert(aux.id, aux.sign);
-        }
-        Some(LinExpr::variable(aux.id, aux.shape.clone()))
+    fn reuse_shared(&mut self, expr_id: ExprId) -> Option<LinExpr> {
+        Some(match self.state.shared.get(&expr_id)? {
+            SharedResult::Variable { id, shape, sign } => {
+                if *sign != AuxSign::Free {
+                    self.aux_signs.insert(*id, *sign);
+                }
+                LinExpr::variable(*id, shape.clone())
+            }
+            SharedResult::InvalidDomain(shape) => LinExpr::zeros(shape.clone()),
+        })
     }
 
     /// Infer a common sign from the offset and each sparse coefficient block.
@@ -345,7 +351,12 @@ impl<'a> CanonContext<'a> {
         self.new_shared_aux_var(shared_id, Shape::scalar(), sign)
     }
 
-    fn invalid_domain(&mut self, shape: Shape) -> CanonExpr {
+    fn invalid_domain(&mut self, shared_id: Option<ExprId>, shape: Shape) -> CanonExpr {
+        if let Some(id) = shared_id {
+            self.state
+                .shared
+                .insert(id, SharedResult::InvalidDomain(shape.clone()));
+        }
         self.constraints.push(ConeConstraint::Zero {
             a: LinExpr::scalar(1.0),
         });
@@ -418,7 +429,7 @@ impl<'a> CanonContext<'a> {
                 ExprKind::Atom(atom) => {
                     // A shared parent can be the sole owner of its child.
                     let shared_id = (shared_parent || expr.is_shared()).then_some(expr.id());
-                    if let Some(t) = shared_id.and_then(|id| self.reuse_aux_var(id)) {
+                    if let Some(t) = shared_id.and_then(|id| self.reuse_shared(id)) {
                         results.push(CanonExpr::Linear(t));
                         continue;
                     }
@@ -432,7 +443,9 @@ impl<'a> CanonContext<'a> {
                                     .is_some_and(Expr::is_constant),
                                 ..LinExpr::from_array(value, expr.shape())
                             }),
-                            ConstantEvaluation::InvalidDomain => self.invalid_domain(expr.shape()),
+                            ConstantEvaluation::InvalidDomain => {
+                                self.invalid_domain(shared_id, expr.shape())
+                            }
                         });
                         continue;
                     }

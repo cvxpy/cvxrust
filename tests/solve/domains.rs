@@ -3,11 +3,235 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Variable sign domains and explicit constraint duals.
+//! Atom domains, variable signs and explicit constraint duals.
 
 use super::{TOL, assert_infeasible};
+use cvxrust::Cone;
 use cvxrust::prelude::*;
 use nalgebra::DMatrix;
+use nalgebra_sparse::CscMatrix;
+
+#[test]
+fn numerical_values_and_constant_domains_are_distinct() -> Result<()> {
+    let tiny = f64::MIN_POSITIVE;
+    for (expr, expected) in [
+        (entropy(&constant(-1.0)), f64::NEG_INFINITY),
+        (entropy(&constant(-tiny)), f64::NEG_INFINITY),
+        (log(&constant(0.0)), f64::NEG_INFINITY),
+        (power(&constant(-2.0), 3.0), -8.0),
+        (power(&constant(0.0), -1.0), f64::INFINITY),
+        (
+            quad_over_lin(&constant(tiny), &constant(0.0)),
+            f64::INFINITY,
+        ),
+    ] {
+        let problem = Problem::minimize(expr.clone());
+        assert!(problem.is_dcp());
+        let solution = problem.solve()?;
+        assert_eq!(solution.status, SolveStatus::Infeasible);
+        let value = expr.value(&solution)?.as_scalar()?;
+        approx::assert_relative_eq!(value, expected, epsilon = 1e-12);
+    }
+    Ok(())
+}
+
+#[test]
+fn positive_inputs_near_zero_remain_in_domain() -> Result<()> {
+    let tiny = f64::MIN_POSITIVE;
+    let x = constant(tiny);
+    for (expr, expected) in [
+        (entropy(&x), -tiny * tiny.ln()),
+        (log(&x), tiny.ln()),
+        (power(&x, -1.0), tiny.recip()),
+        (quad_over_lin(&x, &x), tiny),
+    ] {
+        let compiled = Problem::minimize(expr).compile()?;
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        for value in [compiled.objective_offset(), solution.value.unwrap()] {
+            approx::assert_relative_eq!(value, expected, epsilon = 0.0, max_relative = 1e-12);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn sparse_domain_checks_include_implicit_zeros() -> Result<()> {
+    let x = constant(CscMatrix::identity(2));
+    let solution = Problem::maximize(sum(&entropy(&x))).solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert!(solution.value.unwrap().abs() < TOL);
+    for (expr, at_zero, at_one) in [
+        (log(&x), f64::NEG_INFINITY, 0.0),
+        (power(&x, -1.0), f64::INFINITY, 1.0),
+    ] {
+        let values = expr.value(&solution)?;
+        assert_eq!(values[(0, 1)], at_zero);
+        assert!((values[(1, 1)] - at_one).abs() < TOL);
+        assert_infeasible(Problem::minimize(index(&flatten(&expr), 0)));
+    }
+    Ok(())
+}
+
+#[test]
+fn unselected_entries_must_belong_to_the_atom_domain() {
+    let x = variable(());
+    let input = vstack(vec![x.clone(), constant(-1.0)]);
+    for expr in [
+        -log(&input),
+        -entropy(&input),
+        -sqrt(&input),
+        power(&input, -1.0),
+        power(&input, 3.0),
+    ] {
+        assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([x.eq(1.0)]));
+    }
+}
+
+#[test]
+fn strict_domains_survive_zero_weights_and_powers() -> Result<()> {
+    let x = VariableBuilder::new(()).nonpos().build();
+    for (expr, cone) in [
+        (log(&x), Cone::Exponential),
+        (power(&x, -1.0), Cone::Power(0.5)),
+    ] {
+        for unused in [0.0 * &expr, power(&expr, 0.0)] {
+            let problem = Problem::minimize(unused);
+            assert!(problem.compile()?.cones().contains(&cone));
+            assert_infeasible(problem.subject_to([x.eq(-1.0)]));
+        }
+    }
+
+    let v = variable(2);
+    let capped = |cap| minimum([v.clone(), constant(cap)]);
+    assert_infeasible(Problem::maximize(index(&log(&capped(-1.0)), 0)).subject_to([v.eq(2.0)]));
+    let problem = Problem::maximize(index(&log(&capped(1.0)), 0)).subject_to([v.eq(2.0)]);
+    solve_sign_attribute(&problem, 0.0);
+    Ok(())
+}
+
+#[test]
+fn square_root_enforces_nonnegative_inputs() -> Result<()> {
+    let x = variable(());
+    let negative = -exp(&x);
+    for expr in [
+        -sqrt(&negative),
+        0.0 * sqrt(&negative),
+        power(&sqrt(&negative), 0.0),
+        -index(&sqrt(&vstack(vec![x.clone(), negative])), 0),
+    ] {
+        assert_infeasible(Problem::minimize(expr).subject_to([x.eq(0.0)]));
+    }
+    let solution = Problem::maximize(sqrt(&(-abs(&x)))).solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert!(x.value(&solution)?.as_scalar()?.abs() < TOL);
+
+    let y = variable(());
+    let solution = Problem::maximize(sqrt(&(&y - exp(&x))))
+        .subject_to([x.eq(0.0), y.eq(2.0)])
+        .solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    approx::assert_abs_diff_eq!(solution.value.unwrap(), 1.0, epsilon = TOL);
+    Ok(())
+}
+
+#[test]
+fn affine_transformations_preserve_a_nonzero_norm() {
+    let x = variable(2);
+    let e = exp(&x);
+    for weighted in [
+        &e - constant(0.0),
+        &e + (constant(1.0) - constant(1.0)),
+        vstack(vec![e.clone(), entropy(&constant(0.0))]),
+        (constant(1.0) + constant(1.0)) * &e,
+        constant(vec![1.0, 1.0]) * &e,
+        constant(vec![1.0, 0.0]) * &e,
+        2.0 * (3.0 * &e),
+        matmul(&constant(vec![1.0, 1.0]), &e),
+        matmul(&diag(&constant(vec![1.0, 1.0])), &e),
+    ] {
+        let n = norm2(&weighted);
+        let ratio = quad_over_lin(&n, &constant(0.0));
+        assert_infeasible(Problem::minimize(ratio.clone()));
+        assert_infeasible(Problem::minimize(constant(0.0)).subject_to([ratio.le(1.0)]));
+    }
+}
+
+#[test]
+fn nonnegative_weights_preserve_a_positive_numerator() {
+    let x = variable(());
+    let y = VariableBuilder::new(2).nonneg().build();
+    for term in [sum(&y), dot(&ones(2), &y), 2.0 * (3.0 * sum(&y))] {
+        let q = quad_over_lin(&(exp(&x) + term), &constant(0.0));
+        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([q.le(1.0)]));
+    }
+}
+
+#[test]
+fn coefficient_underflow_allows_a_zero_positive_part() {
+    let x = variable(());
+    let y = variable(());
+    let tiny = f64::from_bits(1);
+    let problem = |input: &Expr| Problem::maximize(sqrt(&(-norm2(&pos(input)))));
+    // Both terms equal tiny at the fixed point, but 0.5 * tiny rounds to zero.
+    let difference = tiny * exp(&x) - 0.5 * (tiny * &y);
+    for input in [&difference * (constant(1.0) + constant(1.0)), difference] {
+        solve_sign_attribute(&problem(&input).subject_to([x.eq(0.0), y.eq(2.0)]), 0.0);
+    }
+
+    // One coefficient of the same variable survives the multiplication.
+    let v = VariableBuilder::new(2).nonneg().build();
+    let weights = constant(vec![1.0, -0.5]);
+    for difference in [
+        tiny * exp(&x) + tiny * index(&v, 0) - 0.5 * (tiny * index(&v, 1)),
+        tiny * exp(&x) + dot(&weights, &(tiny * &v)),
+        tiny * exp(&x) + sum(&(&weights * (tiny * &v))),
+    ] {
+        let constraints = [x.eq(0.0), index(&v, 0).eq(1.0), index(&v, 1).eq(4.0)];
+        solve_sign_attribute(&problem(&difference).subject_to(constraints), 0.0);
+    }
+}
+
+#[test]
+fn rounded_offsets_allow_a_zero_ratio_denominator() -> Result<()> {
+    let x = variable(());
+    // Both functions vanish at one. Folding 49 * 49^(-1) rounds it down.
+    let one = 49.0 * power(&constant(49.0), -1.0);
+    for offset in [log(&one), -entropy(&one)] {
+        let residual = offset + &x - &x;
+        let denominator = minimum([x.clone(), constant(0.0)]) + residual;
+        let solution = Problem::minimize(quad_over_lin(&constant(0.0), &denominator))
+            .subject_to([x.eq(2.0)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert!(denominator.value(&solution)?.as_scalar()?.abs() < TOL);
+    }
+    Ok(())
+}
+
+#[test]
+fn indexing_can_discard_overflow_but_preserves_invalid_powers() -> Result<()> {
+    let selected = |last| index(&power(&constant(vec![2.0, f64::MAX, last]), 3.0), 0);
+    let solution = Problem::minimize(selected(0.0)).solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    assert!((solution.value.unwrap() - 8.0).abs() < TOL);
+    assert_infeasible(Problem::minimize(selected(-1.0)));
+    Ok(())
+}
+
+#[test]
+fn domain_checks_preserve_nonfinite_data_errors() {
+    let x = variable(());
+    for invalid in [constant(f64::INFINITY), f64::MAX * (2.0 * &x)] {
+        let input = vstack(vec![x.clone(), constant(0.0), invalid]);
+        for expr in [-log(&input), power(&input, -1.0)] {
+            assert!(matches!(
+                Problem::minimize(index(&expr, 0)).compile(),
+                Err(CvxError::InvalidProblem(_))
+            ));
+        }
+    }
+}
 
 fn solve_sign_attribute(problem: &Problem, expected: f64) -> Solution {
     assert!(problem.is_dcp());

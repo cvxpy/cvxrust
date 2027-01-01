@@ -142,6 +142,10 @@ impl Expr {
     /// [`crate::Solution`], check its status before treating the returned
     /// iterate as optimal. Numerical results can include NaN and infinity.
     ///
+    /// [`crate::Solution::value`] uses the same numerical evaluation at the
+    /// returned iterate, even outside an atom's domain. Compilation checks
+    /// constant inputs and enforces variable domains with bounds and cones.
+    ///
     /// # Errors
     ///
     /// Returns an error if a required variable is missing or has a value with

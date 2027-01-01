@@ -253,9 +253,9 @@ impl Problem {
     /// vectors, or matrices. All occurrences of a variable must agree on
     /// their row and column counts. Sign declarations become elementwise bounds.
     ///
-    /// For `exp`, `log`, `entropy`, `norm2`, `norm_fro`, and `norm_inf`, a
-    /// nonconstant expression and its clones share one auxiliary variable and
-    /// its bounds across the objective and constraints within one compilation.
+    /// When `exp`, `log`, `entropy`, `norm2`, `norm_fro`, or `norm_inf` needs an
+    /// auxiliary variable, the expression and its clones share that variable
+    /// and its bounds across the objective and constraints within one compilation.
     /// Separate calls create distinct expressions. Folded constants need no
     /// auxiliary variable.
     ///

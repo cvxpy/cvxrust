@@ -147,6 +147,7 @@ pub fn log(x: &Expr) -> Expr {
 /// Elementwise entropy `-x * log(x)`.
 ///
 /// Concave for affine `x`, with domain `x >= 0`. By continuity, `entropy(0) = 0`.
+/// [`Expr::value`] returns negative infinity for negative entries.
 pub fn entropy(x: &Expr) -> Expr {
     Expr::atom(Entropy(x.clone()))
 }
@@ -168,7 +169,15 @@ fn eval_log(x: Array) -> Array {
 }
 
 fn eval_entropy(x: Array) -> Array {
-    eval_elementwise(x, |x| if x <= 0.0 { 0.0 } else { -x * x.ln() })
+    eval_elementwise(x, |x| {
+        if x < 0.0 {
+            f64::NEG_INFINITY
+        } else if x == 0.0 {
+            0.0
+        } else {
+            -x * x.ln()
+        }
+    })
 }
 
 #[cfg(test)]
@@ -176,7 +185,7 @@ mod tests {
     use super::*;
     use crate::Result;
     use crate::expr::constant;
-    use crate::expr::eval::tests::make_var_scalar;
+    use crate::expr::eval::tests::{make_var_scalar, make_var_vec};
     use crate::expr::eval::{ConstantEvaluation, evaluate_constant};
 
     #[test]
@@ -188,6 +197,22 @@ mod tests {
         let l = log(&x);
         let lv = l.value(&ctx)?.as_scalar()?;
         assert!(lv.abs() < 1e-10);
+        Ok(())
+    }
+
+    #[test]
+    fn entropy_evaluates_each_entry_at_the_supplied_point() -> Result<()> {
+        let (x, ctx) = make_var_vec(vec![-1.0, -0.0, 0.0, 0.5]);
+        let h = entropy(&x);
+        let values = h.value(&ctx)?;
+        assert_eq!(values[(0, 0)], f64::NEG_INFINITY);
+        assert_eq!(values[(1, 0)], 0.0);
+        assert_eq!(values[(2, 0)], 0.0);
+        approx::assert_abs_diff_eq!(values[(3, 0)], 0.5 * 2.0_f64.ln(), epsilon = 1e-12);
+        assert_eq!(crate::sum(&h).value(&ctx)?.as_scalar()?, f64::NEG_INFINITY);
+
+        let (x, ctx) = make_var_scalar(f64::NAN);
+        assert!(entropy(&x).value(&ctx)?.as_scalar()?.is_nan());
         Ok(())
     }
 

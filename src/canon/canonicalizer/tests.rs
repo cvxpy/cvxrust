@@ -8,8 +8,8 @@ use nalgebra::DMatrix;
 
 use super::*;
 use crate::atoms::{
-    exp, matmul, power, promote, quad_form, reshape, select, slice, slice_cols, sum, sum_axis,
-    sum_squares,
+    exp, index, log, matmul, power, promote, quad_form, reshape, select, slice, slice_cols, sqrt,
+    sum, sum_axis, sum_squares, vstack,
 };
 use crate::expr::{AxisIndex, VariableBuilder, constant, variable};
 use crate::solver::stuff_problem;
@@ -85,6 +85,87 @@ fn test_sign_attribute_shared_domains_preserve_later_bounds() {
         negative.id(),
         1.0
     ));
+}
+
+#[test]
+fn discarded_square_root_keeps_its_exponential_input() {
+    let x = variable(());
+    let root = sqrt(&(-exp(&x)));
+    for expr in [0.0 * &root, power(&root, 0.0)] {
+        let result = canonicalize(&expr, true, &mut CanonState::default());
+        let [
+            ConeConstraint::Nonnegative { .. },
+            ConeConstraint::Exponential { z: exp_bound, .. },
+            ConeConstraint::Nonnegative { .. },
+            ConeConstraint::Power {
+                x: input,
+                y,
+                z,
+                alpha,
+            },
+        ] = result.constraints.as_slice()
+        else {
+            panic!("expected the exponential and square root cones");
+        };
+        // The root still requires -exp(x) >= 0 even if its value is unused.
+        assert!(!exp_bound.is_constant() && !z.is_constant());
+        assert_eq!(input.coeffs, exp_bound.neg().coeffs);
+        assert_abs_diff_eq!(input.constant[0], 0.0);
+        assert_abs_diff_eq!(y.constant[0], 1.0);
+        assert_abs_diff_eq!(*alpha, 0.5);
+    }
+}
+
+#[test]
+fn discarded_entries_retain_their_domain_cones() {
+    let x = variable(());
+    let exact = vstack(vec![x.clone(), constant(0.0)]);
+    let shifted = x + constant(1.0) + constant(0.1);
+    let column = vstack(vec![shifted.clone(), constant(0.0)]);
+    let row = crate::hstack(vec![shifted, constant(0.0)]);
+    let masked = constant(vec![1.0, 0.0]) * variable(2);
+    let discard = |e: &Expr| {
+        [
+            index(&crate::flatten(e), 0),
+            0.0 * sum(e),
+            sum(&power(e, 0.0)),
+        ]
+    };
+
+    // At the zero entry, solver tolerances can obscure infeasibility.
+    for input in [exact, column, row, masked] {
+        for expr in discard(&log(&input)) {
+            let result = canonicalize(&expr, true, &mut CanonState::default());
+            let [
+                ConeConstraint::Exponential { z: first, .. },
+                ConeConstraint::Exponential { x, y, z },
+            ] = result.constraints.as_slice()
+            else {
+                panic!("expected one exponential cone per entry");
+            };
+            assert!(!first.is_constant());
+            assert!(!x.is_constant() && y.is_constant() && z.is_constant());
+            assert_abs_diff_eq!(y.constant[0], 1.0);
+            assert_abs_diff_eq!(z.constant[0], 0.0);
+        }
+
+        for expr in discard(&power(&input, -1.0)) {
+            let result = canonicalize(&expr, true, &mut CanonState::default());
+            let [
+                ..,
+                ConeConstraint::Power { x: first, .. },
+                ConeConstraint::Power { x, y, z, alpha },
+            ] = result.constraints.as_slice()
+            else {
+                panic!("expected one power cone per entry");
+            };
+            assert!(!first.is_constant());
+            assert!(x.is_constant() && !y.is_constant() && z.is_constant());
+            assert_abs_diff_eq!(x.constant[0], 0.0);
+            assert_abs_diff_eq!(z.constant[0], 1.0);
+            assert_abs_diff_eq!(*alpha, 0.5);
+        }
+    }
 }
 
 #[test]

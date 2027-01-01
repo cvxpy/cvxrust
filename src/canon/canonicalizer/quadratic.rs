@@ -134,7 +134,7 @@ impl Canonicalize for atoms::QuadOverLin {
 
         // For y <= 0 the only point in the domain is x = 0, y = 0.
         if ctx.excludes_zero(&cx) || ctx.excludes_zero(&cy) {
-            return ctx.invalid_domain(Shape::scalar());
+            return ctx.invalid_domain(args.shared_id, Shape::scalar());
         }
         if !cx.is_reliable_constant() {
             ctx.constraints.push(ConeConstraint::Zero { a: cx });

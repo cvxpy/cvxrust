@@ -232,6 +232,37 @@ fn infeasible_outcomes_have_infinity_with_the_objective_sense() -> Result<()> {
 }
 
 #[test]
+fn atom_constraints_rule_out_unbounded_directions() {
+    let x = VariableBuilder::new(2).nonneg().build();
+    let remaining = constant(vec![0.0, 2.0]) - &x;
+    super::assert_infeasible(Problem::maximize(sum(&x)).subject_to([log(&remaining).ge(0.0)]));
+
+    let y = VariableBuilder::new(()).nonpos().build();
+    let shifted = &y - constant(1.0);
+    for constraint in [
+        log(&y).ge(0.0),
+        entropy(&shifted).ge(0.0),
+        sqrt(&shifted).ge(0.0),
+        power(&y, -1.0).le(1.0),
+        power(&shifted, 3.0).le(1.0),
+    ] {
+        super::assert_infeasible(Problem::minimize(y.clone()).subject_to([constraint]));
+    }
+}
+
+#[test]
+fn nonpositive_log_input_preserves_solver_limits() -> Result<()> {
+    let x = VariableBuilder::new(()).nonpos().build();
+    let compiled = Problem::minimize(&x - log(&x)).compile()?;
+    for (settings, expected) in limit_settings() {
+        let solution = compiled.solve_with(settings)?;
+        assert_eq!(solution.status, expected);
+        assert!(solution.primal(x.id()).is_some());
+    }
+    Ok(())
+}
+
+#[test]
 fn unbounded_outcomes_have_infinity_with_the_objective_sense() -> Result<()> {
     for maximize in [false, true] {
         let x = variable(());
