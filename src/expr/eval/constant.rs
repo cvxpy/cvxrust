@@ -5,11 +5,16 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Finite constant values with nonlinear domain checks.
 
-use super::{Array, Expr};
+use std::collections::hash_map::Entry;
+
+use rustc_hash::FxHashMap;
+
+use super::{Array, Expr, ExprId};
 use crate::expr::ExprKind;
 use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
 
+#[derive(Clone)]
 pub(crate) enum ConstantEvaluation {
     Value(Array),
     InvalidDomain,
@@ -35,18 +40,40 @@ pub(crate) fn sparse_reduction_input(expr: &Expr) -> Option<&Array> {
         .filter(|v| matches!(v, Array::Sparse(_)))
 }
 
-/// Keep overflowing reductions scalar. Indexing may discard them before we
-/// check the final conic data for nonfinite entries.
-pub(crate) fn evaluate_for_canonicalization(expr: &Expr) -> Option<ConstantEvaluation> {
-    fold_constant(expr, reduction_input(expr).is_some())
+/// Constant results shared within one query, keyed by node and overflow policy.
+#[derive(Default)]
+pub(crate) struct ConstantEvaluator {
+    shared: FxHashMap<(ExprId, bool), Option<ConstantEvaluation>>,
+    #[cfg(test)]
+    folds: FxHashMap<ExprId, usize>,
 }
 
-/// Return None for variable-dependent or unsupported numerical expressions.
-pub(crate) fn evaluate_constant(expr: &Expr) -> Option<ConstantEvaluation> {
-    fold_constant(expr, false)
+impl ConstantEvaluator {
+    /// Return None for variable-dependent or unsupported numerical expressions.
+    pub(crate) fn evaluate_constant(&mut self, expr: &Expr) -> Option<ConstantEvaluation> {
+        fold_constant(self, expr, false)
+    }
+
+    /// Keep overflowing reductions scalar. Indexing may discard them before we
+    /// check the final conic data for nonfinite entries.
+    pub(crate) fn evaluate_for_canonicalization(
+        &mut self,
+        expr: &Expr,
+    ) -> Option<ConstantEvaluation> {
+        fold_constant(self, expr, reduction_input(expr).is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fold_count(&self, id: ExprId) -> usize {
+        self.folds.get(&id).copied().unwrap_or(0)
+    }
 }
 
-fn fold_constant(expr: &Expr, allow_nonfinite: bool) -> Option<ConstantEvaluation> {
+fn fold_constant(
+    evaluator: &mut ConstantEvaluator,
+    expr: &Expr,
+    allow_nonfinite: bool,
+) -> Option<ConstantEvaluation> {
     use ConstantEvaluation::{InvalidDomain, Value};
 
     enum Step<'a> {
@@ -67,6 +94,7 @@ fn fold_constant(expr: &Expr, allow_nonfinite: bool) -> Option<ConstantEvaluatio
 
     // Keep pending operations on the heap. Fold in operand order so domain
     // errors and nonfinite intermediate results retain their usual meaning.
+    let root = expr.id();
     let mut pending = vec![Visit(expr, allow_nonfinite)];
     let mut results = Vec::new();
     while let Some(step) = pending.pop() {
@@ -81,15 +109,45 @@ fn fold_constant(expr: &Expr, allow_nonfinite: bool) -> Option<ConstantEvaluatio
                         InvalidDomain => invalid = true,
                     }
                 }
+                #[cfg(test)]
+                {
+                    *evaluator.folds.entry(expr.id()).or_default() += 1;
+                }
                 let result = fold_node(expr, operands, invalid)?;
                 if !allow && matches!(&result, Value(value) if !all_entries(value, f64::is_finite))
                 {
                     return None;
                 }
+                if let Entry::Occupied(mut entry) = evaluator.shared.entry((expr.id(), allow)) {
+                    // Caller handles can keep a whole chain alive. Only retain
+                    // intermediate arrays used by multiple operand edges.
+                    if expr.id() != root
+                        && matches!(result, Value(Array::Dense(_) | Array::Sparse(_)))
+                        && !expr.is_shared_constant_operand()
+                    {
+                        entry.remove();
+                    } else {
+                        entry.insert(Some(result.clone()));
+                    }
+                }
                 results.push(result);
                 continue;
             }
         };
+        // Keep only shared intermediates. Literals already own their values.
+        if expr.is_shared() && !expr.is_constant() {
+            match evaluator.shared.entry((expr.id(), allow_nonfinite)) {
+                Entry::Occupied(entry) => {
+                    results.push(entry.get().clone()?);
+                    continue;
+                }
+                Entry::Vacant(entry) => {
+                    // In a DAG a node finishes before its next visit. An early
+                    // return leaves each unfinished ancestor unavailable.
+                    entry.insert(None);
+                }
+            }
+        }
         if matches!(expr.kind(), ExprKind::Power(_, p) if PowerKind::classify(*p).is_none()) {
             return None;
         }
@@ -194,11 +252,13 @@ fn all_entries(array: &Array, predicate: impl Fn(f64) -> bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConstantEvaluation, evaluate_constant};
+    use super::{ConstantEvaluation, ConstantEvaluator};
     use crate::atoms::{
-        entropy, exp, hstack, index, log, matmul, power, quad_form, quad_over_lin, reshape, select,
-        slice, sum_squares,
+        entropy, exp, hstack, index, log, matmul, power, promote, quad_form, quad_over_lin,
+        reshape, select, slice, sum_squares, vstack,
     };
+    use crate::dcp::{Curvature, Sign};
+    use crate::expr::eval::evaluate_constant;
     use crate::expr::{Array, AxisIndex, Expr, VariableBuilder, constant};
 
     fn assert_scalar(expr: Expr, expected: f64) {
@@ -316,6 +376,119 @@ mod tests {
     }
 
     #[test]
+    fn shared_doublings_fold_once_per_addition() {
+        for depth in [4, 16, 40] {
+            let expr = (0..depth).fold(constant(1.0), |x, _| &x + &x);
+            let mut evaluator = ConstantEvaluator::default();
+            let Some(ConstantEvaluation::Value(value)) = evaluator.evaluate_constant(&expr) else {
+                panic!("expected a finite sum");
+            };
+            assert!((value.as_scalar().unwrap() - 2f64.powi(depth)).abs() < 1e-12);
+            // Each addition has two operands, but only the literal may be read twice.
+            assert_eq!(evaluator.fold_count(expr.id()), 1);
+            assert!(evaluator.folds.values().sum::<usize>() <= depth as usize + 2);
+            assert_eq!(expr.sign(), Sign::Nonnegative);
+            assert_eq!(expr.curvature(), Curvature::Constant);
+        }
+    }
+
+    #[test]
+    fn shared_folds_respect_the_overflow_policy_in_either_order() {
+        use ConstantEvaluation::{InvalidDomain, Value};
+
+        let overflow = sum_squares(&constant(f64::MAX));
+        let invalid = sum_squares(&log(&constant(-1.0)));
+        let discard = |x: &Expr| index(&vstack(vec![x.clone(), constant(2.0)]), 1);
+        let selected = discard(&overflow);
+        let invalid_selection = discard(&invalid);
+        for strict_first in [true, false] {
+            let mut evaluator = ConstantEvaluator::default();
+            for strict in [strict_first, !strict_first, strict_first] {
+                if strict {
+                    assert!(evaluator.evaluate_constant(&overflow).is_none());
+                    assert!(matches!(
+                        evaluator.evaluate_constant(&invalid),
+                        Some(InvalidDomain)
+                    ));
+                } else {
+                    assert!(matches!(
+                        evaluator.evaluate_constant(&selected),
+                        Some(Value(x)) if (x.as_scalar().unwrap() - 2.0).abs() < 1e-12
+                    ));
+                    assert!(matches!(
+                        evaluator.evaluate_for_canonicalization(&overflow),
+                        Some(Value(Array::Scalar(x))) if x.is_infinite()
+                    ));
+                    assert!(matches!(
+                        evaluator.evaluate_constant(&invalid_selection),
+                        Some(InvalidDomain)
+                    ));
+                }
+            }
+            assert_eq!(evaluator.fold_count(overflow.id()), 2);
+            assert_eq!(evaluator.fold_count(invalid.id()), 2);
+        }
+    }
+
+    #[test]
+    fn unavailable_operand_prunes_and_caches_its_shared_parent() {
+        let overflow = exp(&constant(1000.0));
+        let overflow_id = overflow.id();
+        let skipped = log(&constant(-1.0));
+        let parent = overflow + &skipped;
+        let repeated = &parent + &parent;
+        let mut evaluator = ConstantEvaluator::default();
+        assert!(evaluator.evaluate_constant(&repeated).is_none());
+        assert!(evaluator.evaluate_constant(&parent).is_none());
+        assert_eq!(evaluator.fold_count(overflow_id), 1);
+        assert_eq!(evaluator.fold_count(skipped.id()), 0);
+    }
+
+    #[test]
+    fn unshared_intermediates_do_not_retain_arrays() {
+        let expr = (0..64).fold(constant(vec![1.0; 128]), |x, _| -x);
+        let mut evaluator = ConstantEvaluator::default();
+        assert!(evaluator.evaluate_constant(&expr).is_some());
+        assert!(evaluator.shared.is_empty());
+    }
+
+    #[test]
+    fn retained_handles_do_not_keep_single_use_arrays_in_the_cache() {
+        let mut chain = vec![promote(&constant(1.0), 128)];
+        for _ in 0..64 {
+            let last = chain.last().unwrap();
+            // Dropped parents no longer use this operand.
+            drop(last + last);
+            chain.push(-last);
+        }
+        let mut evaluator = ConstantEvaluator::default();
+        assert!(evaluator.evaluate_constant(chain.last().unwrap()).is_some());
+        assert!(evaluator.shared.is_empty());
+    }
+
+    #[test]
+    fn shared_arrays_fold_once_across_doublings_and_separate_roots() {
+        let first = promote(&constant(1.0), 8);
+        let shared = (0..32).fold(first.clone(), |x, _| &x + &x);
+        let a = &shared + constant(1.0);
+        let b = &shared + constant(2.0);
+        let repeated_a = a.clone();
+        let mut evaluator = ConstantEvaluator::default();
+        for (root, offset) in [(&a, 1.0), (&b, 2.0), (&repeated_a, 1.0)] {
+            let Some(ConstantEvaluation::Value(Array::Dense(value))) =
+                evaluator.evaluate_constant(root)
+            else {
+                panic!("expected a finite array");
+            };
+            let expected = 2f64.powi(32) + offset;
+            assert!(value.iter().all(|v| (v - expected).abs() < 1e-12));
+        }
+        assert_eq!(evaluator.fold_count(first.id()), 1);
+        assert_eq!(evaluator.fold_count(shared.id()), 1);
+        assert!(evaluator.folds.values().all(|&count| count == 1));
+    }
+
+    #[test]
     fn folding_stops_at_overflow_in_a_shared_expression() {
         // Each layer doubles the number of paths to the same constant.
         let expr = (0..35).fold(constant(2.0), |x, _| {
@@ -330,6 +503,7 @@ mod tests {
     fn variable_presence_prevents_folding_invalid_children() {
         let invalid = log(&constant(nalgebra::DMatrix::from_vec(1, 1, vec![-1.0])));
         let x = VariableBuilder::new((1, 1)).nonneg().build();
+        let mut evaluator = ConstantEvaluator::default();
         for expression in [
             &invalid + &x,
             &x + &invalid,
@@ -338,8 +512,9 @@ mod tests {
             matmul(&invalid, &x),
             matmul(&x, &invalid),
         ] {
-            assert!(evaluate_constant(&expression).is_none());
+            assert!(evaluator.evaluate_constant(&expression).is_none());
         }
+        assert_eq!(evaluator.fold_count(invalid.id()), 0);
     }
 
     #[test]

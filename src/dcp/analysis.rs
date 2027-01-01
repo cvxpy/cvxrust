@@ -1,0 +1,295 @@
+/*
+Copyright 2026 CVXRust Authors
+SPDX-License-Identifier: Apache-2.0
+*/
+
+//! Demand-driven analysis of shared expressions.
+
+use std::slice;
+
+use rustc_hash::FxHashMap;
+
+use super::curvature::{Curvature, CurvatureRule};
+use super::sign::{Sign, SignRule, array_sign};
+use crate::expr::eval::{ConstantEvaluation, ConstantEvaluator};
+use crate::expr::{Expr, ExprId, ExprKind};
+
+/// Results live for one query. A variable declaration belongs to its
+/// occurrence, so two variable leaves with the same ID can differ in sign.
+#[derive(Default)]
+pub(crate) struct Analysis {
+    signs: FxHashMap<ExprId, Sign>,
+    curvatures: FxHashMap<ExprId, Curvature>,
+    constants: ConstantEvaluator,
+    #[cfg(test)]
+    curvature_visits: Vec<ExprId>,
+    #[cfg(test)]
+    sign_visits: Vec<ExprId>,
+}
+
+// All arguments of an unfinished operation are either on the pending stack
+// or in its suffix of the results stack, one result per occurrence.
+struct Frame<'a, Rule> {
+    expr: &'a Expr,
+    rule: Rule,
+    pending_start: usize,
+    results_start: usize,
+}
+
+/// A query can finish at this node or need facts from its operands.
+pub(super) enum Request<T, Rule> {
+    Known(T),
+    Operands(Rule),
+}
+
+impl Analysis {
+    pub(super) fn sign(&mut self, root: &Expr) -> Sign {
+        self.analyze(
+            root,
+            |a| &mut a.signs,
+            Self::sign_rule,
+            SignRule::decisive,
+            |_, rule, inputs| rule.apply(inputs),
+        )
+    }
+
+    fn sign_rule(&mut self, expr: &Expr) -> Request<Sign, SignRule> {
+        #[cfg(test)]
+        self.sign_visits.push(expr.id());
+        // The literal rule can read the stored array without copying it.
+        if expr.is_constant() {
+            return SignRule::of(expr.kind());
+        }
+        match self.constants.evaluate_constant(expr) {
+            Some(ConstantEvaluation::Value(value)) => Request::Known(array_sign(&value)),
+            Some(ConstantEvaluation::InvalidDomain) => Request::Known(Sign::Unknown),
+            None => SignRule::of(expr.kind()),
+        }
+    }
+
+    pub(crate) fn curvature(&mut self, root: &Expr) -> Curvature {
+        // Curvature may need a sign, but sign analysis never needs curvature.
+        // Each traversal uses its own stack and both use this query's cache.
+        self.analyze(
+            root,
+            |a| &mut a.curvatures,
+            Self::curvature_rule,
+            CurvatureRule::decisive,
+            |a, rule, inputs| rule.apply(inputs, |x| a.sign(x)),
+        )
+    }
+
+    fn curvature_rule<'a>(&mut self, expr: &'a Expr) -> Request<Curvature, CurvatureRule<'a>> {
+        #[cfg(test)]
+        self.curvature_visits.push(expr.id());
+        // Indexing may discard overflowing entries before compilation.
+        if expr.is_constant() || self.constants.evaluate_for_canonicalization(expr).is_some() {
+            return Request::Known(Curvature::Constant);
+        }
+        CurvatureRule::of(expr)
+    }
+
+    // Visit operands from left to right. A cache hit contributes the same
+    // stack entry as a completed visit, even for the second operand of e + e.
+    fn analyze<'a, T: Copy, Rule>(
+        &mut self,
+        root: &'a Expr,
+        cache: impl Fn(&mut Self) -> &mut FxHashMap<ExprId, T>,
+        request: impl Fn(&mut Self, &'a Expr) -> Request<T, Rule>,
+        decisive: impl Fn(&Rule, T) -> bool,
+        apply: impl Fn(&mut Self, Rule, &[T]) -> T,
+    ) -> T {
+        // Each pending slice is an unvisited suffix. A wide maximum or
+        // minimum can stop after its first argument without queuing the rest.
+        let mut pending = vec![slice::from_ref(root)];
+        let mut parents = Vec::<Frame<Rule>>::new();
+        let mut results = Vec::new();
+
+        loop {
+            let (expr, value) = if let Some(frame) = parents.last().filter(|frame| {
+                pending.len() == frame.pending_start
+                    || results[frame.results_start..]
+                        .last()
+                        .is_some_and(|&v| decisive(&frame.rule, v))
+            }) {
+                // A decisive result lets us skip this parent's remaining operands.
+                pending.truncate(frame.pending_start);
+                let frame = parents.pop().unwrap();
+                let value = apply(self, frame.rule, &results[frame.results_start..]);
+                results.truncate(frame.results_start);
+                (frame.expr, value)
+            } else {
+                let Some(operands) = pending.pop() else {
+                    return results[0];
+                };
+                let Some((expr, rest)) = operands.split_first() else {
+                    continue;
+                };
+                if !rest.is_empty() {
+                    pending.push(rest);
+                }
+                if let Some(&value) = cache(self).get(&expr.id()) {
+                    results.push(value);
+                    continue;
+                }
+                match request(self, expr) {
+                    Request::Known(value) => (expr, value),
+                    Request::Operands(rule) => {
+                        parents.push(Frame {
+                            expr,
+                            rule,
+                            pending_start: pending.len(),
+                            results_start: results.len(),
+                        });
+                        match expr.kind() {
+                            ExprKind::VStack(args)
+                            | ExprKind::HStack(args)
+                            | ExprKind::Maximum(args)
+                            | ExprKind::Minimum(args) => pending.push(args),
+                            kind => kind
+                                .for_each_child_rev(|child| pending.push(slice::from_ref(child))),
+                        }
+                        continue;
+                    }
+                }
+            };
+            if !expr.is_variable() {
+                cache(self).insert(expr.id(), value);
+            }
+            results.push(value);
+        }
+    }
+}
+
+#[cfg(test)]
+impl Analysis {
+    pub(crate) fn curvature_count(&self, id: ExprId) -> usize {
+        self.curvature_visits
+            .iter()
+            .filter(|&&visit| visit == id)
+            .count()
+    }
+
+    pub(crate) fn fold_count(&self, id: ExprId) -> usize {
+        self.constants.fold_count(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+
+    #[test]
+    fn deep_negations_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let expr = (0..20_000).fold(exp(&variable(())), |e, _| -e);
+                assert_eq!(expr.sign(), Sign::Nonnegative);
+                assert_eq!(expr.curvature(), Curvature::Convex);
+                // The outer atom needs the sign of the whole nonlinear chain.
+                assert_eq!(abs(&expr).curvature(), Curvature::Convex);
+                assert!(Problem::minimize(expr).is_dcp());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn shared_doublings_visit_each_node_once() {
+        for depth in [1, 10, 40] {
+            let expr = (0..depth).fold(exp(&variable(())), |e, _| &e + &e);
+            let mut analysis = Analysis::default();
+            assert_eq!(analysis.sign(&expr), Sign::Nonnegative);
+            assert_eq!(analysis.sign_visits.len(), depth + 1);
+            assert_eq!(analysis.curvature(&expr), Curvature::Convex);
+            assert_eq!(analysis.curvature_visits.len(), depth + 2);
+        }
+    }
+
+    #[test]
+    fn signed_composition_reuses_signs_and_skips_affine_arguments() {
+        let x = variable(());
+        let y = exp(&x);
+        let expr = norm2(&y) + abs(&y) + abs(&x);
+        let mut analysis = Analysis::default();
+        assert_eq!(analysis.curvature(&expr), Curvature::Convex);
+        assert_eq!(analysis.sign_visits, [y.id()]);
+    }
+
+    #[test]
+    fn curvature_prunes_after_an_invalid_argument() {
+        let x = variable(());
+        let later = exp(&x);
+        for expr in [
+            maximum([log(&x), later.clone()]),
+            quad_over_lin(&abs(&x), &later),
+        ] {
+            let mut analysis = Analysis::default();
+            assert_eq!(analysis.curvature(&expr), Curvature::Unknown);
+            assert!(!analysis.curvature_visits.contains(&later.id()));
+        }
+    }
+
+    #[test]
+    fn invalid_constants_have_distinct_sign_and_curvature_results() {
+        let invalid = log(&constant(-1.0));
+        assert_eq!(invalid.sign(), Sign::Unknown);
+        assert_eq!(invalid.curvature(), Curvature::Constant);
+        crate::problem::tests::assert_infeasible(Problem::minimize(invalid));
+    }
+
+    #[test]
+    fn sign_prunes_operands_in_order() {
+        let x = variable(());
+        let positive = exp(&x);
+        let skipped = -&x;
+        let expr = maximum([positive.clone(), skipped]);
+        let mut analysis = Analysis::default();
+        assert_eq!(analysis.sign(&expr), Sign::Nonnegative);
+        assert_eq!(analysis.sign_visits, [expr.id(), positive.id()]);
+    }
+
+    #[test]
+    fn pruning_a_wide_minimum_resumes_its_parent_at_the_next_operand() {
+        let x = variable(());
+        let positive = exp(&x);
+        let negative = -&positive;
+        let skipped = log(&x);
+        let inner = minimum(
+            std::iter::once(negative.clone()).chain(std::iter::repeat_n(skipped.clone(), 4096)),
+        );
+        let outer = maximum([inner.clone(), positive.clone(), skipped]);
+        let mut analysis = Analysis::default();
+        assert_eq!(analysis.sign(&outer), Sign::Nonnegative);
+        assert_eq!(
+            analysis.sign_visits,
+            [outer.id(), inner.id(), negative.id(), positive.id()]
+        );
+    }
+
+    #[test]
+    fn cached_signs_preserve_operand_positions_and_unknown_results() {
+        let x = variable(());
+        let negative = -exp(&x);
+        assert_eq!((&negative * &negative).sign(), Sign::Nonnegative);
+
+        let unknown = log(&x);
+        let expr = minimum([unknown.clone(), unknown.clone()]);
+        let mut analysis = Analysis::default();
+        assert_eq!(analysis.sign(&expr), Sign::Unknown);
+        assert_eq!(analysis.sign_visits, [expr.id(), unknown.id()]);
+    }
+
+    #[test]
+    fn signs_use_each_variable_declaration() {
+        let x = variable(());
+        let pos = x.with_variable_data(|v| v.nonneg = true);
+        let neg = x.with_variable_data(|v| v.nonpos = true);
+        assert_eq!((&pos + &neg).sign(), Sign::Unknown);
+        assert_eq!((&neg * &pos).sign(), Sign::Nonpositive);
+        assert_eq!((&neg * &neg).sign(), Sign::Nonnegative);
+    }
+}

@@ -18,9 +18,7 @@ mod structural;
 mod tests;
 
 use affine::{eval_add, eval_cumsum, eval_matmul, eval_mul, eval_neg, eval_sum, eval_trace};
-pub(crate) use constant::{
-    ConstantEvaluation, evaluate_constant, evaluate_for_canonicalization, sparse_reduction_input,
-};
+pub(crate) use constant::{ConstantEvaluation, ConstantEvaluator, sparse_reduction_input};
 use nonlinear::{
     eval_elementwise, eval_induced_norm, eval_maximum, eval_minimum, eval_norm1, eval_norm2,
     eval_norminf, eval_quad_form, eval_quad_over_lin, eval_sum_squares,
@@ -28,6 +26,16 @@ use nonlinear::{
 use structural::{
     eval_diag, eval_hstack, eval_index, eval_promote, eval_reshape, eval_transpose, eval_vstack,
 };
+
+/// Evaluate a constant outside a shared analysis.
+pub(crate) fn evaluate_constant(expr: &Expr) -> Option<ConstantEvaluation> {
+    ConstantEvaluator::default().evaluate_constant(expr)
+}
+
+/// Evaluate a constant for one canonicalization step.
+pub(crate) fn evaluate_for_canonicalization(expr: &Expr) -> Option<ConstantEvaluation> {
+    ConstantEvaluator::default().evaluate_for_canonicalization(expr)
+}
 
 /// Supplies variable values to [`Expr::value`].
 ///

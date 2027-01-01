@@ -10,7 +10,7 @@ SPDX-License-Identifier: Apache-2.0
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::array::Array;
 use super::indexing::IndexSpec;
@@ -59,6 +59,8 @@ pub struct Expr(Arc<Node>);
 struct Node {
     id: ExprId,
     has_variables: bool,
+    // Live operand occurrences of a computed constant, excluding user handles.
+    constant_uses: AtomicUsize,
     // Present until the last owner releases the node.
     kind: Option<ExprKind>,
 }
@@ -67,7 +69,12 @@ impl Node {
     fn detach_children(&mut self, pending: &mut Vec<Expr>) {
         if let Some(kind) = self.kind.take() {
             // Hold each child alive until the parent has released its references.
-            kind.for_each_child_rev(|child| pending.push(child.clone()));
+            kind.for_each_child_rev(|child| {
+                if let Some(uses) = child.constant_uses() {
+                    uses.fetch_sub(1, Ordering::Relaxed);
+                }
+                pending.push(child.clone());
+            });
         }
     }
 }
@@ -224,12 +231,30 @@ impl Expr {
         // Derive this once from immediate operands. Scanning every occurrence
         // of a shared subtree can take exponential time.
         let mut has_variables = matches!(kind, ExprKind::Variable(_));
-        kind.for_each_child_rev(|child| has_variables |= child.has_variables());
+        kind.for_each_child_rev(|child| {
+            has_variables |= child.has_variables();
+            if let Some(uses) = child.constant_uses() {
+                uses.fetch_add(1, Ordering::Relaxed);
+            }
+        });
         Self(Arc::new(Node {
             id: ExprId::new(),
             has_variables,
+            constant_uses: AtomicUsize::new(0),
             kind: Some(kind),
         }))
+    }
+
+    pub(crate) fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+
+    fn constant_uses(&self) -> Option<&AtomicUsize> {
+        (!self.has_variables() && !self.is_constant()).then_some(&self.0.constant_uses)
+    }
+
+    pub(super) fn is_shared_constant_operand(&self) -> bool {
+        self.0.constant_uses.load(Ordering::Relaxed) > 1
     }
 
     pub(super) fn has_variables(&self) -> bool {
@@ -257,6 +282,7 @@ impl Expr {
         Self(Arc::new(Node {
             id: self.id(),
             has_variables: true,
+            constant_uses: AtomicUsize::new(0),
             kind: Some(ExprKind::Variable(data)),
         }))
     }
@@ -303,7 +329,7 @@ impl Expr {
             let mut shape = if let Some(shape) = shared.get(&expr.id()) {
                 shape.clone()
             } else {
-                if Arc::strong_count(&expr.0) > 1 && !expr.is_variable() && !expr.is_constant() {
+                if expr.is_shared() && !expr.is_variable() && !expr.is_constant() {
                     pending.push(Pending::Remember(expr.id()));
                 }
                 match expr.kind() {

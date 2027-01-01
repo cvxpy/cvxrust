@@ -12,6 +12,7 @@ SPDX-License-Identifier: Apache-2.0
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::dcp::Analysis;
 use crate::{Array, CvxError, Expr, ExprId, Result, Solution};
 
 /// The identity of a constraint or one occurrence of a repeated constraint.
@@ -87,10 +88,16 @@ impl Constraint {
     /// `f(x) >= 0` requires a concave `f`. A second-order cone constraint
     /// `||x||_2 <= t` requires both `x` and `t` to be affine.
     pub fn is_dcp(&self) -> bool {
+        self.is_dcp_with(&mut Analysis::default())
+    }
+
+    pub(crate) fn is_dcp_with(&self, analysis: &mut Analysis) -> bool {
         match self.kind() {
-            ConstraintKind::Zero(expr) => expr.is_affine(),
-            ConstraintKind::Nonnegative(expr) => expr.is_concave(),
-            ConstraintKind::SecondOrder { t, x } => t.is_affine() && x.is_affine(),
+            ConstraintKind::Zero(expr) => analysis.curvature(expr).is_affine(),
+            ConstraintKind::Nonnegative(expr) => analysis.curvature(expr).is_concave(),
+            ConstraintKind::SecondOrder { t, x } => {
+                analysis.curvature(t).is_affine() && analysis.curvature(x).is_affine()
+            }
         }
     }
 
@@ -161,6 +168,20 @@ macro_rules! constraint {
 mod tests {
     use super::*;
     use crate::expr::{constant, variable};
+
+    #[test]
+    fn soc_reuses_affine_operands_and_stops_at_an_invalid_bound() {
+        let affine = variable(()) + constant(1.0);
+        let shared = Constraint::soc(affine.clone(), affine.clone());
+        let mut analysis = Analysis::default();
+        assert!(shared.is_dcp_with(&mut analysis));
+        assert_eq!(analysis.curvature_count(affine.id()), 1);
+
+        let invalid = Constraint::soc(crate::norm2(&variable(2)), affine.clone());
+        let mut analysis = Analysis::default();
+        assert!(!invalid.is_dcp_with(&mut analysis));
+        assert_eq!(analysis.curvature_count(affine.id()), 0);
+    }
 
     #[test]
     fn test_equality_constraint() {

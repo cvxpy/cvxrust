@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 //! This module tracks whether expressions are non-negative, non-positive,
 //! or have unknown sign. Sign information is used in DCP composition rules.
 
-use crate::expr::eval::{ConstantEvaluation, evaluate_constant};
+use super::analysis::{Analysis, Request};
 use crate::expr::power::PowerKind;
 use crate::expr::semidefinite::{self, Definiteness};
 use crate::expr::{Expr, ExprKind};
@@ -87,109 +87,7 @@ pub fn mul_sign(a: Sign, b: Sign) -> Sign {
 impl Expr {
     /// Get the sign of this expression.
     pub fn sign(&self) -> Sign {
-        if let Some(value) = evaluate_constant(self) {
-            return match value {
-                ConstantEvaluation::Value(value) => array_sign(&value),
-                ConstantEvaluation::InvalidDomain => Sign::Unknown,
-            };
-        }
-        match self.kind() {
-            // Leaves
-            ExprKind::Variable(v) => {
-                if v.nonneg {
-                    Sign::Nonnegative
-                } else if v.nonpos {
-                    Sign::Nonpositive
-                } else {
-                    Sign::Unknown
-                }
-            }
-            ExprKind::Constant(c) => array_sign(&c.value),
-
-            // Affine operations
-            ExprKind::Add(a, b) => add_sign(a.sign(), b.sign()),
-            ExprKind::Neg(a) => a.sign().negate(),
-            ExprKind::Mul(a, b) => mul_sign(a.sign(), b.sign()),
-            ExprKind::MatMul(a, b) => {
-                // Each entry sums products with the same inferred sign.
-                mul_sign(a.sign(), b.sign())
-            }
-            ExprKind::Sum(a, _) => a.sign(),
-            ExprKind::Promote(a, _) => a.sign(),
-            ExprKind::Reshape(a, _) => a.sign(),
-            ExprKind::Index(a, _) => a.sign(),
-            ExprKind::VStack(exprs) => combine_signs(exprs),
-            ExprKind::HStack(exprs) => combine_signs(exprs),
-            ExprKind::Transpose(a) => a.sign(),
-            ExprKind::Trace(a) => a.sign(),
-
-            // Nonlinear atoms with known signs
-            ExprKind::Norm1(_)
-            | ExprKind::Norm2(_)
-            | ExprKind::NormInf(_)
-            | ExprKind::InducedNorm(..) => Sign::Nonnegative,
-            ExprKind::Abs(_) => Sign::Nonnegative,
-            ExprKind::Pos(_) => Sign::Nonnegative,
-            ExprKind::NegPart(_) => Sign::Nonnegative,
-            ExprKind::Maximum(exprs) => {
-                // max is nonneg if any arg is nonneg
-                if exprs.iter().any(|e| e.sign().is_nonneg()) {
-                    Sign::Nonnegative
-                } else if exprs.iter().all(|e| e.sign().is_nonpos()) {
-                    Sign::Nonpositive
-                } else {
-                    Sign::Unknown
-                }
-            }
-            ExprKind::Minimum(exprs) => {
-                // min is nonpos if any arg is nonpos
-                if exprs.iter().any(|e| e.sign().is_nonpos()) {
-                    Sign::Nonpositive
-                } else if exprs.iter().all(|e| e.sign().is_nonneg()) {
-                    Sign::Nonnegative
-                } else {
-                    Sign::Unknown
-                }
-            }
-            ExprKind::QuadForm(_, p) => {
-                // x^T P x is nonneg if P is PSD, nonpos if P is NSD
-                match p
-                    .constant_value()
-                    .and_then(semidefinite::analyze)
-                    .map(|a| a.kind)
-                {
-                    Some(Definiteness::Zero) => Sign::Zero,
-                    Some(Definiteness::Psd) => Sign::Nonnegative,
-                    Some(Definiteness::Nsd) => Sign::Nonpositive,
-                    _ => Sign::Unknown,
-                }
-            }
-            ExprKind::SumSquares(_) => Sign::Nonnegative,
-            ExprKind::QuadOverLin(_, _) => Sign::Nonnegative,
-
-            // Exponential cone atoms
-            ExprKind::Exp(_) => Sign::Nonnegative, // exp(x) > 0 always
-            ExprKind::Log(_x) => {
-                // log(x) can be positive or negative depending on whether x > 1 or x < 1
-                // Conservative: Unknown
-                // Could check if x is a constant > 1 or < 1
-                Sign::Unknown
-            }
-            ExprKind::Entropy(_) => {
-                // -x*log(x) for x in [0,1] is nonneg, for x > 1 could be neg
-                // Conservative: Unknown
-                Sign::Unknown
-            }
-            ExprKind::Power(x, p) => match PowerKind::classify(*p) {
-                Some(PowerKind::Identity) => x.sign(),
-                Some(_) => Sign::Nonnegative,
-                None => Sign::Unknown,
-            },
-
-            // Additional affine atoms
-            ExprKind::Cumsum(x, _) => x.sign(), // Cumsum preserves sign
-            ExprKind::Diag(x) => x.sign(),      // Diag preserves sign
-        }
+        Analysis::default().sign(self)
     }
 
     /// Check if this expression is non-negative.
@@ -203,7 +101,7 @@ impl Expr {
     }
 }
 
-fn array_sign(value: &crate::expr::Array) -> Sign {
+pub(super) fn array_sign(value: &crate::expr::Array) -> Sign {
     match (value.is_nonneg(), value.is_nonpos()) {
         (true, true) => Sign::Zero,
         (true, false) => Sign::Nonnegative,
@@ -212,37 +110,82 @@ fn array_sign(value: &crate::expr::Array) -> Sign {
     }
 }
 
-/// Combine signs for stacking/concatenation.
-fn combine_signs(exprs: &[Expr]) -> Sign {
-    if exprs.is_empty() {
-        return Sign::Zero;
+/// How to combine operand signs when the output sign depends on them.
+pub(super) enum SignRule {
+    Preserve,
+    Negate,
+    Add,
+    Multiply,
+    Maximum,
+    Minimum,
+}
+
+impl SignRule {
+    pub(super) fn of(kind: &ExprKind) -> Request<Sign, Self> {
+        use ExprKind::*;
+        use Request::{Known, Operands};
+        match kind {
+            Variable(v) => Known(if v.nonneg {
+                Sign::Nonnegative
+            } else if v.nonpos {
+                Sign::Nonpositive
+            } else {
+                Sign::Unknown
+            }),
+            Constant(c) => Known(array_sign(&c.value)),
+            // Stacking combines sign information just like addition.
+            Add(..) | VStack(_) | HStack(_) => Operands(Self::Add),
+            Neg(_) => Operands(Self::Negate),
+            Mul(..) | MatMul(..) => Operands(Self::Multiply),
+            Sum(..) | Promote(..) | Reshape(..) | Index(..) | Transpose(_) | Trace(_)
+            | Cumsum(..) | Diag(_) => Operands(Self::Preserve),
+            Norm1(_) | Norm2(_) | NormInf(_) | InducedNorm(..) | Abs(_) | Pos(_) | NegPart(_)
+            | SumSquares(_) | QuadOverLin(..) | Exp(_) => Known(Sign::Nonnegative),
+            Maximum(_) => Operands(Self::Maximum),
+            Minimum(_) => Operands(Self::Minimum),
+            QuadForm(_, p) => Known(
+                match p
+                    .constant_value()
+                    .and_then(semidefinite::analyze)
+                    .map(|a| a.kind)
+                {
+                    Some(Definiteness::Zero) => Sign::Zero,
+                    Some(Definiteness::Psd) => Sign::Nonnegative,
+                    Some(Definiteness::Nsd) => Sign::Nonpositive,
+                    _ => Sign::Unknown,
+                },
+            ),
+            Log(_) | Entropy(_) => Known(Sign::Unknown),
+            Power(_, p) => match PowerKind::classify(*p) {
+                Some(PowerKind::Identity) => Operands(Self::Preserve),
+                Some(_) => Known(Sign::Nonnegative),
+                None => Known(Sign::Unknown),
+            },
+        }
     }
 
-    let mut all_nonneg = true;
-    let mut all_nonpos = true;
-    let mut all_zero = true;
-
-    for e in exprs {
-        let s = e.sign();
-        if !s.is_nonneg() {
-            all_nonneg = false;
-        }
-        if !s.is_nonpos() {
-            all_nonpos = false;
-        }
-        if !s.is_zero() {
-            all_zero = false;
+    pub(super) fn decisive(&self, sign: Sign) -> bool {
+        match self {
+            Self::Maximum => sign.is_nonneg(),
+            Self::Minimum => sign.is_nonpos(),
+            Self::Multiply => sign.is_zero(),
+            Self::Add => sign == Sign::Unknown,
+            _ => false,
         }
     }
 
-    if all_zero {
-        Sign::Zero
-    } else if all_nonneg {
-        Sign::Nonnegative
-    } else if all_nonpos {
-        Sign::Nonpositive
-    } else {
-        Sign::Unknown
+    pub(super) fn apply(self, signs: &[Sign]) -> Sign {
+        match self {
+            Self::Preserve => signs[0],
+            Self::Negate => signs[0].negate(),
+            Self::Add => signs.iter().copied().fold(Sign::Zero, add_sign),
+            Self::Multiply => signs.iter().copied().fold(Sign::Nonnegative, mul_sign),
+            Self::Maximum if signs.iter().any(|s| s.is_nonneg()) => Sign::Nonnegative,
+            Self::Maximum if signs.iter().all(|s| s.is_nonpos()) => Sign::Nonpositive,
+            Self::Minimum if signs.iter().any(|s| s.is_nonpos()) => Sign::Nonpositive,
+            Self::Minimum if signs.iter().all(|s| s.is_nonneg()) => Sign::Nonnegative,
+            Self::Maximum | Self::Minimum => Sign::Unknown,
+        }
     }
 }
 
