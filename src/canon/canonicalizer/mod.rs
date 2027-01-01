@@ -144,6 +144,7 @@ pub struct CanonState {
     nonneg: HashSet<ExprId>,
     nonpos: HashSet<ExprId>,
     shared: HashMap<ExprId, SharedResult>,
+    pub(crate) invalid_domain: bool,
 }
 
 /// Reuse the result without emitting its cones or contradiction again.
@@ -355,6 +356,7 @@ impl<'a> CanonContext<'a> {
     }
 
     fn invalid_domain(&mut self, shared_id: Option<ExprId>, shape: Shape) -> CanonExpr {
+        self.state.invalid_domain = true;
         if let Some(id) = shared_id {
             self.state
                 .shared
