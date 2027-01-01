@@ -41,25 +41,26 @@ fn compiled_quadratic_data_follows_clarabel_conventions() -> Result<()> {
     let x = variable(2);
     let (x0, x1) = (index(&x, 0), index(&x, 1));
     let residual = &x0 + 2.0 * &x1 - constant(3.0);
-    let compiled = Problem::minimize(sum_squares(&residual))
-        .subject_to([(&x0 - &x1).le(4.0)])
-        .compile()?;
+    let f = sum_squares(&residual);
+    for problem in [Problem::minimize(f.clone()), Problem::maximize(-f)] {
+        let compiled = problem.subject_to([(&x0 - &x1).le(4.0)]).compile()?;
 
-    // Only the upper triangle of P is stored for (1/2) x^T P x.
-    assert_abs_diff_eq!(
-        DMatrix::from(compiled.p()),
-        DMatrix::from_row_slice(2, 2, &[2.0, 4.0, 0.0, 8.0]),
-        epsilon = 1e-12
-    );
-    assert_abs_diff_eq!(compiled.q(), &[-6.0, -12.0][..], epsilon = 1e-12);
-    assert_abs_diff_eq!(compiled.objective_offset(), 9.0, epsilon = 1e-12);
-    assert_abs_diff_eq!(
-        DMatrix::from(compiled.a()),
-        DMatrix::from_row_slice(1, 2, &[1.0, -1.0]),
-        epsilon = 1e-12
-    );
-    assert_abs_diff_eq!(compiled.b(), &[4.0][..], epsilon = 1e-12);
-    assert_eq!(compiled.cones(), &[Cone::Nonnegative(1)]);
+        // Only the upper triangle of P is stored for (1/2) x^T P x.
+        assert_abs_diff_eq!(
+            DMatrix::from(compiled.p()),
+            DMatrix::from_row_slice(2, 2, &[2.0, 4.0, 0.0, 8.0]),
+            epsilon = 1e-12
+        );
+        assert_abs_diff_eq!(compiled.q(), &[-6.0, -12.0][..], epsilon = 1e-12);
+        assert_abs_diff_eq!(compiled.objective_offset(), 9.0, epsilon = 1e-12);
+        assert_abs_diff_eq!(
+            DMatrix::from(compiled.a()),
+            DMatrix::from_row_slice(1, 2, &[1.0, -1.0]),
+            epsilon = 1e-12
+        );
+        assert_abs_diff_eq!(compiled.b(), &[4.0][..], epsilon = 1e-12);
+        assert_eq!(compiled.cones(), &[Cone::Nonnegative(1)]);
+    }
     Ok(())
 }
 

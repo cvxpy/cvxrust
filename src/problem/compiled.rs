@@ -22,7 +22,7 @@ use crate::solver::{Settings, Solution, StuffedProblem, solve, stuff_problem, un
 ///
 /// The compiled form minimizes `(1/2) x^T P x + q^T x + objective_offset`
 /// subject to `A x + s = b`, with `s` in the product of [`Self::cones`].
-/// Maximization negates the original objective before compilation. The data
+/// For maximization, the compiler negates the canonical objective. The data
 /// include auxiliary variables and constraints introduced by canonicalization.
 #[derive(Debug)]
 pub struct CompiledProblem {
@@ -44,11 +44,13 @@ impl CompiledProblem {
     pub(super) fn new(problem: &Problem, mut variables: Vec<(ExprId, Shape)>) -> Result<Self> {
         let original_count = variables.len();
         let mut state = CanonState::default();
-        let canonical = match &problem.objective {
-            Objective::Minimize(e) => canonicalize(e, true, &mut state),
-            Objective::Maximize(e) => canonicalize(&-e, true, &mut state),
+        // Negating the input would clone the root and make it appear shared.
+        let canonical = canonicalize(problem.objective.expr(), true, &mut state);
+        let objective = match problem.objective {
+            Objective::Minimize(_) => canonical.expr,
+            Objective::Maximize(_) => canonical.expr.neg(),
         };
-        let quadratic = canonical.expr.into_quadratic();
+        let quadratic = objective.into_quadratic();
         variables.extend(canonical.aux_vars);
         let mut cones = canonical.constraints;
         let mut explicit = Vec::with_capacity(problem.constraints.len());

@@ -165,7 +165,10 @@ fn shared_norm_bounds_preserve_whether_zero_is_attainable() -> Result<()> {
         Problem::minimize(f).subject_to([ratio.le(1.0)])
     };
     for norm in [norm2, norm_inf] {
-        let solution = at_zero(norm(&x)).solve()?;
+        let compiled = at_zero(norm(&x)).compile()?;
+        // Two entries of x and one norm bound shared with the constraint.
+        assert_eq!(compiled.q().len(), 3);
+        let solution = compiled.solve()?;
         assert_eq!(solution.status, SolveStatus::Optimal);
         assert_abs_diff_eq!(solution.value.unwrap(), 0.0, epsilon = TOL);
         assert_infeasible(at_zero(norm(&exp(&x))));

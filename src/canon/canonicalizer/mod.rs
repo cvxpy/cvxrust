@@ -110,7 +110,7 @@ impl CanonExpr {
         }
     }
 
-    fn neg(self) -> Self {
+    pub(crate) fn neg(self) -> Self {
         match self {
             Self::Linear(l) => Self::Linear(l.neg()),
             Self::Quadratic(q) => Self::Quadratic(q.scale(-1.0)),
