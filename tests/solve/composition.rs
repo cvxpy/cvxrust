@@ -95,6 +95,38 @@ fn a_convex_objective_can_have_an_infeasible_log_domain() {
 }
 
 #[test]
+fn dominated_operands_preserve_broadcasting_domains_and_duals() -> Result<()> {
+    let x = variable(());
+    let y = variable(2);
+    let e = exp(&x);
+    let root = power(&y, 0.5);
+    for expr in [
+        maximum([constant(0.0), e.clone(), -&root]),
+        -minimum([root.clone(), -&e, constant(0.0)]),
+    ] {
+        // The scalar exponential wins both entries, but y still has to be nonnegative.
+        let f = sum(&expr);
+        check_minimum(&x, &f, 2.0, 2.0)?;
+        assert_infeasible(Problem::minimize(f).subject_to([y.le(-1.0)]));
+    }
+    Ok(())
+}
+
+#[test]
+fn extrema_keep_competing_bounds_of_the_same_sign() -> Result<()> {
+    let x = variable(());
+    let a = exp(&x);
+    let b = exp(&(-&x));
+    for f in [maximum([a.clone(), b.clone()]), -minimum([-&a, -&b])] {
+        // The two exponentials cross at x = 0.
+        let solution = Problem::minimize(f).solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), 1.0, epsilon = 1e-6);
+    }
+    Ok(())
+}
+
+#[test]
 fn nested_exponential_has_minimum_e() -> Result<()> {
     use std::f64::consts::E;
 
@@ -266,6 +298,14 @@ fn quadratic_ratio_preserves_strict_positivity_through_composition() {
         abs(&e),
         abs(&(-&e)),
         pos(&e),
+        power(&e, 2.0),
+        power(&(-&e), 2.0),
+        power(&e, 1.5),
+        maximum([e.clone(), zero.clone()]),
+        -minimum([-&e, zero.clone()]),
+        cumsum(&e),
+        index(&maximum([zero.clone(), mixed.clone()]), 1),
+        index(&(-minimum([zero.clone(), -&mixed])), 1),
         index(&abs(&mixed), 1),
         index(&pos(&mixed), 1),
         norm1(&vector),
@@ -279,10 +319,13 @@ fn quadratic_ratio_preserves_strict_positivity_through_composition() {
         norm(&matrix, 1.0),
         norm(&matrix, f64::INFINITY),
     ] {
-        let ratio = quad_over_lin(&input, &zero);
-        assert_infeasible(Problem::minimize(ratio.clone()));
-        assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
-        assert_infeasible(Problem::minimize(quad_over_lin(&zero, &(-input))));
+        for ratio in [
+            quad_over_lin(&input, &zero),
+            quad_over_lin(&zero, &(-input)),
+        ] {
+            assert_infeasible(Problem::minimize(ratio.clone()));
+            assert_infeasible(Problem::minimize(constant(1.0)).subject_to([ratio.le(1.0)]));
+        }
     }
 }
 
@@ -329,6 +372,10 @@ fn quadratic_ratio_allows_exponential_expressions_that_can_vanish() -> Result<()
     for numerator in [
         index(&abs(&mixed), 0),
         index(&pos(&mixed), 0),
+        index(&power(&mixed, 2.0), 0),
+        index(&maximum([mixed.clone(), constant(0.0)]), 0),
+        index(&(-minimum([-&mixed, constant(0.0)])), 0),
+        index(&cumsum(&mixed), 0),
         norm1(&empty),
         norm2(&empty),
         norm_inf(&empty),

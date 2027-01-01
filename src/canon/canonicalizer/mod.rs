@@ -319,8 +319,8 @@ impl<'a> CanonContext<'a> {
         result
     }
 
-    /// A nonzero constant vector or a strictly signed term without
-    /// cancellation rules out the all-zero vector.
+    /// A fixed nonzero entry or a strictly signed term without cancellation
+    /// rules out the all-zero vector.
     fn excludes_zero(&self, x: &LinExpr) -> bool {
         let nonzero_offset = x.has_offset();
         if x.is_reliable_constant() {
@@ -331,7 +331,8 @@ impl<'a> CanonContext<'a> {
                 self.aux_signs.get(id) == Some(&AuxSign::Positive)
                     && a.values().iter().any(|&v| v != 0.0)
             });
-        strict_term && matches!(self.affine_sign(x), Sign::Nonnegative | Sign::Nonpositive)
+        (strict_term && matches!(self.affine_sign(x), Sign::Nonnegative | Sign::Nonpositive))
+            || (nonzero_offset && x.has_fixed_nonzero_entry())
     }
 
     /// A norm or squared norm bound is positive if its input cannot vanish.

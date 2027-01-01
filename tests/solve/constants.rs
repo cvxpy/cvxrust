@@ -264,6 +264,42 @@ fn quadratic_ratios_check_nonzero_constants_exactly_at_zero() {
 }
 
 #[test]
+fn quadratic_ratios_check_fixed_vector_entries() -> Result<()> {
+    let x = variable(());
+    let zero = constant(0.0);
+    let one = constant(1.0);
+    let numerators = |v: &Expr| [sum_squares(v), quad_over_lin(v, &one)];
+
+    // Either fixed entry keeps the squared norm at least 1e-10.
+    for value in [-1e-5, 1e-5] {
+        for v in [
+            vstack(vec![x.clone(), constant(value)]),
+            vstack(vec![constant(value), x.clone()]),
+        ] {
+            for a in numerators(&v) {
+                let ratio = quad_over_lin(&a, &zero);
+                assert_infeasible(Problem::minimize(ratio.clone()));
+                assert_infeasible(Problem::minimize(one.clone()).subject_to([ratio.le(1.0)]));
+            }
+        }
+    }
+
+    for v in [
+        vstack(vec![x.clone(), zero.clone()]),
+        index(&vstack(vec![x.clone(), constant(1e-5)]), 0),
+        vstack(vec![x.clone(), variable(()) + constant(1.0)]),
+    ] {
+        for a in numerators(&v) {
+            let solution = Problem::minimize(quad_over_lin(&a, &zero))
+                .subject_to([x.eq(0.0)])
+                .solve()?;
+            assert_eq!(solution.status, SolveStatus::Optimal);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn quadratic_ratios_enforce_both_arguments_at_a_nonpositive_denominator() {
     let x = variable(());
     let y = VariableBuilder::new(()).nonpos().build();
@@ -286,9 +322,9 @@ fn quadratic_ratios_respect_indexed_bounds_and_minima() -> Result<()> {
     let e = exp(&variable(()));
     let one = constant(1.0);
     let pair = vstack(vec![y.clone(), one.clone()]);
-    // Indexing reveals y's bound. The minimum has a known DCP sign even
-    // though its auxiliary variable has no explicit sign declaration.
-    for denominator in [index(&pair, 0), minimum([y.clone(), one.clone()])] {
+    let min = minimum([y.clone(), one.clone()]);
+    let nested = vstack(vec![min.clone(), one.clone()]);
+    for denominator in [index(&pair, 0), min, index(&nested, 0)] {
         for numerator in [constant(1e-8), e.clone()] {
             let invalid = quad_over_lin(&numerator, &denominator);
             assert_infeasible(Problem::minimize(one.clone()).subject_to([invalid.le(1.0)]));
@@ -361,9 +397,13 @@ fn quadratic_ratios_check_cancelled_variable_offsets() -> Result<()> {
     let columns = &x + 1e-20 * &x - constant(1e-20) - &x;
     let zero = constant(0.0);
     for offset in [z, difference, grouped, reduced, wrapped, columns] {
+        // A residual in one row cannot prove that the vector is nonzero.
+        let pair = vstack(vec![variable(()), offset.clone()]);
         for ratio in [
             quad_over_lin(&offset, &zero),
             quad_over_lin(&zero, &(-&offset)),
+            quad_over_lin(&sum_squares(&pair), &zero),
+            quad_over_lin(&quad_over_lin(&pair, &constant(1.0)), &zero),
         ] {
             let solution = Problem::minimize(ratio).subject_to([x.eq(1.0)]).solve()?;
             assert_eq!(solution.status, SolveStatus::Optimal);
