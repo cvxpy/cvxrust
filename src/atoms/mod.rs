@@ -17,7 +17,7 @@ mod reductions;
 mod structural;
 
 pub(crate) use arithmetic::{Add, MatMul, Mul, Neg, Promote, add_exprs, mul_exprs, sub_exprs};
-pub(crate) use atom::{Atom, ShapeRule};
+pub(crate) use atom::{Atom, ElementwiseDomain, ShapeRule};
 pub(crate) use exponential::{Entropy, Exp, Log};
 pub(crate) use norms::{Abs, MatrixNorm, Norm1, Norm2, NormInf};
 pub(crate) use piecewise::{Maximum, Minimum, NegPart, Pos};

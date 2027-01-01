@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 //! Nonlinear atoms expressed with auxiliary variables and cone constraints.
 
 use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint, InputMode};
-use crate::atoms::{self, Atom};
+use crate::atoms::{self, Atom, ElementwiseDomain};
 use crate::canon::LinExpr;
 use crate::dcp::Sign;
 use crate::expr::power::PowerKind;
@@ -76,6 +76,36 @@ impl Canonicalize for atoms::Minimum {
 }
 
 impl CanonContext<'_> {
+    // A cone can approach an excluded boundary arbitrarily closely. Detect
+    // rows whose upper bound already rules out every point in the domain.
+    fn violates_domain(&self, x: &LinExpr, domain: ElementwiseDomain) -> bool {
+        if domain == ElementwiseDomain::Real || !x.has_reliable_entries() {
+            return false;
+        }
+        // The offset bounds a row from above if every term is nonpositive.
+        // A negative multiple of a positive auxiliary makes the bound strict.
+        let mut bounds = vec![(true, false); x.size()];
+        for (id, block) in &x.coeffs {
+            let sign = self.variable_sign(id);
+            let positive = self.aux_signs.get(id) == Some(&AuxSign::Positive);
+            for (&row, &a) in block.row_indices().iter().zip(block.values()) {
+                let (bounded, strict) = &mut bounds[row];
+                if a > 0.0 {
+                    *bounded &= sign.is_nonpos();
+                } else if a < 0.0 {
+                    *bounded &= sign.is_nonneg();
+                    *strict |= positive;
+                }
+            }
+        }
+        x.constant
+            .iter()
+            .zip(bounds)
+            .any(|(&offset, (bounded, strict))| {
+                bounded && (!domain.contains(offset) || (strict && offset == 0.0))
+            })
+    }
+
     fn positive_part(&mut self, x: LinExpr) -> LinExpr {
         match self.affine_sign(&x) {
             Sign::Nonnegative | Sign::Zero => x,
@@ -191,6 +221,9 @@ impl Canonicalize for atoms::Log {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
         // Place each (t, 1, x) in the exponential cone to enforce t <= log(x).
         let cx = args.linear();
+        if ctx.violates_domain(&cx, Self::DOMAIN) {
+            return ctx.invalid_domain(cx.shape);
+        }
         let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
 
         // Add one exp cone constraint per element
@@ -219,6 +252,9 @@ impl Canonicalize for atoms::Entropy {
         // Using exp cone: (t, x, 1) in K_{exp} means x * exp(t/x) <= 1
         // which gives t <= -x * log(x) = entropy(x) (hypograph)
         let cx = args.linear();
+        if ctx.violates_domain(&cx, Self::DOMAIN) {
+            return ctx.invalid_domain(cx.shape);
+        }
         let t = ctx.new_shared_aux_var(args.shared_id, cx.shape.clone(), AuxSign::Free);
 
         // Add one exp cone constraint per element
@@ -266,6 +302,9 @@ impl Canonicalize for atoms::Power {
             return CanonExpr::Linear(ones);
         }
 
+        if ctx.violates_domain(&cx, kind.domain()) {
+            return ctx.invalid_domain(cx.shape);
+        }
         if kind == PowerKind::Convex {
             ctx.constraints
                 .push(ConeConstraint::Nonnegative { a: cx.clone() });

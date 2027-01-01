@@ -8,8 +8,8 @@ use nalgebra::DMatrix;
 
 use super::*;
 use crate::atoms::{
-    exp, matmul, power, promote, quad_form, reshape, select, slice, slice_cols, sum, sum_axis,
-    sum_squares,
+    abs, exp, index, log, matmul, power, promote, quad_form, reshape, select, slice, slice_cols,
+    sqrt, sum, sum_axis, sum_squares, vstack,
 };
 use crate::expr::{AxisIndex, VariableBuilder, constant, variable};
 use crate::solver::stuff_problem;
@@ -85,6 +85,31 @@ fn test_sign_attribute_shared_domains_preserve_later_bounds() {
         negative.id(),
         1.0
     ));
+}
+
+#[test]
+fn impossible_elementwise_domains_emit_a_constant_contradiction() {
+    let x = variable(());
+    let mixed = vstack(vec![x.clone(), constant(0.0)]);
+    let root = sqrt(&(-exp(&x)));
+    // At x = 2 the input is positive, but the combined coefficient rounds to zero.
+    let tiny_coefficient = 0.5 * (f64::from_bits(1) * &x);
+    let tiny_offset = &x - &x + exp(&constant(-1000.0));
+    for (expr, impossible) in [
+        (-index(&log(&mixed), 0), true),
+        (0.0 * &root, true),
+        (power(&root, 0.0), true),
+        (0.0 * sqrt(&(-abs(&x))), false),
+        (-log(&tiny_coefficient), false),
+        (-log(&tiny_offset), false),
+    ] {
+        let result = canonicalize(&expr, true, &mut CanonState::default());
+        let contradiction = result.constraints.iter().any(|constraint| {
+            matches!(constraint, ConeConstraint::Zero { a }
+                if a.is_constant() && a.is_finite() && a.has_offset())
+        });
+        assert_eq!(contradiction, impossible, "{expr:?}");
+    }
 }
 
 #[test]

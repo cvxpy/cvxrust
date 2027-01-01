@@ -291,6 +291,13 @@ impl<'a> CanonContext<'a> {
         Some(LinExpr::variable(aux.id, aux.shape.clone()))
     }
 
+    fn variable_sign(&self, id: &ExprId) -> Sign {
+        Sign::from_predicates(
+            self.aux_signs.contains_key(id) || self.state.nonneg.contains(id),
+            self.state.nonpos.contains(id),
+        )
+    }
+
     /// Infer a common sign from the offset and each sparse coefficient block.
     fn affine_sign(&self, x: &LinExpr) -> Sign {
         fn sign(values: &[f64]) -> Sign {
@@ -307,11 +314,7 @@ impl<'a> CanonContext<'a> {
         }
         let mut result = sign(x.constant.as_slice());
         for (id, a) in &x.coeffs {
-            let variable = Sign::from_predicates(
-                self.aux_signs.contains_key(id) || self.state.nonneg.contains(id),
-                self.state.nonpos.contains(id),
-            );
-            result = add_sign(result, mul_sign(sign(a.values()), variable));
+            result = add_sign(result, mul_sign(sign(a.values()), self.variable_sign(id)));
             if result == Sign::Unknown {
                 break;
             }

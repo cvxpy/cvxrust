@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 //! Elementwise exponential, logarithm, and entropy.
 
-use super::{Atom, ShapeRule};
+use super::{Atom, ElementwiseDomain, ShapeRule};
 use crate::dcp::{Curvature, Request, Sign, monotonicity::Monotonicity, sign::SignRule};
 use crate::expr::eval::numeric::eval_elementwise;
 use crate::expr::eval::{Operand, Values};
@@ -45,6 +45,10 @@ impl Atom for Exp {
 
 pub(crate) struct Log(pub(crate) Expr);
 
+impl Log {
+    pub(crate) const DOMAIN: ElementwiseDomain = ElementwiseDomain::Positive;
+}
+
 impl Atom for Log {
     fn args(&self) -> &[Expr] {
         std::slice::from_ref(&self.0)
@@ -71,7 +75,7 @@ impl Atom for Log {
     }
 
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
-        Some(crate::expr::eval::all_entries(&values[0], in_log_domain))
+        Some(Self::DOMAIN.contains_all(&values[0]))
     }
 
     fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
@@ -80,6 +84,10 @@ impl Atom for Log {
 }
 
 pub(crate) struct Entropy(pub(crate) Expr);
+
+impl Entropy {
+    pub(crate) const DOMAIN: ElementwiseDomain = ElementwiseDomain::Nonnegative;
+}
 
 impl Atom for Entropy {
     fn args(&self) -> &[Expr] {
@@ -107,10 +115,7 @@ impl Atom for Entropy {
     }
 
     fn in_domain(&self, values: &[Array]) -> Option<bool> {
-        Some(crate::expr::eval::all_entries(
-            &values[0],
-            in_entropy_domain,
-        ))
+        Some(Self::DOMAIN.contains_all(&values[0]))
     }
 
     fn requires_affine(&self, _: usize) -> bool {
@@ -147,16 +152,9 @@ pub fn log(x: &Expr) -> Expr {
 /// Elementwise entropy `-x * log(x)`.
 ///
 /// Concave for affine `x`, with domain `x >= 0`. By continuity, `entropy(0) = 0`.
+/// [`Expr::value`] returns negative infinity for negative entries.
 pub fn entropy(x: &Expr) -> Expr {
     Expr::atom(Entropy(x.clone()))
-}
-
-fn in_log_domain(x: f64) -> bool {
-    x > 0.0
-}
-
-fn in_entropy_domain(x: f64) -> bool {
-    x >= 0.0
 }
 
 fn eval_exp(x: Array) -> Array {
@@ -168,7 +166,15 @@ fn eval_log(x: Array) -> Array {
 }
 
 fn eval_entropy(x: Array) -> Array {
-    eval_elementwise(x, |x| if x <= 0.0 { 0.0 } else { -x * x.ln() })
+    eval_elementwise(x, |x| {
+        if x < 0.0 {
+            f64::NEG_INFINITY
+        } else if x == 0.0 {
+            0.0
+        } else {
+            -x * x.ln()
+        }
+    })
 }
 
 #[cfg(test)]
@@ -176,7 +182,7 @@ mod tests {
     use super::*;
     use crate::Result;
     use crate::expr::constant;
-    use crate::expr::eval::tests::make_var_scalar;
+    use crate::expr::eval::tests::{make_var_scalar, make_var_vec};
     use crate::expr::eval::{ConstantEvaluation, evaluate_constant};
 
     #[test]
@@ -188,6 +194,22 @@ mod tests {
         let l = log(&x);
         let lv = l.value(&ctx)?.as_scalar()?;
         assert!(lv.abs() < 1e-10);
+        Ok(())
+    }
+
+    #[test]
+    fn entropy_evaluates_each_entry_at_the_supplied_point() -> Result<()> {
+        let (x, ctx) = make_var_vec(vec![-1.0, -0.0, 0.0, 0.5]);
+        let h = entropy(&x);
+        let values = h.value(&ctx)?;
+        assert_eq!(values[(0, 0)], f64::NEG_INFINITY);
+        assert_eq!(values[(1, 0)], 0.0);
+        assert_eq!(values[(2, 0)], 0.0);
+        approx::assert_abs_diff_eq!(values[(3, 0)], 0.5 * 2.0_f64.ln(), epsilon = 1e-12);
+        assert_eq!(crate::sum(&h).value(&ctx)?.as_scalar()?, f64::NEG_INFINITY);
+
+        let (x, ctx) = make_var_scalar(f64::NAN);
+        assert!(entropy(&x).value(&ctx)?.as_scalar()?.is_nan());
         Ok(())
     }
 

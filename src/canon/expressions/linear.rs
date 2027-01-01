@@ -111,16 +111,15 @@ impl LinExpr {
         !self.may_cancel && self.is_constant()
     }
 
+    /// Rounding can erase a nonzero term or leave a residual after cancellation.
+    pub(in crate::canon) fn has_reliable_entries(&self) -> bool {
+        !self.may_cancel && !self.rounded_offset && !self.rounded_coeffs && self.is_finite()
+    }
+
     /// A fixed nonzero offset in a row with no variable terms prevents the
     /// whole vector from vanishing, even when other rows have unknown signs.
     pub(in crate::canon) fn has_fixed_nonzero_entry(&self) -> bool {
-        // A rounded cancellation can leave a residual in an otherwise empty row.
-        if self.size() <= 1
-            || self.may_cancel
-            || self.rounded_offset
-            || self.rounded_coeffs
-            || !self.is_finite()
-        {
+        if self.size() <= 1 || !self.has_reliable_entries() {
             return false;
         }
         let mut fixed: Vec<_> = self.constant.iter().map(|&v| v != 0.0).collect();
