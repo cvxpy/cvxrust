@@ -89,6 +89,74 @@ fn shared_sums_reuse_elementwise_cones_and_input_bounds() -> Result<()> {
 }
 
 #[test]
+fn exponential_batch_omits_zero_coefficients() -> Result<()> {
+    let x = variable(3);
+    let y = variable(3);
+    let data = Problem::minimize(sum(&exp(&(&x + 0.0 * &y)))).compile()?;
+    // Keep all three cones, but the zero weight contributes no entries to A.
+    assert_eq!(data.cones()[1..], [Cone::Exponential; 3]);
+    assert_eq!(data.a().nnz(), 9);
+    Ok(())
+}
+
+#[test]
+fn power_batches_preserve_exponents_and_coordinate_order() -> Result<()> {
+    let x = variable(2);
+    for (p, alpha, expected) in [
+        (0.5, 0.5, [2., 1., 5., 3., 1., 7.]),
+        (1.5, 2. / 3., [5., 1., 2., 7., 1., 3.]),
+        (2., 0.5, [5., 1., 2., 7., 1., 3.]),
+        (-0.5, 1. / 3., [2., 5., 1., 3., 7., 1.]),
+        (-2., 1. / 3., [5., 2., 1., 7., 3., 1.]),
+    ] {
+        let objective = sum(&power(&x, p));
+        let problem = if p == 0.5 {
+            Problem::maximize(objective)
+        } else {
+            Problem::minimize(objective)
+        };
+        let data = problem.compile()?;
+        let [.., Cone::Power(first), Cone::Power(second)] = data.cones() else {
+            panic!("expected two power cones for p = {p}");
+        };
+        assert_abs_diff_eq!(*first, alpha);
+        assert_abs_diff_eq!(*second, alpha);
+
+        // Evaluate the final two triples at x = [2, 3], t = [5, 7].
+        let primal = nalgebra::DVector::from_vec(vec![2., 3., 5., 7.]);
+        let slack = nalgebra::DVector::from_column_slice(data.b()) - data.a() * primal;
+        assert_abs_diff_eq!(&slack.as_slice()[slack.len() - 6..], expected.as_slice());
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_elementwise_cones_preserve_bound_duals() -> Result<()> {
+    let x = variable(3);
+    let c = [0.25_f64, 0.5, 1.0];
+    let lower = x.ge(c.to_vec());
+    let compiled = Problem::minimize(sum(&exp(&x)) + sum(&power(&x, 1.5)))
+        .subject_to([lower.clone()])
+        .compile()?;
+    let solution = compiled.solve_with(Settings {
+        tol_gap_abs: 1e-10,
+        tol_gap_rel: 1e-10,
+        ..Settings::default()
+    })?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    let primal = x.value(&solution)?;
+    let dual = lower.dual_value(&solution)?;
+    let raw = &compiled.raw_duals(&solution)?[compiled.constraint_rows(0).unwrap()];
+    for (i, v) in c.into_iter().enumerate() {
+        let slope = v.exp() + 1.5 * v.sqrt();
+        assert_abs_diff_eq!(primal[(i, 0)], v, epsilon = TOL);
+        assert_abs_diff_eq!(dual[(i, 0)], slope, epsilon = TOL);
+        assert_abs_diff_eq!(raw[i], slope, epsilon = TOL);
+    }
+    Ok(())
+}
+
+#[test]
 fn log_sum_exp_and_logistic_share_cones_and_preserve_duals() -> Result<()> {
     let x = variable(3);
     let t = variable(());

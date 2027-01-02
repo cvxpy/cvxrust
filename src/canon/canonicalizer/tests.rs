@@ -12,7 +12,7 @@ use crate::atoms::{
     sum, sum_axis, sum_squares, vstack,
 };
 use crate::expr::{AxisIndex, VariableBuilder, constant, variable};
-use crate::solver::stuff_problem;
+use crate::solver::{Cone, stuff_problem};
 use crate::sparse::{csc_to_dense, dense_to_csc};
 
 fn sign_attribute_domain_contains(result: &CanonResult, id: ExprId, value: f64) -> bool {
@@ -88,6 +88,37 @@ fn test_sign_attribute_shared_domains_preserve_later_bounds() {
 }
 
 #[test]
+fn sum_exp_keeps_linear_sparse_storage() {
+    for n in [64, 128, 256, 512] {
+        let x = variable(n);
+        let result = canonicalize(&sum(&exp(&x)), true, &mut CanonState::default());
+        let [
+            ConeConstraint::Nonnegative { a },
+            ConeConstraint::Exponential { x: input, y, z },
+        ] = result.constraints.as_slice()
+        else {
+            panic!("expected one bound and one exponential batch");
+        };
+        // A separate sparse row per entry would repeat n + 1 offsets per row.
+        let offsets: usize = [a, input, y, z]
+            .iter()
+            .flat_map(|expr| expr.coeffs.values())
+            .map(|block| block.col_offsets().len())
+            .sum();
+        assert_eq!(offsets, 3 * (n + 1));
+
+        let mut vars = vec![(x.id(), x.shape())];
+        vars.extend(result.aux_vars);
+        let data = stuff_problem(&result.expr.into_quadratic(), &result.constraints, &vars);
+        assert_eq!(data.a.nrows(), 4 * n);
+        assert_eq!(data.a.ncols(), 2 * n);
+        assert_eq!(data.a.nnz(), 3 * n);
+        assert_eq!(data.cones[0], Cone::Nonnegative(n));
+        assert_eq!(data.cones[1..], vec![Cone::Exponential; n]);
+    }
+}
+
+#[test]
 fn discarded_square_root_keeps_its_exponential_input() {
     let x = variable(());
     let root = sqrt(&(-exp(&x)));
@@ -133,36 +164,38 @@ fn discarded_entries_retain_their_domain_cones() {
     };
 
     // At the zero entry, solver tolerances can obscure infeasibility.
+    let check = |input: &LinExpr, ones: &LinExpr, bound: &LinExpr| {
+        assert_eq!(input.size(), 2);
+        assert!(!input.is_constant());
+        for block in input.coeffs.values() {
+            assert!(
+                block
+                    .triplet_iter()
+                    .all(|(row, _, v)| row == 0 || *v == 0.0)
+            );
+        }
+        assert_abs_diff_eq!(input.constant[1], 0.0);
+        assert!(ones.is_constant());
+        assert_abs_diff_eq!(ones.constant.as_slice(), &[1.0, 1.0][..]);
+        let coeff = bound.coeffs.values().next().unwrap();
+        assert_abs_diff_eq!(csc_to_dense(coeff), DMatrix::identity(2, 2));
+    };
     for input in [exact, column, row, masked] {
         for expr in discard(&log(&input)) {
             let result = canonicalize(&expr, true, &mut CanonState::default());
-            let [
-                ConeConstraint::Exponential { z: first, .. },
-                ConeConstraint::Exponential { x, y, z },
-            ] = result.constraints.as_slice()
-            else {
-                panic!("expected one exponential cone per entry");
+            let [ConeConstraint::Exponential { x, y, z }] = result.constraints.as_slice() else {
+                panic!("expected a batch of exponential cones");
             };
-            assert!(!first.is_constant());
-            assert!(!x.is_constant() && y.is_constant() && z.is_constant());
-            assert_abs_diff_eq!(y.constant[0], 1.0);
-            assert_abs_diff_eq!(z.constant[0], 0.0);
+            check(z, y, x);
         }
 
         for expr in discard(&power(&input, -1.0)) {
             let result = canonicalize(&expr, true, &mut CanonState::default());
-            let [
-                ..,
-                ConeConstraint::Power { x: first, .. },
-                ConeConstraint::Power { x, y, z, alpha },
-            ] = result.constraints.as_slice()
+            let [.., ConeConstraint::Power { x, y, z, alpha }] = result.constraints.as_slice()
             else {
-                panic!("expected one power cone per entry");
+                panic!("expected a batch of power cones");
             };
-            assert!(!first.is_constant());
-            assert!(x.is_constant() && !y.is_constant() && z.is_constant());
-            assert_abs_diff_eq!(x.constant[0], 0.0);
-            assert_abs_diff_eq!(z.constant[0], 1.0);
+            check(x, z, y);
             assert_abs_diff_eq!(*alpha, 0.5);
         }
     }

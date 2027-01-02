@@ -29,9 +29,7 @@ impl Canonicalize for atoms::Power {
         // Lower the operand even for x^0 to preserve its domain constraints.
         let cx = args.linear();
         if kind == PowerKind::Zero {
-            let mut ones = LinExpr::zeros(cx.shape);
-            ones.constant.fill(1.0);
-            return CanonExpr::Linear(ones);
+            return CanonExpr::Linear(LinExpr::ones(cx.shape));
         }
 
         if kind == PowerKind::Convex {
@@ -50,46 +48,20 @@ impl Canonicalize for atoms::Power {
         };
         let t = ctx.new_aux_var(cx.shape.clone(), sign);
 
-        // Add one power cone constraint per element
-        let n = cx.size();
-        for i in 0..n {
-            let xi = cx.element(i);
-            let ti = t.element(i);
-            let one_scalar = LinExpr::scalar(1.0);
-
-            let cone = match kind {
-                // (x, 1, t) in K_pow(p) means 0 <= t <= x^p.
-                PowerKind::Concave => ConeConstraint::Power {
-                    x: xi,
-                    y: one_scalar,
-                    z: ti,
-                    alpha: p,
-                },
-                // (t, 1, x) in K_pow(1/p) means t >= |x|^p.
-                PowerKind::Even | PowerKind::Convex => ConeConstraint::Power {
-                    x: ti,
-                    y: one_scalar,
-                    z: xi,
-                    alpha: 1.0 / p,
-                },
-                // Choose the smaller exponent to keep alpha strictly below 1.
-                // Both orientations express t * x^(-p) >= 1.
-                PowerKind::Negative if p >= -1.0 => ConeConstraint::Power {
-                    x: xi,
-                    y: ti,
-                    z: one_scalar,
-                    alpha: -p / (1.0 - p),
-                },
-                PowerKind::Negative => ConeConstraint::Power {
-                    x: ti,
-                    y: xi,
-                    z: one_scalar,
-                    alpha: 1.0 / (1.0 - p),
-                },
-                PowerKind::Zero | PowerKind::Identity => unreachable!(),
-            };
-            ctx.constraints.push(cone);
-        }
+        let ones = LinExpr::ones(cx.shape.clone());
+        let (x, y, z, alpha) = match kind {
+            // (x, 1, t) in K_pow(p) means 0 <= t <= x^p.
+            PowerKind::Concave => (cx, ones, t.clone(), p),
+            // (t, 1, x) in K_pow(1/p) means t >= |x|^p.
+            PowerKind::Even | PowerKind::Convex => (t.clone(), ones, cx, 1.0 / p),
+            // Choose the smaller exponent to keep alpha strictly below 1.
+            // Both orientations express t * x^(-p) >= 1.
+            PowerKind::Negative if p >= -1.0 => (cx, t.clone(), ones, -p / (1.0 - p)),
+            PowerKind::Negative => (t.clone(), cx, ones, 1.0 / (1.0 - p)),
+            PowerKind::Zero | PowerKind::Identity => unreachable!(),
+        };
+        ctx.constraints
+            .push(ConeConstraint::Power { x, y, z, alpha });
 
         CanonExpr::Linear(t)
     }

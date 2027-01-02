@@ -16,31 +16,24 @@ impl CanonContext<'_> {
         &mut self,
         mut args: CanonArgs<'_>,
         sign: AuxSign,
-        coordinates: impl Fn(LinExpr, LinExpr, LinExpr) -> (LinExpr, LinExpr, LinExpr),
+        coordinates: impl FnOnce(LinExpr, LinExpr, LinExpr) -> (LinExpr, LinExpr, LinExpr),
     ) -> CanonExpr {
         let input = args.linear();
         let t = self.new_shared_aux_var(args.shared_id, input.shape.clone(), sign);
-        self.push_exponential_cones(&input, &t, coordinates);
+        let (x, y, z) = coordinates(input, t.clone(), LinExpr::ones(t.shape.clone()));
+        self.constraints
+            .push(ConeConstraint::Exponential { x, y, z });
         CanonExpr::Linear(t)
-    }
-
-    fn push_exponential_cones(
-        &mut self,
-        input: &LinExpr,
-        t: &LinExpr,
-        coordinates: impl Fn(LinExpr, LinExpr, LinExpr) -> (LinExpr, LinExpr, LinExpr),
-    ) {
-        for i in 0..input.size() {
-            let (x, y, z) = coordinates(input.element(i), t.element(i), LinExpr::scalar(1.0));
-            self.constraints
-                .push(ConeConstraint::Exponential { x, y, z });
-        }
     }
 
     // These bounds are internal to a single reduction. Only its output is shared.
     fn exp_bound(&mut self, x: LinExpr) -> LinExpr {
         let u = self.new_aux_var(x.shape.clone(), AuxSign::Free);
-        self.push_exponential_cones(&x, &u, |x, u, one| (x, one, u));
+        self.constraints.push(ConeConstraint::Exponential {
+            x,
+            y: LinExpr::ones(u.shape.clone()),
+            z: u.clone(),
+        });
         u
     }
 }

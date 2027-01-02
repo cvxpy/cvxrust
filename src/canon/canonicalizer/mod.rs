@@ -31,6 +31,9 @@ mod structural;
 mod tests;
 
 /// A cone constraint in standard form: `A x + b in K`.
+///
+/// Exponential and power constraints hold equally sized coordinates.
+/// Each column-major entry defines one three-dimensional cone.
 #[derive(Debug, Clone)]
 pub enum ConeConstraint {
     /// Zero cone: `A x + b = 0` (equality).
