@@ -329,7 +329,8 @@ fn matrix_duals_follow_column_major_order_across_cone_groups() -> Result<()> {
     let x = VariableBuilder::new((2, 2)).nonneg().build();
     let t = variable(());
     let weights = DMatrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]);
-    let lower = x.ge(1.0);
+    let bounds = DMatrix::from_vec(2, 2, vec![2.0, 1.0, 4.0, 3.0]);
+    let lower = x.ge(bounds.clone());
     let equality = t.eq(2.0);
     let problem = Problem::minimize(sum(&(&x * constant(weights.clone()))) + &t)
         .subject_to([lower.clone()])
@@ -351,9 +352,14 @@ fn matrix_duals_follow_column_major_order_across_cone_groups() -> Result<()> {
     let raw = compiled.raw_duals(&solution)?;
     assert_abs_diff_eq!(t.value(&solution)?.as_scalar()?, 2.0, epsilon = 1e-6);
     assert_abs_diff_eq!(slack[0], 0.0, epsilon = 1e-6);
-    // At x_i = 1 the explicit lower bounds are tight and the sign bounds are slack.
+    // The explicit bounds are tight. The sign bounds have slack equal to x.
+    let mut sign_slacks = bounds.iter().copied();
     for i in 1..slack.len() {
-        let expected = if rows.contains(&i) { 0.0 } else { 1.0 };
+        let expected = if rows.contains(&i) {
+            0.0
+        } else {
+            sign_slacks.next().unwrap()
+        };
         assert_abs_diff_eq!(slack[i], expected, epsilon = 1e-6);
         assert!(raw[i] >= -1e-6);
         assert_abs_diff_eq!(slack[i] * raw[i], 0.0, epsilon = 1e-6);
@@ -363,7 +369,7 @@ fn matrix_duals_follow_column_major_order_across_cone_groups() -> Result<()> {
     assert_eq!(dual.shape(), Shape::matrix(2, 2));
     let lower_dual = &raw[rows];
     for (i, &weight) in weights.iter().enumerate() {
-        assert_abs_diff_eq!(primal[(i % 2, i / 2)], 1.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(primal[(i % 2, i / 2)], bounds[i], epsilon = 1e-6);
         assert_abs_diff_eq!(dual[(i % 2, i / 2)], weight, epsilon = 1e-6);
         assert_abs_diff_eq!(lower_dual[i], weight, epsilon = 1e-6);
     }
