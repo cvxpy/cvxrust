@@ -102,12 +102,12 @@ cargo doc --open
 - Element-wise: `abs`, `pos`, `neg_part`, `exp`, `logistic`
 - Aggregation: `maximum`, `log_sum_exp`
 - Quadratic: `quad_form` (PSD), `sum_squares`, `quad_over_lin`
-- Powers: `power` (`p > 1` or `p < 0`)
+- Powers: `power` (`p > 1` or `p < 0`), `inv_pos`
 
 ### Concave Atoms
 - Aggregation: `minimum`
 - Quadratic: `quad_form` (NSD)
-- Logarithmic: `log`, `entropy`
+- Logarithmic: `log`, `log1p`, `entropy`
 - Powers: `power` (`0 < p < 1`), `sqrt`
 
 ## Variable Construction

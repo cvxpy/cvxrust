@@ -165,6 +165,42 @@ impl Atom for Log {
     }
 }
 
+pub(crate) struct Log1p(Expr);
+
+impl Atom for Log1p {
+    fn args(&self) -> &[Expr] {
+        std::slice::from_ref(&self.0)
+    }
+
+    fn name(&self) -> &'static str {
+        "log1p"
+    }
+
+    fn shape(&self) -> ShapeRule<'_> {
+        ShapeRule::Same(&self.0)
+    }
+
+    fn sign(&self) -> Request<Sign, SignRule> {
+        Request::Operands(SignRule::Preserve)
+    }
+
+    fn curvature(&self) -> Curvature {
+        Curvature::Concave
+    }
+
+    fn monotonicity(&self, _: usize, _: &mut dyn FnMut(&Expr) -> Sign) -> Monotonicity {
+        Monotonicity::INCREASING
+    }
+
+    fn in_domain(&self, values: &[Array]) -> Option<bool> {
+        Some(crate::expr::eval::all_entries(&values[0], |x| x > -1.0))
+    }
+
+    fn numeric(&self, value: &mut Values<'_>) -> crate::Result<Operand> {
+        Ok(eval_elementwise(value(&self.0)?.value, f64::ln_1p).into())
+    }
+}
+
 pub(crate) struct Entropy(pub(crate) Expr);
 
 impl Atom for Entropy {
@@ -258,6 +294,13 @@ pub fn log(x: &Expr) -> Expr {
     Expr::atom(Log(x.clone()))
 }
 
+/// Elementwise natural logarithm `log(1 + x)`, evaluated accurately near zero.
+///
+/// Concave and increasing for `x > -1`. Preserves the sign of `x`.
+pub fn log1p(x: &Expr) -> Expr {
+    Expr::atom(Log1p(x.clone()))
+}
+
 /// Elementwise entropy `-x * log(x)`.
 ///
 /// Concave for affine `x`, with domain `x >= 0`. By continuity, `entropy(0) = 0`.
@@ -348,6 +391,24 @@ mod tests {
         let l = log(&x);
         let lv = l.value(&ctx)?.as_scalar()?;
         assert!(lv.abs() < 1e-10);
+        Ok(())
+    }
+
+    #[test]
+    fn log1p_evaluates_and_folds_accurately_near_zero_and_minus_one() -> Result<()> {
+        let ctx = TestCtx::default();
+        for (x, expected) in [
+            (1e-18, 1e-18),
+            (-1e-18, -1e-18),
+            ((-1.0_f64).next_up(), -53.0 * LN_2),
+        ] {
+            let expr = log1p(&constant(x));
+            let direct = expr.value(&ctx)?.as_scalar()?;
+            let compiled = Problem::minimize(expr).compile()?;
+            for value in [direct, compiled.objective_offset()] {
+                assert_relative_eq!(value, expected, epsilon = 0.0, max_relative = 1e-12);
+            }
+        }
         Ok(())
     }
 

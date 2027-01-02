@@ -105,6 +105,35 @@ pub fn sqrt(x: &Expr) -> Expr {
     power(x, 0.5)
 }
 
+/// Elementwise reciprocal `1 / x` on the domain `x > 0`.
+///
+/// Convex and decreasing. Equivalent to [`power(x, -1.0)`](power).
+///
+/// Split a budget of two between two links with rates `log(1 + x_i)`.
+/// Sending one unit on each link takes the least total time at `x = [1, 1]`.
+/// The reciprocal requires each rate to be positive.
+///
+/// ```
+/// use cvxrust::prelude::*;
+/// # fn main() -> Result<()> {
+/// let x = variable(2);
+/// let time = sum(&inv_pos(&log1p(&x)));
+/// let solution = Problem::minimize(time)
+///     .subject_to([sum(&x).le(2.0)])
+///     .solve()?;
+/// assert_eq!(solution.status, SolveStatus::Optimal);
+/// assert!((solution.value.unwrap() - 2.0 / std::f64::consts::LN_2).abs() < 1e-6);
+/// # let allocation = x.value(&solution)?;
+/// # for i in 0..2 {
+/// #     assert!((allocation[(i, 0)] - 1.0).abs() < 1e-4);
+/// # }
+/// # Ok(())
+/// # }
+/// ```
+pub fn inv_pos(x: &Expr) -> Expr {
+    power(x, -1.0)
+}
+
 fn eval_power(x: Array, p: f64) -> Array {
     eval_elementwise(x, |x| x.powf(p))
 }
@@ -112,7 +141,26 @@ fn eval_power(x: Array, p: f64) -> Array {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expr::eval::tests::make_var_vec;
+    use crate::constant;
+    use crate::expr::eval::arr_to_dense;
+    use crate::expr::eval::tests::{TestCtx, make_var_vec};
+    use nalgebra::DMatrix;
+
+    #[test]
+    fn inv_pos_matches_power_minus_one() -> crate::Result<()> {
+        let ctx = TestCtx::default();
+        let matrix = DMatrix::from_vec(2, 3, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        for x in [constant(2.0), constant(vec![0.5, 3.0]), constant(matrix)] {
+            let reciprocal = inv_pos(&x);
+            assert_eq!(reciprocal.shape(), x.shape());
+            approx::assert_abs_diff_eq!(
+                arr_to_dense(reciprocal.value(&ctx)?),
+                arr_to_dense(power(&x, -1.0).value(&ctx)?),
+                epsilon = 1e-12
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn powers_apply_entrywise() -> crate::Result<()> {

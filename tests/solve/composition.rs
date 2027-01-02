@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use cvxrust::Cone;
 use cvxrust::prelude::*;
+use std::f64::consts::LN_2;
 
 use super::{TOL, assert_infeasible};
 
@@ -168,14 +169,38 @@ fn shared_exponential_preserves_constraint_duals_across_compilations() -> Result
 }
 
 #[test]
+fn log1p_and_inv_pos_bounds_match_direct_evaluation() -> Result<()> {
+    let x = variable(());
+    let t = variable(());
+    let rate = log1p(&x);
+    let reciprocal = inv_pos(&x);
+    let maximize = Problem::maximize(t.clone()).subject_to([t.le(&rate), x.le(-0.5)]);
+    let minimize = Problem::minimize(t.clone()).subject_to([t.ge(&reciprocal), x.le(2.0)]);
+    for (problem, f, point, expected) in [
+        (maximize, rate, -0.5, -LN_2),
+        (minimize, reciprocal, 2.0, 0.5),
+    ] {
+        let solution = problem.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(x.value(&solution)?.as_scalar()?, point, epsilon = 1e-6);
+        let bound = t.value(&solution)?.as_scalar()?;
+        assert_abs_diff_eq!(bound, expected, epsilon = 1e-6);
+        assert_abs_diff_eq!(solution.value.unwrap(), bound, epsilon = 1e-6);
+        assert_abs_diff_eq!(bound, f.value(&solution)?.as_scalar()?, epsilon = 1e-6);
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_log_and_entropy_bounds_can_be_negative() -> Result<()> {
     let x = variable(());
     let t = variable(());
     for (f, point, value) in [
-        (log(&x), 0.5, 0.5_f64.ln()),
-        (entropy(&x), 2.0, -2.0 * 2.0_f64.ln()),
+        (log(&x), 0.5, -LN_2),
+        (log1p(&x), -0.5, -LN_2),
+        (entropy(&x), 2.0, -2.0 * LN_2),
     ] {
-        // At either point f < 0, so the smallest feasible t is -f.
+        // At each point f < 0, so the smallest feasible t is -f.
         let compiled = Problem::maximize(&f - &t)
             .subject_to([x.eq(point), pos(&(-&f)).le(&t)])
             .compile()?;

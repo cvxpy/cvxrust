@@ -18,6 +18,10 @@ fn numerical_values_and_constant_domains_are_distinct() -> Result<()> {
         (entropy(&constant(-1.0)), f64::NEG_INFINITY),
         (entropy(&constant(-tiny)), f64::NEG_INFINITY),
         (log(&constant(0.0)), f64::NEG_INFINITY),
+        (log1p(&constant(-1.0)), f64::NEG_INFINITY),
+        (log1p(&constant(-2.0)), f64::NAN),
+        (inv_pos(&constant(0.0)), f64::INFINITY),
+        (inv_pos(&constant(-2.0)), -0.5),
         (power(&constant(-2.0), 3.0), -8.0),
         (power(&constant(0.0), -1.0), f64::INFINITY),
         (
@@ -30,7 +34,12 @@ fn numerical_values_and_constant_domains_are_distinct() -> Result<()> {
         let solution = problem.solve()?;
         assert_eq!(solution.status, SolveStatus::Infeasible);
         let value = expr.value(&solution)?.as_scalar()?;
-        approx::assert_relative_eq!(value, expected, epsilon = 1e-12);
+        if expected.is_nan() {
+            assert!(value.is_nan());
+        } else {
+            approx::assert_relative_eq!(value, expected, epsilon = 1e-12);
+        }
+        assert_infeasible(Problem::minimize(0.0 * expr));
     }
     Ok(())
 }
@@ -61,9 +70,15 @@ fn sparse_domain_checks_include_implicit_zeros() -> Result<()> {
     let solution = Problem::maximize(sum(&entropy(&x))).solve()?;
     assert_eq!(solution.status, SolveStatus::Optimal);
     assert!(solution.value.unwrap().abs() < TOL);
+    let compiled = Problem::minimize(sum(&log1p(&x))).compile()?;
+    approx::assert_abs_diff_eq!(
+        compiled.objective_offset(),
+        2.0 * std::f64::consts::LN_2,
+        epsilon = TOL
+    );
     for (expr, at_zero, at_one) in [
         (log(&x), f64::NEG_INFINITY, 0.0),
-        (power(&x, -1.0), f64::INFINITY, 1.0),
+        (inv_pos(&x), f64::INFINITY, 1.0),
     ] {
         let values = expr.value(&solution)?;
         assert_eq!(values[(0, 1)], at_zero);
@@ -76,12 +91,13 @@ fn sparse_domain_checks_include_implicit_zeros() -> Result<()> {
 #[test]
 fn unselected_entries_must_belong_to_the_atom_domain() {
     let x = variable(());
-    let input = vstack(vec![x.clone(), constant(-1.0)]);
+    let input = vstack(vec![x.clone(), constant(-2.0)]);
     for expr in [
         -log(&input),
+        -log1p(&input),
         -entropy(&input),
         -sqrt(&input),
-        power(&input, -1.0),
+        inv_pos(&input),
         power(&input, 3.0),
     ] {
         assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([x.eq(1.0)]));
@@ -91,14 +107,17 @@ fn unselected_entries_must_belong_to_the_atom_domain() {
 #[test]
 fn strict_domains_survive_zero_weights_and_powers() -> Result<()> {
     let x = VariableBuilder::new(()).nonpos().build();
-    for (expr, cone) in [
-        (log(&x), Cone::Exponential),
-        (power(&x, -1.0), Cone::Power(0.5)),
+    for (expr, cone, boundary) in [
+        (log(&x), Cone::Exponential, 0.0),
+        (log1p(&x), Cone::Exponential, -1.0),
+        (inv_pos(&x), Cone::Power(0.5), 0.0),
     ] {
         for unused in [0.0 * &expr, power(&expr, 0.0)] {
             let problem = Problem::minimize(unused);
             assert!(problem.compile()?.cones().contains(&cone));
-            assert_infeasible(problem.subject_to([x.eq(-1.0)]));
+            let at_boundary = problem.clone().subject_to([x.eq(boundary)]);
+            assert!(at_boundary.compile()?.cones().contains(&cone));
+            assert_infeasible(problem.subject_to([x.eq(-2.0)]));
         }
     }
 
@@ -117,6 +136,8 @@ fn square_root_enforces_nonnegative_inputs() -> Result<()> {
     for expr in [
         -sqrt(&negative),
         0.0 * sqrt(&negative),
+        0.0 * log1p(&sqrt(&negative)),
+        0.0 * inv_pos(&sqrt(&negative)),
         power(&sqrt(&negative), 0.0),
         -index(&sqrt(&vstack(vec![x.clone(), negative])), 0),
     ] {
