@@ -18,10 +18,13 @@ use crate::dcp::sign::{add_sign, mul_sign};
 use crate::expr::eval::{ConstantEvaluation, evaluate_for_canonicalization};
 use crate::expr::{Array, Expr, ExprId, ExprKind, Shape};
 
-mod affine;
-mod nonlinear;
+mod arithmetic;
+mod exponential;
+mod norms;
+mod piecewise;
+mod power;
 mod quadratic;
-mod stacking;
+mod reductions;
 mod structural;
 
 #[cfg(test)]
@@ -339,6 +342,13 @@ impl<'a> CanonContext<'a> {
             });
         (strict_term && matches!(self.affine_sign(x), Sign::Nonnegative | Sign::Nonpositive))
             || (nonzero_offset && x.has_fixed_nonzero_entry())
+    }
+
+    fn positive_part_epigraph(&mut self, x: &LinExpr) -> LinExpr {
+        let t = self.new_aux_var(x.shape.clone(), AuxSign::Nonnegative);
+        self.constraints
+            .push(ConeConstraint::Nonnegative { a: t.add(&x.neg()) });
+        t
     }
 
     /// A norm or squared norm bound is positive if its input cannot vanish.
