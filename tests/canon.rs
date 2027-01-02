@@ -246,41 +246,39 @@ fn shared_square_uses_native_and_conic_forms_in_one_objective() -> Result<()> {
     Ok(())
 }
 
-/// `sum_squares(A x - b)` must be canonicalized as `||r||^2`, not `||r||_2`.
-/// The old bug used a plain SOC `||r||_2 <= t`, which minimized the L2 norm
-/// instead of its square, causing `solution.value` to be off by a square root.
-
 #[test]
 fn test_sum_squares_scalar_constrained() -> Result<()> {
-    // minimize (x - 3)^2  s.t.  x <= 1
-    // True optimum: x^* = 1,  obj^* = (1 - 3)^2 = 4
-    // Old bug would report: |1 - 3| = 2
+    // At x^* = 1, the multiplier for x <= 1 is -2(x^* - 3) = 4.
+    // Minimizing the unsquared norm gives the same x^* but a multiplier of 1.
     let x = variable(());
-    let residual = x.clone() - constant(3.0);
-
-    let sol = Problem::minimize(sum_squares(&residual))
-        .subject_to([constraint!(x <= 1.0)])
-        .solve()
-        .unwrap();
+    let residual = &x - constant(3.0);
+    let upper = x.le(1.0);
+    let compiled = Problem::minimize(sum_squares(&residual))
+        .subject_to([upper.clone()])
+        .compile()?;
+    let sol = compiled.solve()?;
     assert_eq!(sol.status, SolveStatus::Optimal);
+
+    assert_eq!(
+        compiled.variable_columns(x.id()),
+        Some(0..compiled.a().ncols())
+    );
+    assert_eq!(compiled.cones(), &[Cone::Nonnegative(1)]);
+    let primal = x.value(&sol)?.as_scalar()?;
+    let slack = compiled.b()[0] - DMatrix::from(compiled.a())[(0, 0)] * primal;
+    let dual = upper.dual_value(&sol)?.as_scalar()?;
+    assert_abs_diff_eq!(primal, 1.0, epsilon = TOL);
+    assert_abs_diff_eq!(slack, 1.0 - primal, epsilon = TOL);
+    assert!(slack >= -TOL);
+    assert_abs_diff_eq!(dual, 4.0, epsilon = TOL);
+    assert_abs_diff_eq!(slack * dual, 0.0, epsilon = TOL);
 
     let reported = sol.value.unwrap();
     let eval_sq = sum_squares(&residual).value(&sol)?.as_scalar()?;
     let eval_norm = norm2(&residual).value(&sol)?.as_scalar()?;
-
-    assert!(
-        (reported - 4.0).abs() < TOL,
-        "objective should be 4.0, got {reported}"
-    );
-    assert!(
-        (reported - eval_sq).abs() < TOL,
-        "reported obj must equal sum_squares evaluated at solution"
-    );
-    assert!((eval_norm - 2.0).abs() < TOL);
-    assert!(
-        (reported - eval_norm).abs() > 0.5,
-        "objective must not equal the L2 norm (old bug)"
-    );
+    assert_abs_diff_eq!(reported, 4.0, epsilon = TOL);
+    assert_abs_diff_eq!(eval_sq, 4.0, epsilon = TOL);
+    assert_abs_diff_eq!(eval_norm, 2.0, epsilon = TOL);
     Ok(())
 }
 
@@ -358,18 +356,15 @@ fn test_sum_squares_matmul_constrained() -> Result<()> {
 
 #[test]
 fn test_sum_squares_constraint_uses_square_not_norm() -> Result<()> {
-    // maximize x  s.t.  x^2 <= 4, x >= 0
-    // True optimum: x^* = 2. Old bug modeled |x| <= 4 and allowed x^* = 4.
     let x = variable(());
-
-    let sol = Problem::maximize(x.clone())
-        .subject_to([sum_squares(&x).le(4.0), x.ge(0.0)])
-        .solve()
-        .expect("problem should solve");
-    assert_eq!(sol.status, SolveStatus::Optimal);
-
-    assert!((sol.value.unwrap() - 2.0).abs() < TOL);
-    assert!((x.value(&sol)?.as_scalar()? - 2.0).abs() < TOL);
+    for (f, expected) in [(sum_squares(&x), 2.0), (norm2(&x), 4.0)] {
+        let sol = Problem::maximize(x.clone())
+            .subject_to([f.le(4.0), x.ge(0.0)])
+            .solve()?;
+        assert_eq!(sol.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(x.value(&sol)?.as_scalar()?, expected, epsilon = TOL);
+        assert_abs_diff_eq!(sol.value.unwrap(), expected, epsilon = TOL);
+    }
     Ok(())
 }
 
