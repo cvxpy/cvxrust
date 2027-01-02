@@ -18,7 +18,7 @@ mod structural;
 
 pub(crate) use arithmetic::{Add, MatMul, Mul, Neg, Promote, add_exprs, mul_exprs, sub_exprs};
 pub(crate) use atom::{Atom, ShapeRule};
-pub(crate) use exponential::{Entropy, Exp, Log};
+pub(crate) use exponential::{Entropy, Exp, Log, LogSumExp, Logistic};
 pub(crate) use norms::{Abs, MatrixNorm, Norm1, Norm2, NormInf};
 pub(crate) use piecewise::{Maximum, Minimum, NegPart, Pos};
 pub(crate) use power::Power;
@@ -32,7 +32,7 @@ pub use structural::{
     diag, flatten, hstack, index, index_col, reshape, select, slice, slice_cols, transpose, vstack,
 };
 
-pub use exponential::{entropy, exp, log};
+pub use exponential::{entropy, exp, log, log_sum_exp, logistic};
 pub use norms::{abs, norm, norm_fro, norm_inf, norm1, norm2};
 pub use piecewise::{maximum, minimum, neg_part, pos};
 pub use power::{power, sqrt};

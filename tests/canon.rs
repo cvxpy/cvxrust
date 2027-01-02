@@ -89,6 +89,48 @@ fn shared_sums_reuse_elementwise_cones_and_input_bounds() -> Result<()> {
 }
 
 #[test]
+fn log_sum_exp_and_logistic_share_cones_and_preserve_duals() -> Result<()> {
+    let x = variable(3);
+    let t = variable(());
+    // At the lower bound exp(x_i) = 1/4, so log_sum_exp(x) is negative.
+    let lower = x.ge(-4.0_f64.ln());
+    for (loss, count, value, gradient) in [
+        (log_sum_exp(&x), 3, 0.75_f64.ln(), 1.0 / 3.0),
+        (sum(&logistic(&x)), 6, 3.0 * 1.25_f64.ln(), 1.0 / 5.0),
+    ] {
+        // The epigraph variable checks the cone bound independently of loss.value().
+        let compiled = Problem::minimize(0.5 * (&loss + &t))
+            .subject_to([lower.clone(), loss.le(&t)])
+            .compile()?;
+        let exponentials = compiled.cones().iter().filter(|c| **c == Cone::Exponential);
+        assert_eq!(exponentials.count(), count);
+
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        assert_abs_diff_eq!(solution.value.unwrap(), value, epsilon = TOL);
+        assert_abs_diff_eq!(t.value(&solution)?.as_scalar()?, value, epsilon = TOL);
+        let dual = lower.dual_value(&solution)?;
+        for i in 0..3 {
+            assert_abs_diff_eq!(dual[(i, 0)], gradient, epsilon = TOL);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn log_sum_exp_and_logistic_keep_inner_domains_at_zero_weight() -> Result<()> {
+    let x = variable(2);
+    let input = -log(&x);
+    for loss in [log_sum_exp(&input), sum(&logistic(&input))] {
+        let solution = Problem::minimize(0.0 * loss)
+            .subject_to([x.eq(-1.0)])
+            .solve()?;
+        assert_eq!(solution.status, SolveStatus::Infeasible);
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_norm_doublings_reuse_one_bound() -> Result<()> {
     let x = variable(3);
     let fixed = |f| {

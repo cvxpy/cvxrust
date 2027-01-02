@@ -99,8 +99,8 @@ cargo doc --open
 
 ### Convex Atoms
 - Norms: `norm1`, `norm2`, `norm_inf`, `norm_fro`, `norm`
-- Element-wise: `abs`, `pos`, `neg_part`, `exp`
-- Aggregation: `maximum`
+- Element-wise: `abs`, `pos`, `neg_part`, `exp`, `logistic`
+- Aggregation: `maximum`, `log_sum_exp`
 - Quadratic: `quad_form` (PSD), `sum_squares`, `quad_over_lin`
 - Powers: `power` (`p > 1` or `p < 0`)
 
@@ -215,11 +215,12 @@ println!("Marginal cost of increasing return: {}", dual);
 
 ### Logistic Regression
 ```rust
-let theta = variable(n);
-// log(1 + exp(-y * X theta)) using log-sum-exp
-let solution = Problem::minimize(log_sum_exp_loss)
-    .subject_to([constraint!((norm2(&theta)) <= C)])
-    .solve()?;
+// Fit an intercept for labels in {-1, 1}. The optimal intercept is log(2).
+let labels = constant(vec![1.0, 1.0, -1.0]);
+let theta = variable(());
+let loss = sum(&logistic(&(-labels * &theta)));
+let solution = Problem::minimize(loss).solve()?;
+println!("Intercept = {}", theta.value(&solution)?.as_scalar()?);
 ```
 
 ## DCP Rules
