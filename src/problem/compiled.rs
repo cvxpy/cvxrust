@@ -221,7 +221,37 @@ mod tests {
     use crate::constraints::Constraint;
     use crate::expr::{constant, variable};
     use crate::solver::SolveStatus;
+    use approx::assert_abs_diff_eq;
     use nalgebra::DMatrix;
+
+    fn check_compiled_cost(problem: Problem, expected: f64) -> Result<()> {
+        let compiled = problem.compile()?;
+        let solution = solve(&compiled.data, &Settings::default())?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+
+        // The compiled cost includes auxiliary variables and the objective offset.
+        let cost = solution.value.unwrap();
+        let objective = &compiled.objective;
+        let signed_cost = if objective.is_minimize() { cost } else { -cost };
+        let recovered = finish_solution(solution, objective)?;
+        assert_abs_diff_eq!(signed_cost, expected, epsilon = 1e-6);
+        assert_abs_diff_eq!(signed_cost, recovered.value.unwrap(), epsilon = 1e-6);
+        Ok(())
+    }
+
+    #[test]
+    fn compiled_cost_matches_original_objective_at_the_same_point() -> Result<()> {
+        let x = variable(2);
+        let fixed = x.eq(vec![3.0, 4.0]);
+        for (problem, expected) in [
+            (Problem::minimize(norm2(&x)), 5.0),
+            (Problem::minimize(sum_squares(&x)), 25.0),
+            (Problem::maximize(constant(7.0) - norm2(&x)), 2.0),
+        ] {
+            check_compiled_cost(problem.subject_to([fixed.clone()]), expected)?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn primal_recovery_omits_all_auxiliary_variables() -> Result<()> {

@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 use approx::assert_abs_diff_eq;
 use cvxrust::prelude::*;
 use cvxrust::{CompiledProblem, Cone, ConstantInput};
-use nalgebra::DMatrix;
+use nalgebra::{DMatrix, DVector};
 use nalgebra_sparse::CscMatrix;
 
 #[test]
@@ -303,12 +303,34 @@ fn repeated_handles_require_occurrence_ids() -> Result<()> {
     Ok(())
 }
 
+// These models have no auxiliary columns. Reconstruct the full solver point
+// from the recovered variables in column-major order.
+fn compiled_slack(
+    compiled: &CompiledProblem,
+    solution: &Solution,
+    variables: &[&Expr],
+) -> DVector<f64> {
+    let mut primal = DVector::from_element(compiled.q().len(), f64::NAN);
+    for var in variables {
+        let columns = compiled.variable_columns(var.id()).unwrap();
+        let value = solution.primal(var.id()).unwrap();
+        assert_eq!(columns.len(), value.size());
+        let rows = value.shape().rows();
+        for (i, col) in columns.enumerate() {
+            primal[col] = value[(i % rows, i / rows)];
+        }
+    }
+    assert!(primal.iter().all(|v| v.is_finite()));
+    DVector::from_column_slice(compiled.b()) - compiled.a() * primal
+}
+
 #[test]
 fn matrix_duals_follow_column_major_order_across_cone_groups() -> Result<()> {
     let x = VariableBuilder::new((2, 2)).nonneg().build();
     let t = variable(());
     let weights = DMatrix::from_vec(2, 2, vec![1.0, 2.0, 3.0, 4.0]);
-    let lower = x.ge(1.0);
+    let bounds = DMatrix::from_vec(2, 2, vec![2.0, 1.0, 4.0, 3.0]);
+    let lower = x.ge(bounds.clone());
     let equality = t.eq(2.0);
     let problem = Problem::minimize(sum(&(&x * constant(weights.clone()))) + &t)
         .subject_to([lower.clone()])
@@ -323,15 +345,33 @@ fn matrix_duals_follow_column_major_order_across_cone_groups() -> Result<()> {
     assert_eq!(compiled.a().nrows(), compiled.b().len());
     assert_eq!(compiled.a().ncols(), compiled.q().len());
     assert_eq!(compiled.p().ncols(), compiled.q().len());
-    assert!(matches!(compiled.cones().first(), Some(Cone::Zero(1))));
+    assert_eq!(compiled.cones(), &[Cone::Zero(1), Cone::Nonnegative(8)]);
     let solution = compiled.solve_with(Settings::default())?;
     assert_eq!(solution.status, SolveStatus::Optimal);
+    let slack = compiled_slack(&compiled, &solution, &[&x, &t]);
+    let raw = compiled.raw_duals(&solution)?;
+    assert_abs_diff_eq!(t.value(&solution)?.as_scalar()?, 2.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(slack[0], 0.0, epsilon = 1e-6);
+    // The explicit bounds are tight. The sign bounds have slack equal to x.
+    let mut sign_slacks = bounds.iter().copied();
+    for i in 1..slack.len() {
+        let expected = if rows.contains(&i) {
+            0.0
+        } else {
+            sign_slacks.next().unwrap()
+        };
+        assert_abs_diff_eq!(slack[i], expected, epsilon = 1e-6);
+        assert!(raw[i] >= -1e-6);
+        assert_abs_diff_eq!(slack[i] * raw[i], 0.0, epsilon = 1e-6);
+    }
+    let primal = x.value(&solution)?;
     let dual = lower.dual_value(&solution)?;
     assert_eq!(dual.shape(), Shape::matrix(2, 2));
-    let raw = &compiled.raw_duals(&solution)?[rows];
+    let lower_dual = &raw[rows];
     for (i, &weight) in weights.iter().enumerate() {
+        assert_abs_diff_eq!(primal[(i % 2, i / 2)], bounds[i], epsilon = 1e-6);
         assert_abs_diff_eq!(dual[(i % 2, i / 2)], weight, epsilon = 1e-6);
-        assert_abs_diff_eq!(raw[i], weight, epsilon = 1e-6);
+        assert_abs_diff_eq!(lower_dual[i], weight, epsilon = 1e-6);
     }
     assert_abs_diff_eq!(
         equality.dual_value(&solution)?.as_scalar()?,
@@ -346,8 +386,21 @@ fn second_order_cone_dual_includes_the_leading_scalar() -> Result<()> {
     let x = variable(2);
     let ball = Constraint::soc(constant(1.0), x.clone());
     let problem = Problem::maximize(dot(&constant(vec![3.0, 4.0]), &x)).subject_to([ball.clone()]);
-    let solution = problem.solve()?;
+    let compiled = problem.compile()?;
+    assert_eq!(compiled.cones(), &[Cone::SecondOrder(3)]);
+    let solution = compiled.solve()?;
     assert_eq!(solution.status, SolveStatus::Optimal);
+    let primal = x.value(&solution)?;
+    let slack = compiled_slack(&compiled, &solution, &[&x]);
+    let raw = DVector::from_column_slice(compiled.raw_duals(&solution)?);
+    // The maximizing unit vector points along [3, 4].
+    assert_abs_diff_eq!(primal[(0, 0)], 0.6, epsilon = 1e-6);
+    assert_abs_diff_eq!(primal[(1, 0)], 0.8, epsilon = 1e-6);
+    assert_abs_diff_eq!(slack.as_slice(), &[1.0, 0.6, 0.8][..], epsilon = 1e-6);
+    for v in [&slack, &raw] {
+        assert!(v[0] + 1e-6 >= v[1].hypot(v[2]));
+    }
+    assert_abs_diff_eq!(slack.dot(&raw), 0.0, epsilon = 1e-6);
     let dual = ball.dual_value(&solution)?;
     assert_eq!(dual.shape(), Shape::matrix(3, 1));
     for (i, expected) in [5.0, -3.0, -4.0].into_iter().enumerate() {
