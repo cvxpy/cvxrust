@@ -258,6 +258,12 @@ impl<'a> CanonContext<'a> {
         }
     }
 
+    fn register_aux_var(&mut self, shape: &Shape) -> ExprId {
+        let id = ExprId::new();
+        self.aux_vars.push((id, shape.clone()));
+        id
+    }
+
     fn new_aux_var(&mut self, shape: Shape, sign: AuxSign) -> LinExpr {
         self.new_shared_aux_var(None, shape, sign)
     }
@@ -270,8 +276,7 @@ impl<'a> CanonContext<'a> {
         shape: Shape,
         sign: AuxSign,
     ) -> LinExpr {
-        let var_id = ExprId::new();
-        self.aux_vars.push((var_id, shape.clone()));
+        let var_id = self.register_aux_var(&shape);
         if let Some(expr_id) = shared_id {
             self.state.shared.insert(
                 expr_id,

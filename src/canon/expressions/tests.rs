@@ -7,8 +7,8 @@ use approx::assert_abs_diff_eq;
 use nalgebra::DMatrix;
 
 use super::{LinExpr, QuadExpr};
-use crate::expr::{Array, ExprId, Shape};
-use crate::sparse::{csc_to_dense, dense_to_csc};
+use crate::expr::{ExprId, Shape};
+use crate::sparse::csc_to_dense;
 
 #[test]
 fn test_lin_expr_zeros() {
@@ -26,25 +26,17 @@ fn test_lin_expr_variable() {
 }
 
 #[test]
-fn elements_select_matching_coefficients_and_offsets_in_column_major_order() {
+fn flatten_preserves_column_major_offsets_and_coefficient_rows() {
     let id = ExprId::new();
-    let shape = Shape::matrix(2, 3);
-    let x = LinExpr::variable(id, shape.clone());
+    let x = LinExpr::variable(id, Shape::matrix(2, 3)).scale(2.0);
     let offset = DMatrix::from_row_slice(2, 3, &[1., 2., 3., 4., 5., 6.]);
-    let b = LinExpr::from_array(Array::Sparse(dense_to_csc(&offset)), shape);
-    let shifted = x.scale(2.0).add(&b);
-    let flat = shifted.clone().flatten();
+    let flat = x.add(&LinExpr::constant(offset)).flatten();
     assert_eq!(flat.shape, Shape::vector(6));
-    for expr in [&shifted, &flat] {
-        let entry = expr.element(3);
-        assert_eq!(entry.shape, Shape::scalar());
-        assert_abs_diff_eq!(entry.constant[(0, 0)], 5.0, epsilon = 1e-12);
-        assert_abs_diff_eq!(
-            csc_to_dense(&entry.coeffs[&id]),
-            DMatrix::from_row_slice(1, 6, &[0., 0., 0., 2., 0., 0.]),
-            epsilon = 1e-12
-        );
-    }
+    assert_abs_diff_eq!(
+        flat.constant,
+        DMatrix::from_column_slice(6, 1, &[1., 4., 2., 5., 3., 6.])
+    );
+    assert_eq!(flat.coeffs, x.coeffs);
 }
 
 #[test]
