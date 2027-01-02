@@ -99,7 +99,7 @@ cargo doc --open
 
 ### Convex Atoms
 - Norms: `norm1`, `norm2`, `norm_inf`, `norm_fro`, `norm`
-- Element-wise: `abs`, `pos`, `neg_part`, `exp`, `logistic`
+- Element-wise: `abs`, `pos`, `neg_part`, `exp`, `logistic`, `rel_entr`, `kl_div`
 - Aggregation: `maximum`, `log_sum_exp`
 - Quadratic: `quad_form` (PSD), `sum_squares`, `quad_over_lin`
 - Powers: `power` (`p > 1` or `p < 0`), `inv_pos`

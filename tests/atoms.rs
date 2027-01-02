@@ -320,6 +320,7 @@ fn composition_respects_each_argument_direction() {
         logistic(&shifted),
         log_sum_exp(&shifted),
         inv_pos(&concave),
+        rel_entr(&x, &concave),
         pos(&convex),
         neg_part(&concave),
         maximum([x.clone(), convex.clone()]),
@@ -351,6 +352,13 @@ fn composition_respects_each_argument_direction() {
         log(&convex),
         log1p(&convex),
         inv_pos(&convex),
+        rel_entr(&concave, &x),
+        rel_entr(&convex, &x),
+        rel_entr(&x, &convex),
+        kl_div(&concave, &x),
+        kl_div(&convex, &x),
+        kl_div(&x, &concave),
+        kl_div(&x, &convex),
         norm_inf(&concave),
         norm_inf(&shifted),
         entropy(&convex),
@@ -423,6 +431,25 @@ fn log1p_and_inv_pos_shapes_and_signs() {
     assert_eq!(log1p(&(-&x)).sign(), Sign::Nonnegative);
     assert!(abs(&log1p(&x)).is_convex());
     assert_eq!(abs(&log1p(&variable(()))).curvature(), Curvature::Unknown);
+}
+
+#[test]
+fn rel_entr_and_kl_div_shapes_and_signs() {
+    let x = variable(());
+    let y = variable(3);
+    for f in [rel_entr, kl_div] {
+        assert_eq!(f(&x, &x).shape(), Shape::scalar());
+        assert_eq!(f(&x, &y).shape(), y.shape());
+        assert_eq!(f(&y, &x).shape(), y.shape());
+        assert_eq!(f(&x, &y).curvature(), Curvature::Convex);
+        assert!(std::panic::catch_unwind(|| f(&y, &variable(2))).is_err());
+    }
+    let relative = rel_entr(&x, &y);
+    let kl = kl_div(&x, &y);
+    assert_eq!(relative.sign(), Sign::Unknown);
+    assert_eq!(kl.sign(), Sign::Nonnegative);
+    assert_eq!(abs(&relative).curvature(), Curvature::Unknown);
+    assert!(abs(&kl).is_convex());
 }
 
 #[test]

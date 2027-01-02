@@ -3,11 +3,43 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Broadcasting in affine objectives and constraints.
+//! Broadcasting in objectives and constraints.
 
 use super::TOL;
+use cvxrust::Cone;
 use cvxrust::prelude::*;
 use nalgebra::DMatrix;
+
+#[test]
+fn rel_entr_and_kl_div_broadcast_rows_and_columns() -> Result<()> {
+    let x = variable((2, 1));
+    let y = variable((1, 3));
+    let t = variable((2, 3));
+    let column = DMatrix::from_vec(2, 1, vec![1.0, 2.0]);
+    let row = DMatrix::from_vec(1, 3, vec![1.0, 2.0, 4.0]);
+    for (expr, kl) in [(rel_entr(&x, &y), false), (kl_div(&x, &y), true)] {
+        assert_eq!(expr.shape(), t.shape());
+        let compiled = Problem::minimize(sum(&t))
+            .subject_to([x.eq(column.clone()), y.eq(row.clone()), expr.le(&t)])
+            .compile()?;
+        let exponentials = compiled.cones().iter().filter(|c| **c == Cone::Exponential);
+        assert_eq!(exponentials.count(), 6);
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        let bounds = t.value(&solution)?;
+        let direct = expr.value(&solution)?;
+        for j in 0..3 {
+            for i in 0..2 {
+                let (a, b) = (column[(i, 0)], row[(0, j)]);
+                let expected = a * (a / b).ln() + if kl { b - a } else { 0.0 };
+                for values in [&bounds, &direct] {
+                    approx::assert_abs_diff_eq!(values[(i, j)], expected, epsilon = 1e-6);
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 #[test]
 fn test_broadcasted_affine_constraints_public_workflow() {

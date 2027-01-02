@@ -10,6 +10,7 @@ use cvxrust::Cone;
 use cvxrust::prelude::*;
 use nalgebra::DMatrix;
 use nalgebra_sparse::CscMatrix;
+use std::f64::consts::LN_2;
 
 #[test]
 fn numerical_values_and_constant_domains_are_distinct() -> Result<()> {
@@ -22,6 +23,12 @@ fn numerical_values_and_constant_domains_are_distinct() -> Result<()> {
         (log1p(&constant(-2.0)), f64::NAN),
         (inv_pos(&constant(0.0)), f64::INFINITY),
         (inv_pos(&constant(-2.0)), -0.5),
+        (rel_entr(&constant(-1.0), &constant(1.0)), f64::INFINITY),
+        (kl_div(&constant(-1.0), &constant(1.0)), f64::INFINITY),
+        (rel_entr(&constant(0.0), &constant(-1.0)), f64::INFINITY),
+        (kl_div(&constant(0.0), &constant(-1.0)), f64::INFINITY),
+        (rel_entr(&constant(1.0), &constant(0.0)), f64::INFINITY),
+        (kl_div(&constant(1.0), &constant(0.0)), f64::INFINITY),
         (power(&constant(-2.0), 3.0), -8.0),
         (power(&constant(0.0), -1.0), f64::INFINITY),
         (
@@ -71,11 +78,7 @@ fn sparse_domain_checks_include_implicit_zeros() -> Result<()> {
     assert_eq!(solution.status, SolveStatus::Optimal);
     assert!(solution.value.unwrap().abs() < TOL);
     let compiled = Problem::minimize(sum(&log1p(&x))).compile()?;
-    approx::assert_abs_diff_eq!(
-        compiled.objective_offset(),
-        2.0 * std::f64::consts::LN_2,
-        epsilon = TOL
-    );
+    approx::assert_abs_diff_eq!(compiled.objective_offset(), 2.0 * LN_2, epsilon = TOL);
     for (expr, at_zero, at_one) in [
         (log(&x), f64::NEG_INFINITY, 0.0),
         (inv_pos(&x), f64::INFINITY, 1.0),
@@ -84,6 +87,34 @@ fn sparse_domain_checks_include_implicit_zeros() -> Result<()> {
         assert_eq!(values[(0, 1)], at_zero);
         assert!((values[(1, 1)] - at_one).abs() < TOL);
         assert_infeasible(Problem::minimize(index(&flatten(&expr), 0)));
+    }
+    Ok(())
+}
+
+#[test]
+fn rel_entr_and_kl_div_check_aligned_sparse_entries() -> Result<()> {
+    let x = constant(CscMatrix::identity(2));
+    let two = constant(2.0);
+    for (expr, diagonal, off_diagonal) in [
+        (rel_entr(&x, &x), 0.0, 0.0),
+        (kl_div(&x, &x), 0.0, 0.0),
+        (rel_entr(&x, &two), -LN_2, 0.0),
+        (kl_div(&x, &two), 1.0 - LN_2, 2.0),
+    ] {
+        let compiled = Problem::minimize(sum(&expr)).compile()?;
+        let expected = 2.0 * (diagonal + off_diagonal);
+        approx::assert_abs_diff_eq!(compiled.objective_offset(), expected, epsilon = 1e-12);
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        let values = expr.value(&solution)?;
+        approx::assert_abs_diff_eq!(values[(0, 0)], diagonal, epsilon = 1e-12);
+        approx::assert_abs_diff_eq!(values[(0, 1)], off_diagonal, epsilon = 1e-12);
+    }
+    for f in [rel_entr, kl_div] {
+        // The selected diagonal entry is valid, but the other denominators are zero.
+        let invalid = index(&flatten(&f(&two, &x)), 0);
+        assert_infeasible(Problem::minimize(invalid));
+        assert_infeasible(Problem::minimize(0.0 * f(&two, &log(&constant(-1.0)))));
     }
     Ok(())
 }
@@ -98,6 +129,8 @@ fn unselected_entries_must_belong_to_the_atom_domain() {
         -entropy(&input),
         -sqrt(&input),
         inv_pos(&input),
+        rel_entr(&input, &constant(1.0)),
+        kl_div(&input, &constant(1.0)),
         power(&input, 3.0),
     ] {
         assert_infeasible(Problem::minimize(index(&expr, 0)).subject_to([x.eq(1.0)]));

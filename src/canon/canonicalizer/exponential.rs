@@ -96,3 +96,25 @@ impl Canonicalize for atoms::Entropy {
         ctx.exponential_cones(args, AuxSign::Free, |x, t, one| (t, x, one))
     }
 }
+
+impl Canonicalize for atoms::Divergence {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
+        let (x, y) = args.linear().broadcast_pair(args.linear());
+        let sign = match self {
+            Self::RelEntr(_) => AuxSign::Free,
+            Self::KlDiv(_) => AuxSign::Nonnegative,
+        };
+        let t = ctx.new_shared_aux_var(args.shared_id, x.shape.clone(), sign);
+        // (-u, x, y) enforces u >= x log(x/y). Share the full bound t in both cases.
+        let first = match self {
+            Self::RelEntr(_) => t.neg(),
+            Self::KlDiv(_) => y.add(&x.neg()).add(&t.neg()),
+        };
+        ctx.constraints.push(ConeConstraint::Exponential {
+            x: first,
+            y: x,
+            z: y,
+        });
+        CanonExpr::Linear(t)
+    }
+}

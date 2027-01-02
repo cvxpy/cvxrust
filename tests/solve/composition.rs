@@ -192,6 +192,64 @@ fn log1p_and_inv_pos_bounds_match_direct_evaluation() -> Result<()> {
 }
 
 #[test]
+fn rel_entr_accepts_a_concave_second_argument() -> Result<()> {
+    let x = variable(());
+    let y = variable(());
+    // For fixed y, the minimum is -sqrt(y) / e at x = sqrt(y) / e.
+    let solution = Problem::minimize(rel_entr(&x, &sqrt(&y)))
+        .subject_to([y.le(1.0)])
+        .solve()?;
+    assert_eq!(solution.status, SolveStatus::Optimal);
+    let x_star = 1.0 / std::f64::consts::E;
+    assert_abs_diff_eq!(x.value(&solution)?.as_scalar()?, x_star, epsilon = TOL);
+    assert_abs_diff_eq!(y.value(&solution)?.as_scalar()?, 1.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(solution.value.unwrap(), -x_star, epsilon = 1e-6);
+    Ok(())
+}
+
+#[test]
+fn shared_rel_entr_and_kl_div_bounds_match_direct_evaluation() -> Result<()> {
+    let x = variable(());
+    let y = variable(());
+    let t = variable(());
+    for (f, expected) in [(rel_entr(&x, &y), -LN_2), (kl_div(&x, &y), 1.0 - LN_2)] {
+        let compiled = Problem::minimize(&t + &f)
+            .subject_to([x.eq(1.0), y.eq(2.0), f.le(&t)])
+            .compile()?;
+        let exponentials = compiled.cones().iter().filter(|c| **c == Cone::Exponential);
+        assert_eq!(exponentials.count(), 1);
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        let bound = t.value(&solution)?.as_scalar()?;
+        assert_abs_diff_eq!(bound, expected, epsilon = 1e-6);
+        assert_abs_diff_eq!(bound, f.value(&solution)?.as_scalar()?, epsilon = 1e-6);
+        assert_abs_diff_eq!(solution.value.unwrap(), 2.0 * expected, epsilon = 1e-6);
+    }
+    Ok(())
+}
+
+#[test]
+fn rel_entr_and_kl_div_bounds_at_zero() -> Result<()> {
+    let x = variable(());
+    let y = variable(());
+    let t = variable(());
+    for (f, at_two) in [(rel_entr(&x, &y), 0.0), (kl_div(&x, &y), 2.0)] {
+        let epigraph = Problem::minimize(t.clone()).subject_to([f.le(&t)]);
+        for (point, expected) in [(0.0, 0.0), (2.0, at_two)] {
+            let solution = epigraph
+                .clone()
+                .subject_to([x.eq(0.0), y.eq(point)])
+                .solve()?;
+            assert_eq!(solution.status, SolveStatus::Optimal);
+            assert_abs_diff_eq!(t.value(&solution)?.as_scalar()?, expected, epsilon = 1e-6);
+        }
+        // A finite upper bound avoids weak infeasibility at y = 0.
+        assert_infeasible(epigraph.subject_to([x.eq(1.0), y.eq(0.0), t.le(1.0)]));
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_log_and_entropy_bounds_can_be_negative() -> Result<()> {
     let x = variable(());
     let t = variable(());
