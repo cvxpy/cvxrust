@@ -236,6 +236,38 @@ fn test_canonicalize_variable() {
 }
 
 #[test]
+fn cumsum_uses_one_sparse_difference_block() {
+    let x = variable((2, 3));
+    let offset = DMatrix::from_row_slice(2, 3, &[1., 2., 3., 4., 5., 6.]);
+    let input = 2.0 * &x + constant(dense_to_csc(&offset));
+    let flat = crate::flatten(&input);
+    assert_eq!(flat.shape(), Shape::vector(6));
+    for (expr, nnz, differences) in [
+        (crate::cumsum_axis(&input, 0), 9, [1., 1., 3., 1., 5., 1.]),
+        (crate::cumsum_axis(&input, 1), 10, [1., 2., 2., 2., 2., 2.]),
+        (crate::cumsum(&flat), 11, [1., 1., 1., 1., 1., 1.]),
+    ] {
+        let result = canonicalize(&expr, false, &mut CanonState::default());
+        let [ConeConstraint::Zero { a }] = result.constraints.as_slice() else {
+            panic!("expected one first-difference equality");
+        };
+        let [(y, _)] = result.aux_vars.as_slice() else {
+            panic!("expected one cumulative sum variable");
+        };
+        // D y - 2 x = offset, with y = [1, 2, 3, 4, 5, 6] in column-major order.
+        let d = &a.coeffs[y];
+        assert_eq!(d.nnz(), nnz);
+        let values = DMatrix::from_column_slice(6, 1, &[1., 2., 3., 4., 5., 6.]);
+        assert_abs_diff_eq!((d * values).as_slice(), differences.as_slice());
+        assert_abs_diff_eq!(
+            csc_to_dense(&a.coeffs[&x.id()]),
+            DMatrix::identity(6, 6) * -2.0
+        );
+        assert_abs_diff_eq!((-&a.constant).as_slice(), offset.as_slice());
+    }
+}
+
+#[test]
 fn cumsum_along_a_singleton_axis_is_the_identity() {
     for (shape, axis) in [
         (Shape::scalar(), 0),

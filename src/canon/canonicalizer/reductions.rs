@@ -6,8 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 //! Sums, cumulative sums, and traces.
 
 use nalgebra::DMatrix;
+use nalgebra_sparse::{CooMatrix, CscMatrix};
 
-use super::{AuxSign, CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint};
+use super::{CanonArgs, CanonContext, CanonExpr, Canonicalize, ConeConstraint};
 use crate::atoms;
 use crate::canon::LinExpr;
 use crate::expr::eval::numeric::stored_values;
@@ -120,28 +121,27 @@ impl Canonicalize for atoms::Cumsum {
             cx.coeffs.clear();
             return CanonExpr::Linear(cx);
         }
-        let y = ctx.new_aux_var(cx.shape.clone(), AuxSign::Free);
 
-        // Enforce y[i] - y[previous] = x[i], resetting at each axis boundary.
+        // D y = x. Restart the differences at each column or row boundary.
+        let n = cx.size();
+        let mut d = CooMatrix::new(n, n);
+        d.reserve(2 * n);
         for col in 0..cols {
             for row in 0..rows {
                 let i = row + col * rows;
-                let previous = match axis {
-                    0 if row > 0 => Some(i - 1),
-                    1 if col > 0 => Some(i - rows),
-                    _ => None,
-                };
-                let yi = y.element(i);
-                let xi = cx.element(i);
-                let mut diff = yi.add(&xi.scale(-1.0));
-                if let Some(previous) = previous {
-                    let yi_prev = y.element(previous);
-                    diff = diff.add(&yi_prev.scale(-1.0));
+                d.push(i, i, 1.0);
+                match axis {
+                    0 if row > 0 => d.push(i, i - 1, -1.0),
+                    1 if col > 0 => d.push(i, i - rows, -1.0),
+                    _ => {}
                 }
-                ctx.constraints.push(ConeConstraint::Zero { a: diff });
             }
         }
 
-        CanonExpr::Linear(y)
+        let y = ctx.register_aux_var(&cx.shape);
+        let mut diff = cx.neg();
+        diff.coeffs.insert(y, CscMatrix::from(&d));
+        ctx.constraints.push(ConeConstraint::Zero { a: diff });
+        CanonExpr::Linear(LinExpr::variable(y, cx.shape))
     }
 }

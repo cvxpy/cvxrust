@@ -281,6 +281,40 @@ fn cumsum_constraints_preserve_affine_offsets_and_constants() {
 }
 
 #[test]
+fn cumsum_auxiliary_rows_preserve_explicit_duals() -> Result<()> {
+    let x = VariableBuilder::new((2, 3)).nonneg().build();
+    let y = variable((2, 3));
+    let t = variable(());
+    for (axis, weights) in [(0, [2., 1., 2., 1., 2., 1.]), (1, [3., 3., 2., 2., 1., 1.])] {
+        let problem = Problem::minimize(sum(&y) + 7.0 * &t).subject_to([
+            y.eq(cumsum_axis(&x, axis)),
+            x.ge(1.0),
+            t.eq(2.0),
+        ]);
+        let compiled = problem.compile()?;
+        // The six difference rows lie between the two explicit equalities.
+        assert_eq!(compiled.constraint_rows(0), Some(0..6));
+        assert_eq!(compiled.constraint_rows(2), Some(12..13));
+        let solution = compiled.solve()?;
+        assert_eq!(solution.status, SolveStatus::Optimal);
+        let raw = compiled.raw_duals(&solution)?;
+        // Each bound multiplier counts the partial sums containing that entry.
+        let expected: [&[f64]; 3] = [&[-1.; 6], &weights, &[-7.]];
+        for (i, constraint) in problem.constraints().iter().enumerate() {
+            let dual = constraint.dual_value(&solution)?;
+            assert_eq!(dual.shape(), if i == 2 { t.shape() } else { x.shape() });
+            let rows = compiled.constraint_rows(i).unwrap();
+            assert_eq!(rows.len(), expected[i].len());
+            for (j, &value) in expected[i].iter().enumerate() {
+                assert!((dual[(j % 2, j / 2)] - value).abs() < TOL);
+                assert!((raw[rows.start + j] - value).abs() < TOL);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn flattened_cumsum_preserves_column_order_in_bound_duals() -> Result<()> {
     let x = variable((2, 3));
     let offset = DMatrix::from_row_slice(2, 3, &[1., 2., 3., 4., 5., 6.]);

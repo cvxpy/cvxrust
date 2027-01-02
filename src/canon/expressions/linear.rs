@@ -220,24 +220,6 @@ impl LinExpr {
         (self.broadcast_to(&shape), other.broadcast_to(&shape))
     }
 
-    /// Select a scalar by its column-major index.
-    pub(crate) fn element(&self, index: usize) -> Self {
-        let mut result = Self::scalar(self.constant[index]);
-        result.may_cancel = self.may_cancel;
-        result.rounded_coeffs = self.rounded_coeffs;
-        result.rounded_offset = self.rounded_offset;
-        for (&id, coeff) in &self.coeffs {
-            let mut row = DMatrix::zeros(1, coeff.ncols());
-            for (i, j, value) in coeff.triplet_iter() {
-                if i == index {
-                    row[(0, j)] = *value;
-                }
-            }
-            result.coeffs.insert(id, dense_to_csc(&row));
-        }
-        result
-    }
-
     /// Sum all entries without materializing dense coefficient matrices.
     pub(crate) fn sum(&self) -> Self {
         let mut result = Self::scalar(self.constant.sum());
