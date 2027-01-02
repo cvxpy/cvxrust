@@ -3,7 +3,7 @@ Copyright 2026 CVXRust Authors
 SPDX-License-Identifier: Apache-2.0
 */
 
-//! Shape transformations and indexing.
+//! Shape transformations, indexing, and stacking.
 
 use nalgebra::DMatrix;
 
@@ -12,17 +12,6 @@ use crate::atoms;
 use crate::canon::LinExpr;
 use crate::expr::Shape;
 use crate::sparse::{csc_to_dense, dense_to_csc};
-
-impl Canonicalize for atoms::Promote {
-    fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
-        let Self(_, target_shape) = self;
-        let value = args.take();
-        if value.as_linear().size() != 1 {
-            return value;
-        }
-        CanonExpr::Linear(value.as_linear().expand_scalar(target_shape.clone()))
-    }
-}
 
 impl Canonicalize for atoms::Reshape {
     fn canonicalize(&self, _: &mut CanonContext<'_>, mut args: CanonArgs<'_>) -> CanonExpr {
@@ -116,6 +105,28 @@ impl Canonicalize for atoms::Index {
             ..ca
         })
     }
+}
+
+impl Canonicalize for atoms::VStack {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        stack(args, LinExpr::vstack)
+    }
+}
+
+impl Canonicalize for atoms::HStack {
+    fn canonicalize(&self, _: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        stack(args, LinExpr::hstack)
+    }
+}
+
+fn stack(args: CanonArgs<'_>, join: fn(&LinExpr, &LinExpr) -> LinExpr) -> CanonExpr {
+    let mut operands = args.values.map(CanonExpr::into_linear);
+    let Some(mut first) = operands.next() else {
+        return CanonExpr::Linear(LinExpr::zeros(Shape::scalar()));
+    };
+    // Even a single scalar or vector forms a matrix when stacked.
+    first.shape = Shape::matrix(first.shape.rows(), first.shape.cols());
+    CanonExpr::Linear(operands.fold(first, |a, b| join(&a, &b)))
 }
 
 impl Canonicalize for atoms::Transpose {
