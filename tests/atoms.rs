@@ -312,10 +312,13 @@ fn test_dual_values_shadow_price() -> Result<()> {
 fn composition_respects_each_argument_direction() {
     let x = variable(());
     let convex = exp(&x);
+    let shifted = &convex - constant(1.0);
     let concave = sqrt(&x);
     for expr in [
         exp(&convex),
-        exp(&(&convex - constant(1.0))),
+        exp(&shifted),
+        logistic(&shifted),
+        log_sum_exp(&shifted),
         pos(&convex),
         neg_part(&concave),
         maximum([x.clone(), convex.clone()]),
@@ -334,13 +337,15 @@ fn composition_respects_each_argument_direction() {
     }
     for expr in [
         exp(&concave),
+        logistic(&concave),
+        log_sum_exp(&concave),
         pos(&concave),
         neg_part(&convex),
         maximum([x.clone(), convex.clone(), concave.clone()]),
         minimum([x.clone(), concave.clone(), convex.clone()]),
         log(&convex),
         norm_inf(&concave),
-        norm_inf(&(&convex - constant(1.0))),
+        norm_inf(&shifted),
         entropy(&convex),
         quad_over_lin(&x, &convex),
         quad_over_lin(&convex, &convex),
@@ -371,6 +376,30 @@ fn test_exp_dcp_rules() {
 
     assert_eq!(e.curvature(), Curvature::Convex);
     assert!(e.is_nonneg());
+}
+
+#[test]
+fn logistic_and_log_sum_exp_shapes_and_signs() {
+    for x in [
+        variable(()),
+        variable(1),
+        variable(3),
+        variable((1, 1)),
+        variable((2, 3)),
+    ] {
+        let loss = logistic(&x);
+        let reduced = log_sum_exp(&x);
+        assert_eq!(loss.shape(), x.shape());
+        assert_eq!(reduced.shape(), Shape::scalar());
+        assert_eq!(loss.sign(), Sign::Nonnegative);
+        assert_eq!(reduced.sign(), Sign::Unknown);
+        assert_eq!(loss.curvature(), Curvature::Convex);
+        assert_eq!(reduced.curvature(), Curvature::Convex);
+    }
+
+    let x = VariableBuilder::new(3).nonneg().build();
+    assert_eq!(log_sum_exp(&x).sign(), Sign::Nonnegative);
+    assert_eq!(log_sum_exp(&(-x)).sign(), Sign::Unknown);
 }
 
 #[test]
@@ -553,32 +582,18 @@ fn test_diag_dcp() {
 // Integration Tests
 
 #[test]
-fn test_logistic_regression_setup() -> Result<()> {
-    // Test that we can set up a logistic regression-like problem
-    // Note: log(1 + exp(x)) is the softplus function, which IS convex,
-    // but standard DCP composition rules can't verify this (log(convex) is unknown).
-    // A proper implementation would need a dedicated softplus/logsumexp atom.
-    //
-    // For v1.0, we test a simpler formulation that IS DCP-compliant:
-    // minimize exp(x) + x  (convex + affine = convex)
-
-    let x = variable(());
-    let loss = exp(&x) + x.clone();
-
-    // Check it's DCP compliant
-    assert!(loss.is_convex(), "exp(x) + x should be convex");
-
-    // And verify it solves correctly
-    let solution = Problem::minimize(loss)
-        .subject_to([x.ge(constant(-2.0))])
-        .solve()
-        .expect("Should solve");
+fn logistic_regression_recovers_the_log_odds() -> Result<()> {
+    let labels = constant(vec![1.0, 1.0, -1.0]);
+    let theta = variable(());
+    let loss = sum(&logistic(&(-labels * &theta)));
+    let solution = Problem::minimize(loss.clone()).solve()?;
 
     assert_eq!(solution.status, SolveStatus::Optimal);
-    // Minimum of exp(x) + x is at x where exp(x) + 1 = 0, i.e., never (always positive)
-    // With constraint x >= -2, minimum is at x = -2
-    let x_val = x.value(&solution)?.as_scalar()?;
-    assert!((x_val - (-2.0)).abs() < TOL, "Expected x=-2, got {}", x_val);
+    let intercept = theta.value(&solution)?.as_scalar()?;
+    assert!((intercept - 2.0_f64.ln()).abs() < TOL);
+    let expected = 3.0 * 3.0_f64.ln() - 2.0 * 2.0_f64.ln();
+    assert!((solution.value.unwrap() - expected).abs() < TOL);
+    assert!((loss.value(&solution)?.as_scalar()? - expected).abs() < TOL);
     Ok(())
 }
 
