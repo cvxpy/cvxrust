@@ -59,6 +59,13 @@ impl LinExpr {
         Self::constant_with_shape(DMatrix::zeros(shape.rows(), shape.cols()), shape)
     }
 
+    pub(in crate::canon) fn ones(shape: Shape) -> Self {
+        Self::constant_with_shape(
+            DMatrix::from_element(shape.rows(), shape.cols(), 1.0),
+            shape,
+        )
+    }
+
     /// Create a linear expression for a single variable (identity coefficient).
     pub fn variable(var_id: ExprId, shape: Shape) -> Self {
         let identity = CscMatrix::identity(shape.size());

@@ -220,8 +220,12 @@ fn stuff_constraints(
             ConeConstraint::Zero { a } => zeros.push((idx, a)),
             ConeConstraint::Nonnegative { a } => nonnegs.push((idx, a)),
             ConeConstraint::SecondOrder { t, x } => socs.push((idx, t, x)),
-            ConeConstraint::Exponential { x, y, z } => exps.push((idx, x, y, z)),
-            ConeConstraint::Power { x, y, z, alpha } => powers.push((idx, x, y, z, *alpha)),
+            ConeConstraint::Exponential { x, y, z } => {
+                exps.push((idx, [x, y, z], Cone::Exponential))
+            }
+            ConeConstraint::Power { x, y, z, alpha } => {
+                powers.push((idx, [x, y, z], Cone::Power(*alpha)))
+            }
         }
     }
 
@@ -239,8 +243,9 @@ fn stuff_constraints(
         socs.iter()
             .map(|(_, t, x)| Cone::SecondOrder(t.size() + x.size())),
     );
-    cones.extend(std::iter::repeat_n(Cone::Exponential, exps.len()));
-    cones.extend(powers.iter().map(|(_, _, _, _, alpha)| Cone::Power(*alpha)));
+    for (_, [x, ..], cone) in exps.iter().chain(&powers) {
+        cones.extend(std::iter::repeat_n(*cone, x.size()));
+    }
     let total_rows = cones.iter().map(Cone::dimension).sum();
 
     let mut assembly = ConstraintAssembly::new(var_map, total_rows, constraints.len());
@@ -258,11 +263,8 @@ fn stuff_constraints(
     for (idx, t, x) in socs {
         assembly.append_constraint(idx, &[t, x], true);
     }
-    for (idx, x, y, z) in exps {
-        assembly.append_constraint(idx, &[x, y, z], true);
-    }
-    for (idx, x, y, z, _alpha) in powers {
-        assembly.append_constraint(idx, &[x, y, z], true);
+    for (idx, coordinates, _) in exps.into_iter().chain(powers) {
+        assembly.append_triples(idx, coordinates);
     }
 
     let (a, b, constraint_rows) = assembly.finish();
@@ -296,35 +298,43 @@ impl<'a> ConstraintAssembly<'a> {
     fn append_constraint(&mut self, index: usize, expressions: &[&LinExpr], negate: bool) {
         let start = self.row_offset;
         for expr in expressions {
-            self.append_expr(expr, negate);
+            self.write_expr(expr, self.row_offset, 1, negate);
+            self.row_offset += expr.size();
         }
         self.constraint_rows[index] = start..self.row_offset;
     }
 
-    fn append_expr(&mut self, expr: &LinExpr, negate: bool) {
+    // Interleave (x_i, y_i, z_i) without extracting individual sparse rows.
+    fn append_triples(&mut self, index: usize, coordinates: [&LinExpr; 3]) {
+        let start = self.row_offset;
+        let n = coordinates[0].size();
+        for (k, expr) in coordinates.into_iter().enumerate() {
+            assert_eq!(expr.size(), n, "cone coordinates must have equal lengths");
+            self.write_expr(expr, start + k, 3, true);
+        }
+        self.row_offset += 3 * n;
+        self.constraint_rows[index] = start..self.row_offset;
+    }
+
+    fn write_expr(&mut self, expr: &LinExpr, start: usize, stride: usize, negate: bool) {
         let sign = if negate { -1.0 } else { 1.0 };
 
         for (var_id, coeff) in &expr.coeffs {
             if let Some((col_start, _)) = self.var_map.get(*var_id) {
                 for (row, col, val) in coeff.triplet_iter() {
-                    self.a_rows.push(self.row_offset + row);
+                    if *val == 0.0 {
+                        continue;
+                    }
+                    self.a_rows.push(start + stride * row);
                     self.a_cols.push(col_start + col);
                     self.a_vals.push(*val * sign);
                 }
             }
         }
 
-        let size = expr.size();
-        for i in 0..expr.constant.nrows() {
-            for j in 0..expr.constant.ncols() {
-                let idx = i + j * expr.constant.nrows();
-                if idx < size {
-                    let value = expr.constant[(i, j)];
-                    self.b[self.row_offset + idx] = if negate { value } else { -value };
-                }
-            }
+        for (i, &value) in expr.constant.iter().enumerate() {
+            self.b[start + stride * i] = if negate { value } else { -value };
         }
-        self.row_offset += size;
     }
 
     fn finish(self) -> (CscMatrix<f64>, Vec<f64>, Vec<Range<usize>>) {
@@ -359,9 +369,9 @@ mod tests {
         )));
         let constraints = vec![
             ConeConstraint::Power {
-                x: t.add(&LinExpr::scalar(1.0)),
-                y: t.add(&LinExpr::scalar(2.0)),
-                z: t.add(&LinExpr::scalar(3.0)),
+                x: shifted_x.clone(),
+                y: x.add(&t),
+                z: x.scale(2.0),
                 alpha: 0.5,
             },
             ConeConstraint::Nonnegative {
@@ -369,12 +379,12 @@ mod tests {
             },
             ConeConstraint::SecondOrder {
                 t: t.add(&LinExpr::scalar(1.0)),
-                x,
+                x: x.clone(),
             },
             ConeConstraint::Exponential {
-                x: t.clone(),
-                y: t.add(&LinExpr::scalar(1.0)),
-                z: t.add(&LinExpr::scalar(2.0)),
+                x,
+                y: t.expand_scalar(x_shape.clone()),
+                z: shifted_x.clone(),
             },
             ConeConstraint::Zero { a: shifted_x },
             ConeConstraint::Nonnegative {
@@ -395,27 +405,27 @@ mod tests {
             slack[row] -= value * primal[col];
         }
         let expected: &[&[f64]] = &[
-            &[8.0, 9.0, 10.0],
+            &[
+                11., 8., 2., 22., 9., 4., 33., 10., 6., 44., 11., 8., 55., 12., 10., 66., 13., 12.,
+            ],
             &[11.0, 22.0, 33.0, 44.0, 55.0, 66.0],
             &[8.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-            &[7.0, 8.0, 9.0],
+            &[
+                1., 7., 11., 2., 7., 22., 3., 7., 33., 4., 7., 44., 5., 7., 55., 6., 7., 66.,
+            ],
             &[-11.0, -22.0, -33.0, -44.0, -55.0, -66.0],
             &[],
         ];
         assert_eq!(
             stuffed.constraint_rows,
-            vec![22..25, 6..12, 12..19, 19..22, 0..6, 12..12]
+            vec![37..55, 6..12, 12..19, 19..37, 0..6, 12..12]
         );
         assert_eq!(
-            stuffed.cones,
-            vec![
-                Cone::Zero(6),
-                Cone::Nonnegative(6),
-                Cone::SecondOrder(7),
-                Cone::Exponential,
-                Cone::Power(0.5)
-            ]
+            stuffed.cones[..3],
+            [Cone::Zero(6), Cone::Nonnegative(6), Cone::SecondOrder(7)]
         );
+        assert_eq!(stuffed.cones[3..9], [Cone::Exponential; 6]);
+        assert_eq!(stuffed.cones[9..], [Cone::Power(0.5); 6]);
         for (rows, expected_slack) in stuffed.constraint_rows.iter().zip(expected) {
             assert_eq!(&slack[rows.clone()], *expected_slack);
         }
@@ -474,11 +484,8 @@ mod tests {
                     .copied()
                     .collect(),
                 ConeConstraint::Exponential { x, y, z } | ConeConstraint::Power { x, y, z, .. } => {
-                    x.constant
-                        .iter()
-                        .chain(y.constant.iter())
-                        .chain(z.constant.iter())
-                        .copied()
+                    (0..x.size())
+                        .flat_map(|i| [x.constant[i], y.constant[i], z.constant[i]])
                         .collect()
                 }
             };
