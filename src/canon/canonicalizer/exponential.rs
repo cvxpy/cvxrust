@@ -80,6 +80,16 @@ impl Canonicalize for atoms::Log {
     }
 }
 
+impl Canonicalize for atoms::Log1p {
+    fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
+        // (t, 1, 1 + x) enforces t <= log(1 + x).
+        ctx.exponential_cones(args, AuxSign::Free, |x, t, one| {
+            let shifted = x.add(&one);
+            (t, one, shifted)
+        })
+    }
+}
+
 impl Canonicalize for atoms::Entropy {
     fn canonicalize(&self, ctx: &mut CanonContext<'_>, args: CanonArgs<'_>) -> CanonExpr {
         // (t, x, 1) enforces t <= -x * log(x).

@@ -319,6 +319,7 @@ fn composition_respects_each_argument_direction() {
         exp(&shifted),
         logistic(&shifted),
         log_sum_exp(&shifted),
+        inv_pos(&concave),
         pos(&convex),
         neg_part(&concave),
         maximum([x.clone(), convex.clone()]),
@@ -332,7 +333,11 @@ fn composition_respects_each_argument_direction() {
     ] {
         assert_eq!(expr.curvature(), Curvature::Convex, "{expr:?}");
     }
-    for expr in [minimum([x.clone(), concave.clone()]), log(&concave)] {
+    for expr in [
+        minimum([x.clone(), concave.clone()]),
+        log(&concave),
+        log1p(&concave),
+    ] {
         assert_eq!(expr.curvature(), Curvature::Concave, "{expr:?}");
     }
     for expr in [
@@ -344,6 +349,8 @@ fn composition_respects_each_argument_direction() {
         maximum([x.clone(), convex.clone(), concave.clone()]),
         minimum([x.clone(), concave.clone(), convex.clone()]),
         log(&convex),
+        log1p(&convex),
+        inv_pos(&convex),
         norm_inf(&concave),
         norm_inf(&shifted),
         entropy(&convex),
@@ -400,6 +407,22 @@ fn logistic_and_log_sum_exp_shapes_and_signs() {
     let x = VariableBuilder::new(3).nonneg().build();
     assert_eq!(log_sum_exp(&x).sign(), Sign::Nonnegative);
     assert_eq!(log_sum_exp(&(-x)).sign(), Sign::Unknown);
+}
+
+#[test]
+fn log1p_and_inv_pos_shapes_and_signs() {
+    for x in [variable(()), variable(3), variable((2, 3))] {
+        assert_eq!(log1p(&x).shape(), x.shape());
+        assert_eq!(inv_pos(&x).shape(), x.shape());
+        assert_eq!(log1p(&x).sign(), Sign::Unknown);
+        assert_eq!(inv_pos(&x).sign(), Sign::Nonnegative);
+    }
+
+    let x = VariableBuilder::new(()).nonpos().build();
+    assert_eq!(log1p(&x).sign(), Sign::Nonpositive);
+    assert_eq!(log1p(&(-&x)).sign(), Sign::Nonnegative);
+    assert!(abs(&log1p(&x)).is_convex());
+    assert_eq!(abs(&log1p(&variable(()))).curvature(), Curvature::Unknown);
 }
 
 #[test]

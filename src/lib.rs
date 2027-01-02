@@ -81,11 +81,11 @@ SPDX-License-Identifier: Apache-2.0
 //! - [`abs`], [`pos`], [`neg_part`], [`maximum`]
 //! - [`exp`], [`log_sum_exp`], [`logistic`]
 //! - [`sum_squares`], [`quad_over_lin`], [`quad_form`] with a PSD matrix
-//! - [`power`] for `p > 1` or `p < 0`
+//! - [`inv_pos`], [`power`] for `p > 1` or `p < 0`
 //!
 //! ### Concave
 //!
-//! - [`log`], [`sqrt`], [`entropy`], [`minimum`]
+//! - [`log`], [`log1p`], [`sqrt`], [`entropy`], [`minimum`]
 //! - [`quad_form`] with an NSD matrix
 //! - [`power`] for `0 < p < 1`
 //!
@@ -109,10 +109,10 @@ mod solver;
 mod sparse;
 
 pub use atoms::{
-    abs, cumsum, cumsum_axis, diag, dot, entropy, exp, flatten, hstack, index, index_col, log,
-    log_sum_exp, logistic, matmul, maximum, minimum, neg_part, norm, norm_fro, norm_inf, norm1,
-    norm2, pos, power, promote, quad_form, quad_over_lin, reshape, select, slice, slice_cols, sqrt,
-    sum, sum_axis, sum_squares, trace, transpose, vstack,
+    abs, cumsum, cumsum_axis, diag, dot, entropy, exp, flatten, hstack, index, index_col, inv_pos,
+    log, log_sum_exp, log1p, logistic, matmul, maximum, minimum, neg_part, norm, norm_fro,
+    norm_inf, norm1, norm2, pos, power, promote, quad_form, quad_over_lin, reshape, select, slice,
+    slice_cols, sqrt, sum, sum_axis, sum_squares, trace, transpose, vstack,
 };
 pub use constraints::{Constraint, ConstraintId};
 pub use dcp::{Curvature, Sign};
@@ -130,9 +130,9 @@ pub mod prelude {
         Array, AxisIndex, Constraint, ConstraintId, Curvature, CvxError, Evaluable, Expr, ExprId,
         Objective, Problem, Result, Settings, Shape, Sign, Solution, SolveStatus, VariableBuilder,
         abs, constant, constraint, cumsum, cumsum_axis, diag, dot, entropy, exp, eye, flatten,
-        hstack, index, index_col, log, log_sum_exp, logistic, matmul, maximum, minimum, neg_part,
-        norm, norm_fro, norm_inf, norm1, norm2, ones, pos, power, promote, quad_form,
-        quad_over_lin, reshape, select, slice, slice_cols, sqrt, sum, sum_axis, sum_squares, trace,
-        transpose, variable, vstack, zeros,
+        hstack, index, index_col, inv_pos, log, log_sum_exp, log1p, logistic, matmul, maximum,
+        minimum, neg_part, norm, norm_fro, norm_inf, norm1, norm2, ones, pos, power, promote,
+        quad_form, quad_over_lin, reshape, select, slice, slice_cols, sqrt, sum, sum_axis,
+        sum_squares, trace, transpose, variable, vstack, zeros,
     };
 }
